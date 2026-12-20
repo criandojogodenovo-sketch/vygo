@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  linux:
+    name: Linux (gcc, Vulkan lavapipe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar ferramentas + ICD Vulkan de software (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake mesa-vulkan-drivers vulkan-tools
+
+      - name: Configurar e compilar (Release)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+      - name: Testes (CTest)
+        run: cd build && ctest --output-on-failure
+
+      - name: Bootstrap headless (120 frames, script real)
+        run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua
+
+      - name: Verificar inicializacao Vulkan na CI (lavapipe)
+        run: |
+          ./build/runtime/vygo-bootstrap --status --no-color | tee status.txt
+          grep -q "vulkan disp: OK" status.txt || { echo "ERRO: dispositivo Vulkan nao detetado na CI"; exit 1; }
+
+  linux-asan:
+    name: Linux (clang, ASan+UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar ferramentas
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake clang
+      - name: Compilar e testar com sanitizers
+        run: |
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build-asan -j"$(nproc)"
+          cd build-asan && ctest --output-on-failure
+
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar e compilar
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j
+      - name: Testes
+        run: cd build && ctest -C Release --output-on-failure
+      - name: Bootstrap headless
+        run: ./build/runtime/Release/vygo-bootstrap.exe --frames 60 --script scripts/main.lua

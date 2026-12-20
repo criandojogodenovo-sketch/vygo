@@ -1,0 +1,144 @@
+# Arquitetura da VYGO Engine
+
+> Versão 0.1.0 — Marco 1 (fundação). Este documento descreve **o que existe hoje**
+> e o que está planeado; nada aqui declara funcionalidade não implementada.
+
+## Visão geral
+
+A VYGO é uma engine 3D exclusivamente gráfica (sem 2D), multiplataforma
+(Android, Windows, Linux), com núcleo C++20, renderização Vulkan e lógica de
+jogo em Lua 5.4. A arquitetura é modular com fronteiras claras entre
+subsystems, mas sem fragmentação: os módulos vivem no mesmo alvo de build
+(`vygo_engine`) e comunicam por interfaces explícitas.
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    Aplicações                            │
+│   vygo-bootstrap (runtime)   editor (futuro)            │
+├─────────────────────────────────────────────────────────┤
+│  VRuntime — orquestração, ciclo principal, estado        │
+├──────────┬──────────┬──────────┬───────────┬────────────┤
+│ VPlatform│ VRenderer│ VScene   │ VScript   │ VDiagnostics│
+│ (janela/ │ (Vulkan) │ (world)  │ (Lua 5.4)│ (diagnóstico)│
+│  input)  │          │          │           │             │
+├──────────┴──────────┴──────────┴───────────┴────────────┤
+│  VCore — tipos, IDs estáveis, tempo, eventos, matemática │
+│  VObjects — VObject, VComponent, VTransform, VCamera...  │
+├─────────────────────────────────────────────────────────┤
+│  third_party: Lua 5.4 (MIT) · volk (MIT) · Vulkan-Headers│
+└─────────────────────────────────────────────────────────┘
+```
+
+## Módulos e responsabilidades
+
+### VCore (`vygo::vc`)
+Fundação partilhada por tudo:
+- **Tipos base** (`Fundamental.hpp`): aliases `i8..u64/f32/f64/usize/isize` no
+  namespace raiz `vygo`, `ObjectId` (handle estável de 8 bytes: índice+geração).
+- **ObjectPool** (`ObjectPool.hpp`): pool genérico com slots indexados e
+  geração incremental. Handles reciclados ficam invalidados — a base dos
+  IDs estáveis de objetos.
+- **Clock** (`Time.hpp`): relógio monotónico com fonte substituível
+  (`ITimeSource`) para testes determinísticos; delta limitado por omissão
+  a 100 ms.
+- **EventBus** (`EventBus.cpp`): barramento single-thread, subscrições por
+  token cancelável.
+- **Math** (`Math.hpp`): `Vec2/3/4`, `Quat`, `Mat4` column-major (Vulkan:
+  profundidade 0..1, Y invertida na projeção), `LookAt`, `Perspective`,
+  composição TRS.
+
+### VDiagnostics (`vygo::vd`)
+Sistema de diagnóstico próprio — deliberadamente **não** é um log genérico:
+- Severidades: Trace / Info / Warning / Error / Critical.
+- Módulos de origem: 15 módulos com prefixos (VCO, VPL, VRE, VSC, VOB, VSR,
+  VAU, VAS, VAN, VEN, VUI, VED, VRT, VDI, VGM).
+- Códigos `VXX-NNN` (ex.: `VRE-012`) com macro `VYGO_DIAG_CODE`.
+- Contexto: ficheiro/linha/função + campo `detail` livre (nome do asset, etc.).
+- Sinks: `ConsoleSink` (cores ANSI opcionais) e `RingBufferSink` (2048
+  registos; alimenta o futuro editor e os testes).
+- `DiagnosticsHub` com contadores por severidade e `Stamp(tempo, frame)` para
+  carimbar registos com o momento exato da ocorrência.
+
+### VPlatform (`vygo::vp`)
+Abstração de plataforma. Marco 1: **backend Headless** (CI/testes/servidor),
+com a interface completa desenhada para os backends de janela:
+- `IPlatform`: `Initialize/PumpEvents/Shutdown`, `Lifecycle()` (Running/
+  Paused/Stopped/Terminated — alinhado com o ciclo Android), `Input()`,
+  `NativeWindow()`, `TimeNow()`.
+- `InputState`: teclado (256 códigos lógicos), rato (3 botões + deltas),
+  transições "pressed" limpas por frame.
+- A escolha SDL3 para desktop com janela está registada no ADR-0002;
+  integração no Marco 2.
+
+### VRenderer (`vygo::vr`)
+Inicialização Vulkan progressiva e honesta (estados explícitos):
+`Uninitialized → LoaderReady → InstanceReady → DeviceReady → SurfaceReady`.
+- Loader via **volk** (dlopen do `libvulkan.so.1` / `vulkan-1.dll`).
+- Instância com camadas de validação **se disponíveis** (sem falhar sem elas)
+  e `VK_EXT_debug_utils` com callback para o VDiagnostics.
+- Enumeração e pontuação de dispositivos físicos (discreta > integrada;
+  memória local como desempate); família de fila gráfica obrigatória.
+- Dispositivo lógico + fila gráfica; `volkLoadDevice` para os entrypoints.
+- `InitTrace` expõe exatamente o que aconteceu (extensões, camadas,
+  dispositivos, notas) — sem fingir GPU onde não há.
+- Swapchain/superfície: **planeado no Marco 2** (exige plataforma com janela).
+
+### VScene (`vygo::vs`) e VObjects (`vygo::vo`)
+- `SceneManager`: criação/destruição (subárvore completa), `Find` por handle
+  estável, `FindByName`, reparenting com **deteção de ciclos**, câmara ativa
+  (uma por cena), travessia pré-ordem.
+- `VObject`: agregação de componentes (um por tipo no marco 1), nome,
+  hierarquia pai/filhos, `WorldMatrix()` composta desde a raiz.
+- Componentes: `VTransform` (TRS), `VCamera` (FOV/near/far/ativa),
+  `VMeshRenderer` (referência lógica a mesh/material por nome).
+
+### VScript (`vygo::vscript`)
+Runtime Lua 5.4 com API própria (ADR-0003 — integração via Lua C API direta):
+- Ciclo de vida: `VYGO_Start` → `VYGO_Update(dt)` → `VYGO_OnDestroy`
+  (funções globais opcionais; scripts podem definir só as que precisam).
+- API `VYGO.*` em quatro módulos: `VYGO.Objects`, `VYGO.Scene`,
+  `VYGO.Diagnostics`, `VYGO.Time` (contrato completo em
+  `docs/SCRIPTING_API.md`).
+- Tratamento de erros em três camadas: erro de sintaxe rejeita o chunk;
+  erro de runtime reporta `VSR-100` e incrementa contador; **circuit
+  breaker** desativa o script após 3 erros sem o derrubar a engine.
+- IDs de objetos trocados com Lua como inteiros packed (u64) — nunca
+  ponteiros.
+
+### VRuntime (`vygo::vrt`)
+Orquestrador: inicializa subsistemas por ordem (diagnóstico → plataforma →
+renderer → cena → scripts), executa o ciclo principal (eventos → ciclo de
+vida → tempo → scripts → render → input), encerra na ordem inversa.
+`StatusReport()` imprime o estado real de cada subsistema. Falha de Vulkan
+**não** impede o arranque (jogo sem renderização); falha de plataforma sim.
+
+## Fluxo de um frame
+
+1. `StampDiagnostics` — carimba tempo/frame nos próximos registos.
+2. `PumpEvents` — SO: janela/input/pedido de quit.
+3. Lifecycle — Android `Paused/Stopped` suspende a simulação.
+4. `Clock::Tick` — delta limitado.
+5. `ScriptRuntime::UpdateAll(dt)` — `VYGO_Update` em scripts ativos.
+6. (Marco 2) `RenderFrame` — command buffers + present.
+7. `InputState::EndFrame` — limpa transições.
+
+## Regras de qualidade
+
+- **RAII** em todos os recursos Vulkan (destruição na ordem inversa;
+  `vkDeviceWaitIdle` antes de destruir o device).
+- **Ownership**: `unique_ptr` para subsistemas do Runtime; move-only nos
+  contextos; `VYGO_NON_COPYABLE` onde copiar não faz sentido.
+- **IDs estáveis**: todo o acesso a objetos passa por `ObjectId` validado
+  (geração); nenhum ponteiro cru atravessa a fronteira C++/Lua.
+- **Degradação controlada**: script/asset/renderer falham → diagnóstico +
+  continuação; plataforma falha → encerramento.
+- **Testes**: suítes VCore e integração (cena+Lua+runtime) em CTest, com
+  ASan+UBSan no build de desenvolvimento.
+
+## O que NÃO existe ainda (honestidade da documentação)
+
+- Janela/superfície/swapchain (Marco 2, com backend SDL3 e Android).
+- Renderização de geometria (pipeline gráfico, meshes, materiais).
+- Física, animação, áudio, partículas, assets GLTF, editor, VUI.
+- Sandboxing por script (ambientes Lua isolados) — planeado no Marco 3.
+- Build Android (NDK toolchain configurado, integração no Marco 4).

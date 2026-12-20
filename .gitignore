@@ -1,0 +1,28 @@
+# build
+build/
+build-*/
+out/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+compile_commands.json
+
+# artefactos
+*.o
+*.a
+*.so
+*.exe
+*.apk
+*.dylib
+*.lib
+*.dll
+
+# sistema
+.DS_Store
+Thumbs.db
+
+# python (ferramentas)
+__pycache__/
+Testing/

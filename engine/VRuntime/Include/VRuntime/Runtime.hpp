@@ -1,0 +1,99 @@
+// VYGO Engine — VRuntime/Runtime.hpp
+// Orquestrador da engine: inicializa subsistemas por ordem, executa o ciclo
+// principal e encerra na ordem inversa. Falha de um subsistema não derruba
+// os outros (degradação controlada, registada em diagnóstico).
+
+#pragma once
+
+#include "VCore/Fundamental.hpp"
+#include "VCore/Macros.hpp"
+#include "VCore/Time.hpp"
+#include "VCore/EventBus.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+#include "VPlatform/Platform.hpp"
+#include "VRenderer/Renderer.hpp"
+#include "VScene/Scene.hpp"
+#include "VScript/ScriptRuntime.hpp"
+
+#include <memory>
+#include <string>
+
+namespace vygo::vrt
+{
+
+/// Configuração do runtime.
+struct RuntimeDesc
+{
+    vp::PlatformDesc   platform;
+    vr::RendererDesc   renderer;
+    vscript::ScriptRuntimeDesc script;
+    std::string        startupSceneName = "MainScene";
+    /// Script de arranque (caminho .lua) — vazio => sem script inicial.
+    std::string        startupScript;
+    /// Frames a executar quando <= 0 => até quit (headless de CI usa > 0).
+    i32                maxFrames = -1;
+    /// Sem cor ANSI na consola (CI/logs redirecionados).
+    bool               colorConsole = true;
+};
+
+/// Estado dos subsistemas para relatório honesto.
+struct SubsystemStatus
+{
+    bool platform = false;
+    bool diagnostics = false;
+    bool rendererDevice = false; // true apenas com device pronto
+    bool rendererInstance = false;
+    bool scene = false;
+    bool script = false;
+};
+
+/// Runtime principal da VYGO.
+class Runtime
+{
+public:
+    Runtime() = default;
+    ~Runtime() { Shutdown(); }
+
+    VYGO_NON_COPYABLE(Runtime);
+
+    /// Inicializa todos os subsistemas (ordem documentada em ARCHITECTURE.md).
+    /// Devolve false apenas se a plataforma falhar (nada mais corre sem ela).
+    bool Initialize(const RuntimeDesc& desc);
+
+    /// Ciclo principal. Devolve código de saída (0 = sucesso).
+    int  Run();
+
+    /// Encerra subsistemas na ordem inversa. Idempotente.
+    void Shutdown();
+
+    // acesso para aplicações embutidas / testes
+    [[nodiscard]] vs::SceneManager&        Scene()       { return *m_scene; }
+    [[nodiscard]] vscript::ScriptRuntime&  Scripts()     { return *m_scripts; }
+    [[nodiscard]] vr::RendererContext&     Renderer()    { return *m_renderer; }
+    [[nodiscard]] vp::IPlatform*           Platform()    { return m_platform.get(); }
+    [[nodiscard]] vd::DiagnosticsHub&      Diag()        { return *m_diag; }
+    [[nodiscard]] vc::EventBus&            Events()      { return m_events; }
+    [[nodiscard]] vc::Clock&               Clock()       { return m_clock; }
+    [[nodiscard]] const SubsystemStatus&   Status() const { return m_status; }
+
+    /// Relatório textual de estado (para arranque e testes).
+    [[nodiscard]] std::string StatusReport() const;
+
+private:
+    void SetupDefaultScene();
+    void StampDiagnostics();
+
+    RuntimeDesc m_desc{};
+    SubsystemStatus m_status{};
+
+    std::unique_ptr<vd::DiagnosticsHub> m_diag;
+    std::unique_ptr<vp::IPlatform>      m_platform;
+    std::unique_ptr<vr::RendererContext> m_renderer;
+    std::unique_ptr<vs::SceneManager>   m_scene;
+    std::unique_ptr<vscript::ScriptRuntime> m_scripts;
+    vc::Clock   m_clock{0.1f};
+    vc::EventBus m_events;
+    bool m_initialized = false;
+};
+
+} // namespace vygo::vrt
