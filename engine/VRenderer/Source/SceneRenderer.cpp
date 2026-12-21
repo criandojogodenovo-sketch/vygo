@@ -7,6 +7,7 @@
 #include "VObjects/CameraController.hpp"
 #include "VRenderer/Geometry.hpp"
 #include "VAssets/AssetManager.hpp"
+#include "VAssets/AssetPath.hpp"
 
 #include <fstream>
 #include <sstream>
@@ -220,8 +221,10 @@ int SceneRenderer::EnsureAssetUploaded(const std::string& assetPath)
         // importação em disco; em RAM, embedded não suportado no M4)
         if (t.path.rfind("embedded://", 0) == 0) return -1;
 
-        // ficheiro: ler + descodificar
-        std::string abs = m_assets->Resolve(t.path);
+        // ficheiro: resolver RELATIVO AO DIRETORIO DO ASSET (como no GLTF)
+        const std::string rel =
+            va::AssetPath::Join(va::AssetPath::Parent(assetPath), t.path);
+        std::string abs = m_assets->Resolve(rel);
         std::ifstream f(abs, std::ios::binary);
         if (!f.is_open()) return -1;
         std::ostringstream ss;

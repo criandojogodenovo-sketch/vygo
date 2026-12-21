@@ -33,6 +33,10 @@ bool TexturePool::Initialize(RenderSystem* rs)
     if (vkCreateSampler(dev, &sn, nullptr, &m_samplerNearest) != VK_SUCCESS)
         return false;
 
+    // dummy 1x1 branco: binds de materiais sem textura nunca ficam invalidos
+    const u8 white[4] = {255, 255, 255, 255};
+    if (Upload("__dummy", white, 1, 1) < 0) return false;
+
     return true;
 }
 
