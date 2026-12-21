@@ -2,13 +2,13 @@
 
 - Data: 2026-12-21 (UTC)
 - Repositório: `https://github.com/criandojogodenovo-sketch/vygo.git`
-- HEAD de código: `a37f33a8005a5cd6c552124aab95dcad0b4095fe`
-- Workflows Android finais:
-  - `android`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50904047058> — **success**
-  - `android-diagnostic`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50904047298> — **success**
-  - `build`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50904047206> — **failure pré-existente desktop** (não bloqueia o APK Android)
-- APK debug final do workflow `android`: artifact `17481958134`; SHA-256 local do `app-debug.apk`:
-  `ded0f09fc3edbb3af217914455c57769648786c825ba3d755c03f743b8a04841`
+- Código funcional final validado em CI: `a37f33a8005a5cd6c552124aab95dcad0b4095fe`; este relatório é atualizado após esse build e não altera código.
+- Workflows Android do HEAD final:
+  - `android`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50905120650> — **success**
+  - `android-diagnostic`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50905120587> — **success**
+  - `build`: <https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50905120584> — **failure pré-existente desktop** (não bloqueia o APK Android)
+- APK debug final do workflow `android`: artifact `17483197188`; SHA-256 local do `app-debug.apk`:
+  `0c12bf712d01b2c2c9b368e2fb1b9c9d33f7c4f87ccfdc2c3db1f60d79c20934`
 - Tamanho do APK: 16 626 243 bytes; ABIs: `arm64-v8a`, `x86_64`.
 
 > **Limite de honestidade:** o APK foi compilado e passou o gate estático/CI Android, mas **não foi executado no Realme RMX3624 nesta máquina**. Não existe dispositivo ADB ligado nem emulador KVM utilizável; os 13 testes de runtime permaneceram `SKIPPED/STATIC_ONLY`. Portanto, este relatório prova compilação, gate estático e instrumentação; **não prova o primeiro frame físico**.
@@ -149,9 +149,9 @@ getFilesDir         -> "()Ljava/io/File;"
 
 ### 5.2 CI Android
 
-- `android` (`50904047058`): `assembleDebug` **success**; validação de APK **success**.
+- `android` (`50905120650`): `assembleDebug` **success**; validação de APK **success**.
 - Validação CI confirma: ABIs `arm64-v8a` e `x86_64`, `DT_NEEDED`, símbolo `SDL_main`, símbolo JNI, atividade lançável `com.vygo.engine.MainActivity`, strings de diagnóstico.
-- `android-diagnostic` (`50904047298`): gate estático `GATE_PASS`; veredito `STATIC_ONLY` por ausência de dispositivo/KVM de runtime.
+- `android-diagnostic` (`50905120587`): gate estático `GATE_PASS`; veredito `STATIC_ONLY` por ausência de dispositivo/KVM de runtime.
 
 ### 5.3 Testes NÃO executados (pendentes de dispositivo físico)
 
@@ -169,7 +169,7 @@ Os seguintes itens do 5B.4 permaneceram `SKIPPED` e não podem ser considerados 
 - primeiro frame visível/screenshot não vazio;
 - ausência de SIGABRT/SIGSEGV/JNI DETECTED ERROR durante os testes físicos.
 
-O workflow `build` continua vermelho pelos fallos desktop já conhecidos: `scene_script` SegFault/heap-use-after-free em sanitizers, falhas de assets em ASan e Windows `0xc0000409`. Esses fallos não substituem nem validam o runtime Android.
+O workflow `build` (`50905120584`) continua vermelho pelos fallos desktop já conhecidos: `scene_script` SegFault/heap-use-after-free em sanitizers, falhas de assets em ASan e Windows `0xc0000409`. Esses fallos não substituem nem validam o runtime Android.
 
 ## 6. Procedimento de validação física obrigatória
 
