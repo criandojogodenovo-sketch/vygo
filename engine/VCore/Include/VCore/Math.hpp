@@ -6,6 +6,7 @@
 
 #include "VCore/Fundamental.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -170,6 +171,23 @@ struct Quat
         return v + t * w + Vec3::Cross(q, t);
     }
 
+    /// Conjugado (inverso de quaternion unitário).
+    [[nodiscard]] constexpr Quat Conjugated() const { return {-x, -y, -z, w}; }
+
+    /// Euler em graus (ordem YXZ — inversa de FromEulerDegrees).
+    [[nodiscard]] Vec3 ToEulerDegrees() const
+    {
+        // YXZ extrinsic (Tait-Bryan): yaw=Y, pitch=X, roll=Z
+        const f32 sinp = 2.0f * (w * x - y * z);
+        Vec3 e;
+        e.x = Degrees(std::asin(std::clamp(sinp, -1.0f, 1.0f)));            // pitch
+        e.y = Degrees(std::atan2(2.0f * (w * y + x * z),                    // yaw
+                                 1.0f - 2.0f * (x * x + y * y)));
+        e.z = Degrees(std::atan2(2.0f * (w * z + x * y),                    // roll
+                                 1.0f - 2.0f * (y * y + z * z)));
+        return e;
+    }
+
     [[nodiscard]] f32 Length() const { return std::sqrt(x*x + y*y + z*z + w*w); }
 
     [[nodiscard]] Quat Normalized() const
@@ -249,6 +267,52 @@ struct Mat4
         r.m[1][0]=sy.x; r.m[1][1]=sy.y; r.m[1][2]=sy.z; r.m[1][3]=0;
         r.m[2][0]=sz.x; r.m[2][1]=sz.y; r.m[2][2]=sz.z; r.m[2][3]=0;
         r.m[3][0]=translation.x; r.m[3][1]=translation.y; r.m[3][2]=translation.z; r.m[3][3]=1;
+        return r;
+    }
+
+    /// Inversa genérica 4x4 (cofatores). Det=0 devolve identidade.
+    [[nodiscard]] static Mat4 Inverse(const Mat4& mat)
+    {
+        const f32 (&a)[4][4] = mat.m;
+        // cofatores 2x2
+        const f32 s0 = a[0][0]*a[1][1] - a[1][0]*a[0][1];
+        const f32 s1 = a[0][0]*a[1][2] - a[1][0]*a[0][2];
+        const f32 s2 = a[0][0]*a[1][3] - a[1][0]*a[0][3];
+        const f32 s3 = a[0][1]*a[1][2] - a[1][1]*a[0][2];
+        const f32 s4 = a[0][1]*a[1][3] - a[1][1]*a[0][3];
+        const f32 s5 = a[0][2]*a[1][3] - a[1][2]*a[0][3];
+
+        const f32 c5 = a[2][2]*a[3][3] - a[3][2]*a[2][3];
+        const f32 c4 = a[2][1]*a[3][3] - a[3][1]*a[2][3];
+        const f32 c3 = a[2][1]*a[3][2] - a[3][1]*a[2][2];
+        const f32 c2 = a[2][0]*a[3][3] - a[3][0]*a[2][3];
+        const f32 c1 = a[2][0]*a[3][2] - a[3][0]*a[2][2];
+        const f32 c0 = a[2][0]*a[3][1] - a[3][0]*a[2][1];
+
+        const f32 det = s0*c5 - s1*c4 + s2*c3 + s3*c2 - s4*c1 + s5*c0;
+        if (det == 0.0f) return Mat4::Identity();
+        const f32 invDet = 1.0f / det;
+
+        Mat4 r;
+        r.m[0][0] = ( a[1][1]*c5 - a[1][2]*c4 + a[1][3]*c3) * invDet;
+        r.m[0][1] = (-a[0][1]*c5 + a[0][2]*c4 - a[0][3]*c3) * invDet;
+        r.m[0][2] = ( a[3][1]*s5 - a[3][2]*s4 + a[3][3]*s3) * invDet;
+        r.m[0][3] = (-a[2][1]*s5 + a[2][2]*s4 - a[2][3]*s3) * invDet;
+
+        r.m[1][0] = (-a[1][0]*c5 + a[1][2]*c2 - a[1][3]*c1) * invDet;
+        r.m[1][1] = ( a[0][0]*c5 - a[0][2]*c2 + a[0][3]*c1) * invDet;
+        r.m[1][2] = (-a[3][0]*s5 + a[3][2]*s2 - a[3][3]*s1) * invDet;
+        r.m[1][3] = ( a[2][0]*s5 - a[2][2]*s2 + a[2][3]*s1) * invDet;
+
+        r.m[2][0] = ( a[1][0]*c4 - a[1][1]*c2 + a[1][3]*c0) * invDet;
+        r.m[2][1] = (-a[0][0]*c4 + a[0][1]*c2 - a[0][3]*c0) * invDet;
+        r.m[2][2] = ( a[3][0]*s4 - a[3][1]*s2 + a[3][3]*s0) * invDet;
+        r.m[2][3] = (-a[2][0]*s4 + a[2][1]*s2 - a[2][3]*s0) * invDet;
+
+        r.m[3][0] = (-a[1][0]*c3 + a[1][1]*c1 - a[1][2]*c0) * invDet;
+        r.m[3][1] = ( a[0][0]*c3 - a[0][1]*c1 + a[0][2]*c0) * invDet;
+        r.m[3][2] = (-a[3][0]*s3 + a[3][1]*s1 - a[3][2]*s0) * invDet;
+        r.m[3][3] = ( a[2][0]*s3 - a[2][1]*s1 + a[2][2]*s0) * invDet;
         return r;
     }
 

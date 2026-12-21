@@ -406,6 +406,29 @@ bool RenderSystem::CreateFrameSync()
         fi.flags = VK_FENCE_CREATE_SIGNALED_BIT; // primeiro wait não bloqueia
         if (vkCreateFence(dev, &fi, nullptr, &f.inFlight) != VK_SUCCESS) return false;
     }
+
+    // recursos de readback (screenshots da janela + modo offscreen)
+    if (m_readbackPool == VK_NULL_HANDLE)
+    {
+        VkCommandPoolCreateInfo pc{};
+        pc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pc.queueFamilyIndex = m_ctx->GraphicsQueueFamily();
+        if (vkCreateCommandPool(dev, &pc, nullptr, &m_readbackPool) != VK_SUCCESS)
+            return false;
+
+        VkCommandBufferAllocateInfo cb{};
+        cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cb.commandPool = m_readbackPool;
+        cb.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cb.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(dev, &cb, &m_readbackCmd) != VK_SUCCESS)
+            return false;
+
+        VkFenceCreateInfo fci{};
+        fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        if (vkCreateFence(dev, &fci, nullptr, &m_readbackFence) != VK_SUCCESS)
+            return false;
+    }
     return true;
 }
 
@@ -492,22 +515,7 @@ bool RenderSystem::CreateOffscreenTarget()
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                       &m_readbackBuffer, &m_readbackMemory)) return false;
 
-    // pool + cmd para readback
-    VkCommandPoolCreateInfo pc{};
-    pc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    pc.queueFamilyIndex = m_ctx->GraphicsQueueFamily();
-    if (vkCreateCommandPool(dev, &pc, nullptr, &m_readbackPool) != VK_SUCCESS) return false;
-
-    VkCommandBufferAllocateInfo cb{};
-    cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    cb.commandPool = m_readbackPool;
-    cb.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cb.commandBufferCount = 1;
-    if (vkAllocateCommandBuffers(dev, &cb, &m_readbackCmd) != VK_SUCCESS) return false;
-
-    VkFenceCreateInfo fci{};
-    fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (vkCreateFence(dev, &fci, nullptr, &m_readbackFence) != VK_SUCCESS) return false;
+    // pool/cmd/fence de readback já criados em CreateFrameSync (partilhados)
 
     // guardar depth local (libertado no Shutdown)
     m_offscreenDepthImage = depthImage;
@@ -669,6 +677,8 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
         vkResetFences(m_ctx->Device(), 1, &f.inFlight);
         vkResetCommandBuffer(cmd, 0);
     }
+
+    m_currentImageIndex = imageIndex; // para screenshots da swapchain
 
     RecordCommandBuffer(cmd, imageIndex, items, viewProj);
 
@@ -834,11 +844,109 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         m_stats.drawCalls++;
     }
 
+    // overlay do editor (ImGui): dentro do render pass, após a cena
+    if (m_overlayFn != nullptr)
+        m_overlayFn(m_overlayUser, cmd);
+
     vkCmdEndRenderPass(cmd);
     vkEndCommandBuffer(cmd);
 }
 
 // ---------------------------------------------------------------- readback
+
+std::vector<u8> RenderSystem::ReadbackSwapchainPixels()
+{
+    if (m_desc.offscreen) return ReadbackPixels();
+    if (m_ctx == nullptr || m_readbackPool == VK_NULL_HANDLE) return {};
+
+    VkDevice dev = m_ctx->Device();
+    VkImage image = m_swapchain.Image(m_currentImageIndex);
+    if (image == VK_NULL_HANDLE) return {};
+
+    // buffer temporário para a cópia
+    const VkDeviceSize size = VkDeviceSize(m_width) * m_height * 4;
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    if (!CreateBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      &buf, &mem))
+        return {};
+
+    // espera o frame em curso terminar antes de ler a imagem
+    vkDeviceWaitIdle(dev);
+
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    if (vkBeginCommandBuffer(m_readbackCmd, &bi) != VK_SUCCESS)
+    {
+        vkDestroyBuffer(dev, buf, nullptr);
+        vkFreeMemory(dev, mem, nullptr);
+        return {};
+    }
+
+    // barreira: PRESENT_SRC -> TRANSFER_SRC
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(m_readbackCmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &barrier);
+
+    VkBufferImageCopy region{};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = {m_width, m_height, 1};
+    vkCmdCopyImageToBuffer(m_readbackCmd, image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+
+    // barreira de volta
+    VkImageMemoryBarrier back = barrier;
+    back.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    back.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    back.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    back.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    vkCmdPipelineBarrier(m_readbackCmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                         0, nullptr, 1, &back);
+    vkEndCommandBuffer(m_readbackCmd);
+
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &m_readbackCmd;
+    if (vkQueueSubmit(m_ctx->GraphicsQueue(), 1, &si, m_readbackFence) != VK_SUCCESS ||
+        vkWaitForFences(dev, 1, &m_readbackFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+    {
+        vkResetFences(dev, 1, &m_readbackFence);
+        vkDestroyBuffer(dev, buf, nullptr);
+        vkFreeMemory(dev, mem, nullptr);
+        return {};
+    }
+    vkResetFences(dev, 1, &m_readbackFence);
+
+    std::vector<u8> pixels(static_cast<usize>(size));
+    void* mapped = nullptr;
+    if (vkMapMemory(dev, mem, 0, size, 0, &mapped) != VK_SUCCESS)
+    {
+        pixels.clear();
+    }
+    else
+    {
+        std::memcpy(pixels.data(), mapped, static_cast<usize>(size));
+        vkUnmapMemory(dev, mem);
+    }
+
+    vkDestroyBuffer(dev, buf, nullptr);
+    vkFreeMemory(dev, mem, nullptr);
+    return pixels;
+}
 
 std::vector<u8> RenderSystem::ReadbackPixels()
 {

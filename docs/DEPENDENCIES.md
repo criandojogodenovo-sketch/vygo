@@ -9,6 +9,8 @@ reproduzível sem gestor de pacotes e funciona offline após o clone.
 | volk | 1.3.296.0 | MIT | Meta-loader Vulkan | Carrega o loader e os entrypoints em runtime; remove a dependência de linkar `libvulkan`; usada por engines de produção |
 | Vulkan-Headers | 1.3.296 | Apache-2.0 / MIT | Definições da API Vulkan | Headers oficiais Khronos; versão pinada para reprodutibilidade |
 | SDL3 | 3.2.20 | Zlib | Janela/input/eventos desktop | Suporte Vulkan first-class (`SDL_Vulkan_CreateSurface`); mantida ativamente; uma camada para Win+Linux (ADR-0002/0005) |
+| Dear ImGui | 1.92.5 | MIT | UI do editor | Padrão de facto para ferramentas de engines; backends SDL3+Vulkan oficiais; tema VYGO aplicado. Apenas no editor — `VYGO_BUILD_EDITOR=OFF` remove-a do build de jogo (ADR-0008) |
+| nlohmann/json | 3.11.3 | MIT | Serialização `.vscene`/`project.vygo` | Header único, zero deps, multiplataforma (NDK/MSVC/GCC), erros com posição do byte (ADR-0009) |
 
 ## Avaliadas e rejeitadas (por agora)
 

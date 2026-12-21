@@ -50,6 +50,10 @@ public:
     // ------------------------------------------------------------- estado
     [[nodiscard]] bool IsValid() const { return m_swapchain != VK_NULL_HANDLE; }
     [[nodiscard]] u32  ImageCount() const { return static_cast<u32>(m_images.size()); }
+    [[nodiscard]] VkImage Image(u32 index) const
+    {
+        return (index < m_images.size()) ? m_images[index] : VK_NULL_HANDLE;
+    }
     [[nodiscard]] u32  Width() const { return m_extent.width; }
     [[nodiscard]] u32  Height() const { return m_extent.height; }
     [[nodiscard]] f32  Aspect() const

@@ -120,6 +120,14 @@ public:
     /// Estado de input do frame (atualizado por PumpEvents).
     [[nodiscard]] virtual const InputState& Input() const = 0;
 
+    /// Input mutável (editor consome deltas/EndFrame; fim de frame limpa).
+    [[nodiscard]] virtual InputState& MutableInput() = 0;
+
+    /// Hook de eventos crus da plataforma (editor: ImGui_ImplSDL3_ProcessEvent).
+    /// O callback devolve false para a plataforma também processar o evento.
+    using RawEventHook = bool (*)(void* user, const void* sdlEvent);
+    virtual void SetRawEventHook(void* /*user*/, RawEventHook /*hook*/) {}
+
     /// Janela nativa (para criação de VkSurfaceKHR); inválida em headless.
     [[nodiscard]] virtual NativeWindowHandle NativeWindow() const = 0;
 

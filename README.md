@@ -1,65 +1,65 @@
 # VYGO Engine
 
-Engine 3D multiplataforma em C++20 com renderização Vulkan e scripting
-Lua 5.4. Em desenvolvimento ativo — **Marco 2 (viewport 3D) concluído**.
+Engine 3D multiplataforma em C++20 com renderização Vulkan, editor 3D
+próprio e scripting Lua 5.4. Em desenvolvimento ativo — **Marco 3
+(núcleo do editor 3D) concluído**.
 
 | | |
 |---|---|
 | Linguagem do núcleo | C++20 |
 | Gráficos | Vulkan 1.1 (único backend; sem OpenGL) |
-| Janela/Input | SDL3 (desktop) · ANativeActivity (Android, marco 4) |
+| Janela/Input | SDL3 (desktop) · ANativeActivity (Android, marco 5) |
+| Editor | VYGO Editor 3D (ImGui com tema próprio) |
 | Scripting | Lua 5.4 com API própria `VYGO.*` |
 | Build | CMake ≥ 3.24 |
 | Plataformas alvo | Android (NDK), Windows, Linux |
 
-## Estado real (Marco 2)
+## Estado real (Marco 3 — Editor 3D)
 
-O que **funciona hoje**, validado com GPU real (CI) e ICD de software
-lavapipe/llvmpipe localmente + testes automatizados:
+O que **funciona hoje**, validado com execução real (lavapipe/llvmpipe +
+janela X11 virtual) e 50 testes automatizados em 6 suítes:
 
-- **VPlatform + SDL3** — janela real, eventos, input (teclado/rato com
-  códigos lógicos próprios), resize, ciclo de vida, criação de
-  `VkSurfaceKHR` (todo o SDL confinado à VPlatform — ADR-0005).
-- **VRenderer completo** — swapchain (FIFO/MAILBOX, resize/recriação),
-  depth buffer (D32→D24 fallback), render pass, **2 pipelines** (sólido
-  iluminado + linhas overlay), vertex/index buffers, push constants,
-  **2 frames in flight** com fences/semáforos, apresentação validada.
-- **Geometria 3D real** — cubo (24 vértices, normais por face, índices),
-  grelha 10×10, eixos XYZ coloridos; shaders GLSL→SPIR-V embutidos
-  (ADR-0007) com iluminação lambert + rim.
-- **Câmara orbital** — órbita/pan/zoom (roda)/WASD+QE, pitch limitado,
-  projeção Vulkan correta (Y-flip + depth 0..1 — testada).
-- **Integração cena→render** — `SceneRenderer` percorre VObjects
-  (VTransform/VMeshRenderer) e emite draw calls; grelha/eixos/gizmos são
-  linhas overlay sem depth. **GizmoLayer** pronta para os gizmos do editor.
-- **Modo offscreen** — mesmo pipeline sem janela + readback de pixels:
-  é assim que a CI valida renderização real sem display.
-- **Apps**: `vygo-viewport` (janela + câmara interativa) e
-  `vygo-bootstrap` (headless + Lua).
+- **VYGO Editor 3D** (`vygo-editor`): janela com **hierarquia**
+  (árvore, seleção, renomeação, drag&drop reparenting, menu de
+  contexto), **inspector** (posição/rotação/escala com validação,
+  componentes), **toolbar** com identidade grafite/vermelho VYGO e
+  **janela de adicionar componentes** com pesquisa e categorias.
+- **Gizmos 3D interativos reais**: Move (setas), Rotate (círculos),
+  Scale (eixos com ponta) — picking por raio, arrasto com projeção em
+  plano, Local/Global, undo/redo, eixos XYZ nas cores canónicas com
+  destaque âmbar do eixo ativo.
+- **Projetos e cenas**: criação da estrutura padrão (`project.vygo`,
+  `Scenes/`, `Scripts/`, `Assets/...`), abertura, gravação; cenas em
+  **`.vscene` JSON legível** versionado com escrita atómica e validação
+  completa (JSON corrompido, IDs duplicados, pais inexistentes, ciclos,
+  componentes futuros ignorados sem falha).
+- **Seleção/picking** no viewport (raycast AABB) sincronizada com a
+  hierarquia; duplicação de subárvore; undo/redo de transformações.
+- Marcos anteriores mantidos: fundação completa (M1) e viewport Vulkan
+  com swapchain/2 frames in flight/câmara orbital (M2).
 
-Marco 1 (fundação: VCore, VDiagnostics, IDs estáveis, Lua 5.4 + API VYGO,
-cena com hierarquia, 23 testes) — tudo mantido e re-testado.
-
-O que **não existe ainda** ([ROADMAP](docs/ROADMAP.md)): materiais UBOs,
-texturas, GLTF (Marco 3), Android NDK (Marco 4), física, animação, áudio,
-editor.
+O que **não existe ainda** ([ROADMAP](docs/ROADMAP.md)): undo
+estrutural (criar/apagar), snap, consola do editor, UBOs/materiais,
+texturas, GLTF, Android NDK, física/animação/áudio.
 
 ## Compilar e executar
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-cd build && ctest --output-on-failure      # 4 suites, 29 testes
-./runtime/vygo-viewport                    # janela + cubo + grelha + câmara
+cd build && ctest --output-on-failure      # 6 suítes, 50 testes
+./runtime/vygo-editor                      # O EDITOR 3D
+./runtime/vygo-viewport                    # viewport simples
 ./runtime/vygo-bootstrap --frames 120 --script ../scripts/main.lua
 ```
 
-Dependências (Lua 5.4.7, volk, Vulkan-Headers, SDL3) vendorizadas — nada
-a instalar. Sem GPU a engine corre headless e reporta (`VRT-007`).
-Detalhes em [docs/BUILD_INSTRUCTIONS.md](docs/BUILD_INSTRUCTIONS.md).
+Dependências (Lua 5.4.7, volk, Vulkan-Headers, SDL3, Dear ImGui,
+nlohmann/json) vendorizadas — nada a instalar. Sem GPU a engine corre
+headless e reporta (`VRT-007`).
 
-Controlos do viewport: arrastar esq = orbitar · dir/meio = pan · roda =
-zoom · WASD+QE = mover alvo.
+Editor: `--project DIR` (cria se ausente) · `--frames N` (CI) ·
+`--screenshot f.ppm`. Controlos: Q/W/E/R ferramentas · G local/global ·
+Ctrl+Z/Y undo/redo · clique seleciona · arrastar esq orbita · roda zoom.
 
 ## Scripting
 
@@ -75,24 +75,26 @@ function VYGO_Update(deltaTime)
 end
 ```
 
-Sintaxe Lua 5.4 padrão, sem modificações. Contrato completo da API:
+Sintaxe Lua 5.4 padrão. Contrato completo:
 [docs/SCRIPTING_API.md](docs/SCRIPTING_API.md).
 
 ## Documentação
 
-- [Arquitetura](docs/ARCHITECTURE.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Arquitetura](docs/ARCHITECTURE.md) · [Arquitetura do editor](docs/EDITOR_ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md) · [UI do editor](docs/EDITOR_UI.md)
 - [VRenderer — técnica do Vulkan](docs/RENDERER.md)
-- [API de scripting](docs/SCRIPTING_API.md)
-- [Dependências e justificações](docs/DEPENDENCIES.md)
-- [Instruções de build](docs/BUILD_INSTRUCTIONS.md)
-- Decisões de arquitetura: [ADR-0001](docs/DECISIONS/ADR-0001-ids-estaveis.md) ·
-  [ADR-0002](docs/DECISIONS/ADR-0002-plataforma-sdl3-android.md) ·
-  [ADR-0003](docs/DECISIONS/ADR-0003-lua-c-api-direta.md) ·
-  [ADR-0004](docs/DECISIONS/ADR-0004-diagnostico-proprio.md) ·
-  [ADR-0005](docs/DECISIONS/ADR-0005-sdl3-x11-nomes.md) ·
-  [ADR-0006](docs/DECISIONS/ADR-0006-pipeline-vulkan-convention.md) ·
-  [ADR-0007](docs/DECISIONS/ADR-0007-shaders-embutidos.md)
+- [Formato .vscene e projetos](docs/PROJECT_FORMAT.md) · [Testes](docs/TESTING.md)
+- [API de scripting](docs/SCRIPTING_API.md) · [Dependências](docs/DEPENDENCIES.md) · [Build](docs/BUILD_INSTRUCTIONS.md)
+- Decisões: [ADR-0001](docs/DECISIONS/ADR-0001-ids-estaveis.md) ·
+  [0002](docs/DECISIONS/ADR-0002-plataforma-sdl3-android.md) ·
+  [0003](docs/DECISIONS/ADR-0003-lua-c-api-direta.md) ·
+  [0004](docs/DECISIONS/ADR-0004-diagnostico-proprio.md) ·
+  [0005](docs/DECISIONS/ADR-0005-sdl3-x11-nomes.md) ·
+  [0006](docs/DECISIONS/ADR-0006-pipeline-vulkan-convention.md) ·
+  [0007](docs/DECISIONS/ADR-0007-shaders-embutidos.md) ·
+  [0008](docs/DECISIONS/ADR-0008-imgui-editor.md) ·
+  [0009](docs/DECISIONS/ADR-0009-serializacao-json.md) ·
+  [0010](docs/DECISIONS/ADR-0010-editor-core-hooks.md)
 
 ## Licença
 

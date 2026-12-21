@@ -46,7 +46,36 @@ no ambiente aplicável. Nada é declarado antecipadamente.
       janela X11 virtual) e 29 testes em 4 suítes (ASan incluído).
 - [x] CI com lavapipe+xvfb para validar Vulkan ponta a ponta.
 
-## Marco 3 — Assets e cena persistente
+## Marco 3 — Núcleo do Editor 3D (CONCLUÍDO 2026-12-21)
+
+- [x] VEditor como módulo próprio: core sem UI (`Editor`, testável),
+  UI ImGui com tema grafite/vermelho VYGO (ADR-0008/0010).
+- [x] Hierarquia funcional: árvore, seleção, renomeação (duplo-clique),
+  criar/apagar/duplicar (subárvore com " (copy)"), reparenting por
+  drag&drop com rejeição de ciclos, tornar raiz.
+- [x] Inspector: posição/rotação Euler/escala com validação de finitos,
+  edição imediata na cena, componentes (VMeshRenderer, VCamera).
+- [x] Gizmos 3D interativos REAIS: Move/Rotate/Scale com picking por
+  raio, drag por projeção em plano, Local/Global, cancelamento,
+  undo/redo; eixos XYZ coloridos + destaque âmbar; alvos ×1.8 em toque.
+- [x] Sistema de componentes: consulta/adicionar/remover com unicidade;
+  janela add-component com pesquisa e categorias (futuras previstas).
+- [x] Projetos: criação da estrutura padrão, abrir/gravar/validar
+  (`project.vygo`); cenas `.vscene` JSON versionado com escrita
+  atómica e validação completa (corrompidos, IDs duplos, órfãos,
+  ciclos, componentes futuros) — ADR-0009.
+- [x] Picking no viewport (raycast AABB) sincronizado com hierarquia.
+- [x] Integração por hooks (ADR-0010): overlay ImGui no render pass
+  existente (sem 2º renderer), eventos SDL encaminhados, ciclo do
+  Runtime preservado; `VYGO_BUILD_EDITOR=OFF` = engine sem UI.
+- [x] Correções de fundação: `InputState::EndFrame` no ciclo (bug real
+  M2), `Mat4::Inverse`, `Quat::ToEulerDegrees`, `SetParent`→raiz,
+  `SetName`, `MutableInput`.
+- [x] 50 testes em 6 suítes (21 novos: editor 11 + serialização 10),
+  Release e ASan; editor validado end-to-end com janela real
+  (lavapipe+xvfb) e screenshot validado por regiões.
+
+## Marco 4 — Assets e materiais
 
 - [ ] VAssets: carregamento de `.vscene` (JSON legível) + cache.
 - [ ] Formato `.v3d` v1: header de metadados + blob binário (posições,
@@ -54,26 +83,27 @@ no ambiente aplicável. Nada é declarado antecipadamente.
 - [ ] Uniform buffers + descriptor sets (materiais dinâmicos, luzes).
 - [ ] Texturas/samplers; meshes externas no VMeshRenderer; GLTF/GLB.
 - [ ] Sandboxing de scripts (ambiente por script) + `VYGO.Input.*`.
+- [ ] Editor: undo estrutural (criar/apagar/reparent), snap, consola.
 
-## Marco 4 — Android
+## Marco 5 — Android
 
 - [ ] Toolchain NDK no CMake (presets); backend ANativeActivity.
 - [ ] Ciclo de vida Android real (Paused/Stopped testados).
+- [ ] Editor mobile horizontal (layout compacto já existe; pinch, DPI,
+      fontes próprias).
 - [ ] Storage Access Framework para pasta de projetos (sem permissões
       irrestritas), cache privada, escrita atómica.
 - [ ] APK de demonstração.
 
-## Marco 5 — Física e gameplay
+## Marco 6 — Física e gameplay
 
 - [ ] VPhysics: corpos estáticos/dinâmicos, gravidade, colisores.
 - [ ] `VYGO.Physics.*` + eventos `VYGO_OnCollision` reais.
 
-## Marco 6+ (ordenar à medida da necessidade)
+## Marco 7+ (ordenar à medida da necessidade)
 
 - VAnimation (timeline/tracks/keyframes/esquelética).
 - VAudio (fontes, espacial, efeitos).
 - Partículas; iluminação/sombras/HDRI/skybox/fog.
-- VUI (biblioteca de interface própria) + editor (desktop e Android,
-  tema escuro com detalhes vermelhos).
-- Importação GLTF/GLB; formatos `.vygo/.vscene/.vmat/.vscript/.vanim/.vui/.vfx`.
+- VUI (biblioteca de interface própria) para o jogo em runtime.
 - Exportação APK a partir do editor.

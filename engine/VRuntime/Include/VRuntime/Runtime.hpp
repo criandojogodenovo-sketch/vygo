@@ -92,6 +92,15 @@ public:
         return m_renderSystem ? m_renderSystem->Stats().drawCalls : 0;
     }
 
+    // ---- hooks do editor (Marco 3) ----
+    /// Callback por frame (após eventos, antes da câmara/scripts).
+    /// O editor recebe controlo: UI, gizmos, consumo de input.
+    void SetEditorHook(void* user, void (*fn)(void*))
+    {
+        m_editorHookUser = user;
+        m_editorHook = fn;
+    }
+
     /// Relatório textual de estado (para arranque e testes).
     [[nodiscard]] std::string StatusReport() const;
 
@@ -115,6 +124,10 @@ private:
     vc::Clock   m_clock{0.1f};
     vc::EventBus m_events;
     bool m_initialized = false;
+
+    // hook do editor: chamado por frame no ciclo principal
+    void* m_editorHookUser = nullptr;
+    void (*m_editorHook)(void*) = nullptr;
 };
 
 } // namespace vygo::vrt

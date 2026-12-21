@@ -106,8 +106,22 @@ bool SceneManager::IsDescendantOf(vo::VObject* obj, vo::VObject* maybeAncestor) 
 SceneResult SceneManager::SetParent(vc::ObjectId child, vc::ObjectId newParent)
 {
     vo::VObject* c = Find(child);
+    if (c == nullptr) return SceneResult::NotFound;
+
+    // newParent inválido => tornar raiz (usado pelo editor: drag para fora)
+    if (newParent == vc::kInvalidObjectId)
+    {
+        if (vo::VObject* old = c->Parent())
+        {
+            old->Internal_RemoveChild(c);
+            c->Internal_SetParent(nullptr);
+            m_roots.push_back(c);
+        }
+        return SceneResult::Ok;
+    }
+
     vo::VObject* p = Find(newParent);
-    if (c == nullptr || p == nullptr) return SceneResult::NotFound;
+    if (p == nullptr) return SceneResult::NotFound;
     if (c == p) return SceneResult::CycleDetected;
     if (IsDescendantOf(p, c)) return SceneResult::CycleDetected;
 

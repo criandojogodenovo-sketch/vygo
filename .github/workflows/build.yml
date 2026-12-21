@@ -40,6 +40,20 @@ jobs:
       - name: Bootstrap headless com script Lua
         run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua --no-color
 
+      - name: Editor 3D completo (xvfb + lavapipe) — cria projeto, edita, grava cena
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf CITestProj
+          xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 60 --no-color --screenshot editor_ci.ppm | tee editor.log
+          grep -q "render system pronto" editor.log || { echo "ERRO: editor nao inicializou"; exit 1; }
+          grep -q "cena gravada" editor.log || { echo "ERRO: cena nao gravada"; exit 1; }
+          grep -q "0 erros" editor.log || { echo "ERRO: erros no editor"; exit 1; }
+          test -s editor_ci.ppm || { echo "ERRO: screenshot vazio"; exit 1; }
+          # reabrir: persistencia validada
+          xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 10 --no-color | tee editor2.log
+          grep -q "cena carregada" editor2.log || { echo "ERRO: cena nao reaberta"; exit 1; }
+
+
   linux-asan:
     name: Linux (clang, ASan+UBSan)
     runs-on: ubuntu-latest

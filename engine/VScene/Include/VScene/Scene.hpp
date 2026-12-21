@@ -63,6 +63,7 @@ public:
 
     [[nodiscard]] usize ObjectCount() const { return m_objects.Size(); }
     [[nodiscard]] const std::string& Name() const { return m_name; }
+    void SetName(const std::string& n) { m_name = n; }
 
     // -------------------------------------------------------------- câmara
 

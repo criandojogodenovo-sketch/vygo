@@ -47,6 +47,7 @@ public:
 
     [[nodiscard]] AppLifecycle Lifecycle() const override { return m_lifecycle; }
     [[nodiscard]] const InputState& Input() const override { return m_input; }
+    [[nodiscard]] InputState& MutableInput() override { return m_input; }
 
     [[nodiscard]] NativeWindowHandle NativeWindow() const override { return {}; }
 

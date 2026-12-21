@@ -100,6 +100,45 @@ endif()
 add_library(vulkan-headers INTERFACE)
 target_include_directories(vulkan-headers INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/vulkan-headers/include)
 
+# ------------------------------------------------------- Dear ImGui (MIT)
+# UI do editor (ADR-0008): núcleo + backends SDL3 (input) e Vulkan (render).
+set(VYGO_IMGUI_SRC
+    imgui/imgui.cpp
+    imgui/imgui_draw.cpp
+    imgui/imgui_tables.cpp
+    imgui/imgui_widgets.cpp
+    imgui/imgui_demo.cpp   # demo: útil para referência; ~400KB de binário
+    imgui/backends/imgui_impl_vulkan.cpp
+)
+if(TARGET SDL3-static) # SDL3 vendorizada no mesmo configure
+    list(APPEND VYGO_IMGUI_SRC imgui/backends/imgui_impl_sdl3.cpp)
+endif()
+add_library(imgui STATIC ${VYGO_IMGUI_SRC})
+target_include_directories(imgui PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/imgui/backends
+)
+target_link_libraries(imgui PUBLIC vulkan-headers)
+target_compile_features(imgui PUBLIC cxx_std_20)
+# backend Vulkan usa os function pointers do volk (carregados pela engine):
+# evita o loader próprio (ponteiros NULL => crash em vkGetPhysicalDeviceProperties)
+target_compile_definitions(imgui PRIVATE
+    IMGUI_IMPL_VULKAN_USE_VOLK
+    "IMGUI_IMPL_VULKAN_VOLK_FILENAME=<volk.h>")
+target_include_directories(imgui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/volk)
+if(TARGET SDL3-static)
+    target_link_libraries(imgui PUBLIC SDL3-static)
+    set(VYGO_IMGUI_HAS_SDL3 ON)
+else()
+    set(VYGO_IMGUI_HAS_SDL3 OFF)
+    message(STATUS "VYGO: ImGui sem backend SDL3 (build headless)")
+endif()
+
+# -------------------------------------------------- nlohmann/json (MIT)
+# Serialização .vscene (ADR-0009): header-only.
+add_library(nlohmann-json INTERFACE)
+target_include_directories(nlohmann-json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+
 # no Linux, o loader real do sistema é usado em runtime (libvulkan.so.1)
 if(UNIX AND NOT ANDROID)
     find_library(VULKAN_LOADER vulkan)

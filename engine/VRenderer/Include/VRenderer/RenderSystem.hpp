@@ -144,6 +144,32 @@ public:
     /// Device/context expostos para ferramentas futuras (VUI, gizmos).
     [[nodiscard]] VkDevice Device() const { return m_ctx ? m_ctx->Device() : VK_NULL_HANDLE; }
 
+    // --------------------------------------------------- editor (Marco 3)
+    /// Callback de overlay desenhado DENTRO do render pass, após a cena
+    /// (ImGui e futuras UIs). Assinatura: (VkCommandBuffer).
+    void SetOverlayCallback(void* user, void (*fn)(void*, VkCommandBuffer))
+    {
+        m_overlayUser = user;
+        m_overlayFn = fn;
+    }
+
+    /// RenderPass do frame (para ImGui Vulkan backend init).
+    [[nodiscard]] VkRenderPass RenderPass() const { return m_renderPass; }
+
+    /// Fila gráfica + família (para ImGui init / futuras submissões).
+    [[nodiscard]] VkQueue GraphicsQueue() const
+    {
+        return m_ctx ? m_ctx->GraphicsQueue() : VK_NULL_HANDLE;
+    }
+    [[nodiscard]] u32 GraphicsQueueFamily() const
+    {
+        return m_ctx ? m_ctx->GraphicsQueueFamily() : 0u;
+    }
+
+    /// Copia a imagem atual da swapchain para RAM (RGBA8) — screenshots
+    /// da janela real do editor. Devolve vazio se indisponível.
+    [[nodiscard]] std::vector<u8> ReadbackSwapchainPixels();
+
 private:
     bool CreateRenderPass();
     bool CreatePipelines();
@@ -197,6 +223,11 @@ private:
     bool m_resizePending = false;
     u32 m_pendingWidth = 0, m_pendingHeight = 0;
     RenderStats m_stats{};
+
+    // overlay do editor (ImGui) — desenhado no fim do render pass
+    void* m_overlayUser = nullptr;
+    void (*m_overlayFn)(void*, VkCommandBuffer) = nullptr;
+    u32 m_currentImageIndex = 0;
 };
 
 } // namespace vygo::vr

@@ -242,21 +242,25 @@ int Runtime::Run()
         // 3. tempo
         m_clock.Tick();
 
-        // 4. câmara do editor (input deste frame)
+        // 4. hook do editor (antes da câmara: pode consumir input)
+        if (m_editorHook) m_editorHook(m_editorHookUser);
+
+        // 5. câmara do editor (input deste frame)
         if (m_renderSystem) PumpCameraInput();
 
-        // 5. scripts: VYGO_Update(dt)
+        // 6. scripts: VYGO_Update(dt)
         if (m_status.script && lc == vp::AppLifecycle::Running)
             m_scripts->UpdateAll(m_clock.Frame().delta);
 
-        // 6. render frame
+        // 7. render frame
         if (m_renderSystem && m_sceneRenderer &&
             lc != vp::AppLifecycle::Stopped)
         {
             RenderOneFrame();
         }
 
-        // 7. fim de frame (limpa transições de input)
+        // 8. fim de frame (limpa transições/deltas de input)
+        m_platform->MutableInput().EndFrame();
         frame++;
         if (m_desc.maxFrames > 0 && frame >= m_desc.maxFrames) running = false;
     }

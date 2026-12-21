@@ -1,7 +1,11 @@
 # =============================================================================
 # VYGO Engine — biblioteca estática com todos os módulos
 # =============================================================================
-add_library(vygo_engine STATIC
+# VEditor (Marco 3): core sempre compilado; EditorUI (ImGui) apenas quando
+# VYGO_BUILD_EDITOR=ON (headless de jogo dispensa a UI).
+option(VYGO_BUILD_EDITOR "Compilar módulo VEditor (UI ImGui + editor)" ON)
+
+set(VYGO_ENGINE_SOURCES
     # VCore
     VCore/Source/Time.cpp
     VCore/Source/EventBus.cpp
@@ -24,7 +28,18 @@ add_library(vygo_engine STATIC
     VScript/Source/ScriptRuntime.cpp
     # VRuntime
     VRuntime/Source/Runtime.cpp
+    # VEditor (Marco 3) — core independente de UI
+    VEditor/Source/Gizmo.cpp
+    VEditor/Source/Editor.cpp
+    VEditor/Source/SceneSerializer.cpp
+    VEditor/Source/ProjectManager.cpp
 )
+
+if(VYGO_BUILD_EDITOR)
+    list(APPEND VYGO_ENGINE_SOURCES VEditor/Source/EditorUI.cpp)
+endif()
+
+add_library(vygo_engine STATIC ${VYGO_ENGINE_SOURCES})
 
 # shaders SPIR-V embutidos (headers gerados por scripts/compile_shaders.sh)
 target_include_directories(vygo_engine PRIVATE
@@ -40,9 +55,15 @@ target_include_directories(vygo_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/VObjects/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VScript/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VRuntime/Include
+    ${CMAKE_CURRENT_SOURCE_DIR}/VEditor/Include
 )
 
-target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers)
+target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json)
+
+if(VYGO_BUILD_EDITOR)
+    target_link_libraries(vygo_engine PUBLIC imgui)
+    target_compile_definitions(vygo_engine PUBLIC VYGO_WITH_EDITOR=1)
+endif()
 
 # no Linux o loader Vulkan é carregado dinamicamente pelo volk (dlopen),
 # mas linkamos dl para garantir os símbolos

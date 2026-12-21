@@ -156,6 +156,10 @@ public:
         SDL_Event e;
         while (SDL_PollEvent(&e))
         {
+            // hook cru (editor/ImGui) — se consumir, não processamos
+            if (m_rawEventHook != nullptr && m_rawEventHook(m_rawEventUser, &e))
+                continue;
+
             switch (e.type)
             {
                 case SDL_EVENT_QUIT:
@@ -228,6 +232,7 @@ public:
 
     [[nodiscard]] AppLifecycle Lifecycle() const override { return m_lifecycle; }
     [[nodiscard]] const InputState& Input() const override { return m_input; }
+    [[nodiscard]] InputState& MutableInput() override { return m_input; }
 
     [[nodiscard]] NativeWindowHandle NativeWindow() const override
     {
@@ -284,6 +289,12 @@ public:
         if (m_window) SDL_SetWindowRelativeMouseMode(m_window, enabled);
     }
 
+    void SetRawEventHook(void* user, RawEventHook hook) override
+    {
+        m_rawEventUser = user;
+        m_rawEventHook = hook;
+    }
+
 private:
     bool InitWindow(const PlatformDesc& desc)
     {
@@ -320,6 +331,8 @@ private:
     InputState   m_input{};
     bool         m_quitRequested = false;
     bool         m_pendingResize = false;
+    void*        m_rawEventUser = nullptr;
+    RawEventHook m_rawEventHook = nullptr;
 };
 
 } // namespace

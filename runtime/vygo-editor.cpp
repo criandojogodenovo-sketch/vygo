@@ -1,0 +1,420 @@
+// VYGO Engine — runtime/vygo-editor.cpp
+// O EDITOR 3D da VYGO (Marco 3): viewport Vulkan + hierarquia + inspector
+// + gizmos + projetos/cenas. UI em Dear ImGui (ADR-0008) sobre o runtime
+// existente — nenhum renderer paralelo.
+
+#include "VRuntime/Runtime.hpp"
+#include "VEditor/Editor.hpp"
+#include "VEditor/EditorUI.hpp"
+#include "VEditor/SceneSerializer.hpp"
+#include "VEditor/ProjectManager.hpp"
+#include "VObjects/Object.hpp"
+#include "VObjects/CameraController.hpp"
+
+#if defined(VYGO_PLATFORM_SDL3)
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_vulkan.h>
+#include <SDL3/SDL.h>
+#endif
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+using namespace vygo;
+
+namespace
+{
+
+// ------------------------------------------------------------- estado global
+
+struct EditorApp
+{
+    vrt::Runtime*     runtime = nullptr;
+    ved::Editor       editor;
+    ved::EditorUI     ui;
+    ved::ProjectDesc  project;
+    bool              projectOpen = false;
+    bool              imguiReady = false;
+    bool              noUI = false; // modo debug: render sem UI
+};
+
+EditorApp g_app;
+
+// --------------------------------------------------------- raio do cursor
+
+/// Converte posição do rato em raio de mundo (câmara orbital).
+ved::Ray CursorRay(int mouseX, int mouseY)
+{
+    using namespace vygo::vc::math;
+
+    vr::RenderSystem* rs = g_app.runtime->Render();
+    vo::CameraController& cam = g_app.runtime->EditorCamera();
+    if (rs == nullptr) return {};
+
+    const f32 w = static_cast<f32>(rs->Width());
+    const f32 h = static_cast<f32>(rs->Height());
+
+    // NDC (Vulkan: Y para baixo já está correto com a projeção com flip)
+    const f32 ndcX = (static_cast<f32>(mouseX) / w) * 2.0f - 1.0f;
+    const f32 ndcY = (static_cast<f32>(mouseY) / h) * 2.0f - 1.0f;
+
+    const Mat4 viewProj = cam.ProjectionMatrix(rs->Aspect()) * cam.ViewMatrix();
+    const Mat4 invVP = Mat4::Inverse(viewProj);
+
+    // dois pontos em clip space (near/far em NDC z=0/1 — profundidade Vulkan)
+    const Vec4 nearPt = invVP * Vec4(ndcX, ndcY, 0.0f, 1.0f);
+    const Vec4 farPt  = invVP * Vec4(ndcX, ndcY, 1.0f, 1.0f);
+
+    Vec3 p0{nearPt.x / nearPt.w, nearPt.y / nearPt.w, nearPt.z / nearPt.w};
+    Vec3 p1{farPt.x / farPt.w, farPt.y / farPt.w, farPt.z / farPt.w};
+
+    ved::Ray ray;
+    ray.origin = p0;
+    ray.dir = (p1 - p0).Normalized();
+    return ray;
+}
+
+// -------------------------------------------------------------- overlay UI
+
+#if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
+
+void OverlayImGui(void*, VkCommandBuffer cmd)
+{
+    if (!g_app.noUI)
+        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+}
+
+/// Encaminha eventos SDL ao ImGui (hook cru da plataforma).
+bool EditorSDLEventHook(void*, const void* sdlEvent)
+{
+    return ImGui_ImplSDL3_ProcessEvent(static_cast<const SDL_Event*>(sdlEvent));
+}
+
+/// Frame do editor: UI + gizmos + input. Chamado pelo hook do runtime.
+void EditorFrameHook(void*)
+{
+    ImGuiIO& io = ImGui::GetIO();
+
+    // backends: novo frame (na ordem documentada do ImGui)
+    if (g_app.imguiReady)
+    {
+        ImGui_ImplVulkan_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+    }
+
+    // ---- gizmos: raio do cursor sobre o viewport
+    vr::RenderSystem* rs = g_app.runtime->Render();
+    ved::EditorState& st = const_cast<ved::EditorState&>(g_app.editor.State());
+
+    if (rs != nullptr)
+    {
+        float mx = 0.0f, my = 0.0f;
+        SDL_GetMouseState(&mx, &my);
+        const ved::Ray ray = CursorRay(static_cast<int>(mx), static_cast<int>(my));
+
+        // drag ativo?
+        if (g_app.editor.State().gizmoDragging)
+        {
+            g_app.editor.UpdateGizmoDrag(ray);
+            if (!io.MouseDown[0]) g_app.editor.EndGizmoDrag();
+        }
+        else
+        {
+            g_app.editor.UpdateGizmoHover(ray);
+
+            // clique no viewport (não sobre UI): picking de objeto/gizmo
+            if (ImGui::IsMouseClicked(0) && !io.WantCaptureMouse)
+            {
+                if (!g_app.editor.BeginGizmoDrag(ray))
+                {
+                    // picking de objeto
+                    const vc::ObjectId hit = g_app.editor.PickObject(ray);
+                    if (hit != vc::kInvalidObjectId) g_app.editor.Select(hit);
+                }
+            }
+        }
+
+        // atalhos de ferramenta
+        if (!io.WantCaptureKeyboard)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Q)) g_app.editor.SetTool(ved::Tool::Select);
+            if (ImGui::IsKeyPressed(ImGuiKey_W)) g_app.editor.SetTool(ved::Tool::Move);
+            if (ImGui::IsKeyPressed(ImGuiKey_E)) g_app.editor.SetTool(ved::Tool::Rotate);
+            if (ImGui::IsKeyPressed(ImGuiKey_R)) g_app.editor.SetTool(ved::Tool::Scale);
+            if (ImGui::IsKeyPressed(ImGuiKey_Z) && io.KeyCtrl) g_app.editor.Undo();
+            if (ImGui::IsKeyPressed(ImGuiKey_Y) && io.KeyCtrl) g_app.editor.Redo();
+            if (ImGui::IsKeyPressed(ImGuiKey_G))
+                g_app.editor.SetSpace(st.space == ved::GizmoSpace::Global
+                                          ? ved::GizmoSpace::Local
+                                          : ved::GizmoSpace::Global);
+        }
+
+        // cancelar drag (Esc)
+        if (st.gizmoDragging && ImGui::IsKeyPressed(ImGuiKey_Escape))
+            g_app.editor.EndGizmoDrag(); // TODO: restaurar estado inicial exato
+    }
+
+    // ---- atualizar linhas de gizmo no SceneRenderer
+    if (rs != nullptr && g_app.runtime->SceneRenderer() != nullptr)
+    {
+        auto& gizmos = g_app.runtime->SceneRenderer()->gizmos;
+        gizmos.Clear();
+        const vo::CameraController& cam = g_app.runtime->EditorCamera();
+        for (const auto& line : g_app.editor.BuildGizmoLines(cam.EyePosition()))
+            gizmos.AddWorldLine(line.a, line.b, line.color);
+    }
+
+    // ---- desenhar a UI
+    if (!g_app.noUI)
+    {
+        g_app.ui.UpdateLayout(rs ? rs->Width() : 1280);
+        ImGui::NewFrame();
+        g_app.ui.Draw();
+        ImGui::EndFrame();
+        ImGui::Render();
+    }
+}
+
+#endif // VYGO_PLATFORM_SDL3 && VYGO_WITH_EDITOR
+
+// ------------------------------------------------------------- screenshot
+
+bool SaveScreenshot(const std::string& path)
+{
+    vr::RenderSystem* rs = g_app.runtime->Render();
+    if (rs == nullptr) return false;
+
+    const std::vector<u8> px = rs->ReadbackSwapchainPixels();
+    if (px.empty()) return false;
+
+    const u32 w = rs->Width();
+    const u32 h = rs->Height();
+
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (f == nullptr) return false;
+    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+    for (u32 y = 0; y < h; ++y)
+        for (u32 x = 0; x < w; ++x)
+        {
+            const usize i = (static_cast<usize>(y) * w + x) * 4;
+            // swapchain B8G8R8A8: trocar R e B para RGB do PPM
+            std::fputc(px[i + 2], f); std::fputc(px[i + 1], f); std::fputc(px[i], f);
+        }
+    std::fclose(f);
+    return true;
+}
+
+} // namespace
+
+// --------------------------------------------------------------------- main
+
+int main(int argc, char** argv)
+{
+#if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
+
+    std::string projectDir;
+    std::string screenshotOut;
+    int frames = -1;
+    bool noUI = false;
+
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--project") == 0 && i + 1 < argc)
+            projectDir = argv[++i];
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+            frames = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc)
+            screenshotOut = argv[++i];
+        else if (std::strcmp(argv[i], "--no-ui") == 0)
+            noUI = true;
+        else if (std::strcmp(argv[i], "--help") == 0)
+        {
+            std::printf("VYGO Editor 3D\n"
+                        "  --project DIR   abre projeto (cria se ausente)\n"
+                        "  --frames N      encerra apos N frames (CI)\n"
+                        "  --screenshot F  grava screenshot PPM apos estabilizar\n"
+                        "controlos: Q/W/E/R ferramentas | G local/global | "
+                        "Ctrl+Z/Y undo/redo | clique = selecionar | "
+                        "arrastar esq = orbitar | roda = zoom\n");
+            return 0;
+        }
+    }
+
+    // ---- runtime (janela + Vulkan + cena + câmara)
+    vrt::RuntimeDesc desc;
+    desc.platform.appName     = "VYGO Editor";
+    desc.platform.windowTitle = "VYGO Engine — Editor 3D";
+    desc.platform.wantWindow  = true;
+    desc.platform.windowWidth  = 1560;
+    desc.platform.windowHeight = 860;
+    desc.renderer.appName      = "VYGO Editor";
+    desc.maxFrames = frames;
+
+    vrt::Runtime runtime;
+    if (!runtime.Initialize(desc))
+    {
+        std::fprintf(stderr, "VYGO Editor: inicializacao falhou\n");
+        return 1;
+    }
+    g_app.runtime = &runtime;
+    std::printf("%s", runtime.StatusReport().c_str());
+
+    vr::RenderSystem* rs = runtime.Render();
+    if (rs == nullptr)
+    {
+        std::fprintf(stderr, "VYGO Editor: sem Vulkan — impossivel editar "
+                             "(usar vygo-bootstrap para headless)\n");
+        runtime.Shutdown();
+        return 2;
+    }
+
+    // ---- editor core + UI
+    g_app.editor.BindScene(&runtime.Scene());
+    g_app.ui.Bind(&g_app.editor, &runtime.Scene());
+
+    // ---- projeto: abre ou cria (default ./VYGOProject)
+    if (projectDir.empty()) projectDir = "VYGOProject";
+    ved::ProjectError pe = ved::ProjectManager::Open(projectDir, &g_app.project);
+    if (!pe.ok)
+    {
+        std::printf("projeto novo em %s...\n", projectDir.c_str());
+        pe = ved::ProjectManager::Create(projectDir, "MeuProjeto", &g_app.project);
+        if (!pe.ok)
+        {
+            std::fprintf(stderr, "falha ao criar projeto: %s\n", pe.message.c_str());
+            runtime.Shutdown();
+            return 3;
+        }
+    }
+    g_app.projectOpen = true;
+
+    // cena inicial do projeto -> runtime; se vazia, cria conteúdo de arranque
+    {
+        const std::string scenePath =
+            ved::ProjectManager::ResolvePath(g_app.project,
+                                             "Scenes/Main.vscene");
+        ved::SerializeStats stats;
+        ved::SerializeError se =
+            ved::SceneSerializer::Load(runtime.Scene(), scenePath, &stats);
+        if (se.ok && stats.objectCount > 0)
+        {
+            std::printf("cena carregada: %u objetos\n", stats.objectCount);
+        }
+        else
+        {
+            if (!se.ok)
+                std::printf("cena inicial invalida (%s) — comecando limpa\n",
+                            se.message.c_str());
+            else
+                std::printf("cena inicial vazia — criando conteudo de arranque\n");
+
+            runtime.Scene().Clear();
+            // conteúdo de demonstração (cubo + filhos + câmara)
+            const vc::ObjectId cubeId =
+                g_app.editor.CreateObject("Cubo", true);
+            if (vo::VObject* cube = runtime.Scene().Find(cubeId))
+            {
+                cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
+                cube->GetTransform()->scale = {1.2f, 1.2f, 1.2f};
+            }
+            const vc::ObjectId childId =
+                runtime.Scene().CreateChild(cubeId, "Filho");
+            if (vo::VObject* child = runtime.Scene().Find(childId))
+            {
+                child->GetTransform()->position = {2.0f, 0.0f, 0.0f};
+                child->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+            }
+            const vc::ObjectId camId =
+                runtime.Scene().CreateObject("MainCamera");
+            if (vo::VObject* cam = runtime.Scene().Find(camId))
+            {
+                cam->AddComponent<vo::VCamera>();
+                runtime.Scene().SetActiveCamera(camId);
+            }
+            g_app.editor.Select(cubeId);
+        }
+    }
+
+    // ---- ImGui: contexto + tema + backends SDL3/Vulkan
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr; // sem persistir layout (determinístico p/ CI)
+
+    ved::EditorUI_InitTheme();
+
+    ImGui_ImplSDL3_InitForVulkan(static_cast<SDL_Window*>(
+        runtime.Platform()->NativeWindow().handle));
+    ImGui_ImplVulkan_InitInfo initInfo{};
+    initInfo.ApiVersion = VK_API_VERSION_1_1;
+    initInfo.Instance = runtime.Renderer().Instance();
+    initInfo.PhysicalDevice = runtime.Renderer().PhysicalDevice().handle;
+    initInfo.Device = rs->Device();
+    initInfo.QueueFamily = rs->GraphicsQueueFamily();
+    initInfo.Queue = rs->GraphicsQueue();
+    initInfo.PipelineInfoMain.RenderPass = rs->RenderPass();
+    initInfo.MinImageCount = 2;
+    initInfo.ImageCount = 2;
+    initInfo.DescriptorPoolSize = 128;
+    ImGui_ImplVulkan_Init(&initInfo);
+    g_app.imguiReady = true;
+
+    // overlay da UI dentro do render pass do runtime
+    rs->SetOverlayCallback(nullptr, OverlayImGui);
+    g_app.noUI = noUI;
+
+    // hook do frame do editor (UI + gizmos + input)
+    runtime.SetEditorHook(nullptr, EditorFrameHook);
+
+    // eventos SDL -> ImGui (antes de PumpEvents do runtime)
+    runtime.Platform()->SetRawEventHook(nullptr, EditorSDLEventHook);
+
+    // ---- ciclo principal (o hook do editor corre a UI/gizmos por frame)
+    const int exitCode = runtime.Run();
+
+    // ---- screenshot da ÚLTIMA imagem apresentada (antes de desligar:
+    // dispositivo/swapchain ainda vivos; UI já renderizada por cima)
+    if (!screenshotOut.empty())
+    {
+        if (SaveScreenshot(screenshotOut))
+            std::printf("screenshot gravado: %s\n", screenshotOut.c_str());
+        else
+            std::fprintf(stderr, "aviso: screenshot falhou\n");
+    }
+
+    // ---- gravar a cena de volta para o projeto (persistir trabalho)
+    {
+        const std::string scenePath =
+            ved::ProjectManager::ResolvePath(g_app.project,
+                                             "Scenes/Main.vscene");
+        ved::SerializeStats stats;
+        const ved::SerializeError se =
+            ved::SceneSerializer::Save(runtime.Scene(), scenePath, &stats);
+        if (se.ok)
+            std::printf("cena gravada: %s (%u objetos, %u componentes)\n",
+                        scenePath.c_str(), stats.objectCount,
+                        stats.componentCount);
+        else
+            std::fprintf(stderr, "aviso: falha ao gravar cena: %s\n",
+                         se.message.c_str());
+    }
+
+    // ---- encerramento (ordem: ImGui -> runtime)
+    ImGui_ImplVulkan_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+
+    runtime.Shutdown();
+    std::printf("VYGO Editor terminado (%d)\n", exitCode);
+    return exitCode;
+
+#else
+    std::fprintf(stderr,
+        "VYGO Editor requer SDL3 + VYGO_WITH_EDITOR (build com editor)\n");
+    (void)argc; (void)argv;
+    return 1;
+#endif
+}
