@@ -1,0 +1,39 @@
+// VYGO Engine — VPlatform/PlatformAndroid.hpp
+// Camada Android (5B — PARCIAL): deteção de runtime Android + ciclo de
+// pausa/retoma. O backend de janela continua a ser o SDL3 (que em
+// Android envolve o ANativeActivity e cria a VkSurfaceKHR a partir do
+// ANativeWindow). Integração Gradle/JNI/mobile-UI/SAF: PENDENTE (ver
+// ROADMAP 5B e ADR-0014).
+
+#pragma once
+
+#include "VPlatform/Platform.hpp"
+
+namespace vygo::vp
+{
+
+/// Estado do ciclo de vida Android reportado pela camada java (JNI).
+struct AndroidLifecycle
+{
+    bool paused = false;    // onPause: parar de renderizar
+    bool resumed = false;   // onResume: retomar (surface pode ter mudado)
+    bool surfaceLost = false; // janela destruída: recriar swapchain
+    u32 windowWidth = 0;    // dimensões após rotação (0 = desconhecido)
+    u32 windowHeight = 0;
+};
+
+/// Helpers de ciclo de vida Android (chamados pela bridge java).
+/// PARCIAL: a integração JNI está pendente; a API está pronta e
+/// testável (unit) para o runtime.
+class AndroidBridge
+{
+public:
+    /// Registo do último estado (para o main loop saltar renders em pausa).
+    static void SetLifecycle(const AndroidLifecycle& l);
+    [[nodiscard]] static const AndroidLifecycle& Get();
+
+    /// True quando a compilação é para Android (__ANDROID__).
+    [[nodiscard]] static bool OnAndroidBuild();
+};
+
+} // namespace vygo::vp

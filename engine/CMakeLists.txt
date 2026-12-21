@@ -13,6 +13,8 @@ set(VYGO_ENGINE_SOURCES
     VDiagnostics/Source/Diagnostics.cpp
     # VPlatform
     VPlatform/Source/Platform.cpp
+    VPlatform/Source/PlatformSDL3.cpp
+    VPlatform/Source/PlatformAndroid.cpp
     # VRenderer
     VRenderer/Source/Renderer.cpp
     VRenderer/Source/Swapchain.cpp
