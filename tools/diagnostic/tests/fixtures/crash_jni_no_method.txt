@@ -1,0 +1,17 @@
+# Fixture SINTÉTICO (não é log real de dispositivo) — regressão do tombstone
+# realme RMX3624 / Android 13 (Marco 5B.5):
+#   NoSuchMethodError: getExternalFilesDir procurada com assinatura sem String;
+#   SIGABRT em AndroidFilesDir() <- SDL_main <- nativeRunMain.
+12-21 18:00:00.100  5200  5200 I ActivityManager: Start proc 5200:com.vygo.engine/u0a201 for activity com.vygo.engine/.MainActivity
+12-21 18:00:00.200  5200  5200 I SDL: loadLibraries()
+12-21 18:00:00.210  5200  5200 I VYGO : VYGO_BOOT_001 SDL_main: arranque VYGO Editor 0.1 (Android)
+12-21 18:00:00.259  5200  5200 E AndroidRuntime: FATAL EXCEPTION: SDLThread
+12-21 18:00:00.260  5200  5200 E AndroidRuntime: JNI DETECTED ERROR IN APPLICATION: JNI GetMethodID called with pending exception java.lang.NoSuchMethodError: no non-static method "Lcom/vygo/engine/MainActivity;.getExternalFilesDir()Ljava/io/File;"
+12-21 18:00:00.261  5200  5200 E AndroidRuntime:   at java.lang.Runtime.getMethodID(Native Method)
+12-21 18:00:00.262  5200  5200 E AndroidRuntime:   at vygo::vp::AndroidFilesDir(runtime/android/vygo_android_jni.cpp:61)
+12-21 18:00:00.263  5200  5200 E AndroidRuntime:   at vygo::VygoEditorRun(runtime/vygo-editor.cpp:621)
+12-21 18:00:00.264  5200  5200 E AndroidRuntime:   at Java_org_libsdl_app_SDLActivity_nativeRunMain(org/libsdl/app/SDLActivity.java)
+12-21 18:00:00.300  5200  5200 F libc  : Fatal signal 6 (SIGABRT), code -6 in tid 5200 (com.vygo.engine)
+12-21 18:00:00.310  5200  5200 F DEBUG : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-21 18:00:00.311  5200  5200 F DEBUG : backtrace:
+12-21 18:00:00.312  5200  5200 F DEBUG :   #00 pc 00000000000abc00  /data/app/~~vygo~~/lib/arm64/libvygo-editor.so!vygo::vp::AndroidFilesDir()

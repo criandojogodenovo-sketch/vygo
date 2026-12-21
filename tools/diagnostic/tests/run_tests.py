@@ -104,6 +104,59 @@ class TestInventoryHonest(unittest.TestCase):
             self.assertTrue(feas["blockers"])
 
 
+class TestJniNoMethodRegression(unittest.TestCase):
+    """Regressão do tombstone 5B.5 (RMX3624, Android 13)."""
+
+    def setUp(self):
+        self.text = _read("crash_jni_no_method.txt")
+        self.summary = logparse.summarize(logparse.parse_text(self.text))
+        self.cps = checkpoints.evaluate(self.text, available={"runtime": True})
+        self.by = {c["cp_id"]: c for c in self.cps}
+
+    def test_jni_error_categorized(self):
+        self.assertIn("jni_error", self.summary)
+
+    def test_fatal_exception_and_signal(self):
+        self.assertIn("fatal_exception", self.summary)
+        self.assertIn("native_signal", self.summary)
+
+    def test_jni_and_filesystem_checkpoints_fail(self):
+        self.assertEqual(self.by["cp-jni-init"]["status"], "FAIL")
+        self.assertEqual(self.by["cp-filesystem"]["status"], "FAIL")
+
+    def test_runtime_never_reached(self):
+        self.assertNotEqual(self.by["cp-runtime-init"]["status"], "PASS")
+
+
+class TestJniSourceAudit(unittest.TestCase):
+    """Auditoria estática da bridge: assinaturas JNI corretas e higiene de exceções."""
+
+    def setUp(self):
+        root = HERE.parents[2]  # tools/diagnostic/tests -> raiz do repo
+        self.src = (root / "runtime/android/vygo_android_jni.cpp").read_text(
+            encoding="utf-8")
+
+    def test_external_files_dir_string_signature(self):
+        self.assertIn("getExternalFilesDir", self.src)
+        self.assertIn("(Ljava/lang/String;)Ljava/io/File;", self.src)
+        # a assinatura sem argumento nunca pode ser usada em getExternalFilesDir
+        self.assertNotIn('"getExternalFilesDir", "()Ljava/io/File;"', self.src)
+
+    def test_get_files_dir_zero_argument_signature(self):
+        self.assertIn('"getFilesDir", "()Ljava/io/File;"', self.src)
+
+    def test_exception_check_clear_present(self):
+        self.assertIn("ExceptionCheck", self.src)
+        self.assertIn("ExceptionClear", self.src)
+
+    def test_local_refs_released(self):
+        self.assertGreaterEqual(self.src.count("DeleteLocalRef"), 10)
+
+    def test_no_pending_exception_after_lookup(self):
+        # cada ResolveMethod/GetMethodID deve passar por ClearPending
+        self.assertIn("ClearPending(env, name)", self.src)
+
+
 class TestApkGateOptional(unittest.TestCase):
     def test_real_apk_if_provided(self):
         apk = os.environ.get("VYGO_TEST_APK")

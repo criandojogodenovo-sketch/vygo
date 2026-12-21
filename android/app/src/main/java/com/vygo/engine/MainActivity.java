@@ -35,10 +35,14 @@ public class MainActivity extends SDLActivity {
 
     /** Pede ao utilizador a pasta raiz de projetos (SAF). */
     public void pickProjectsFolder() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                 | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        startActivityForResult(i, REQ_OPEN_PROJECT_DIR);
+        // Chamada nativa pode ocorrer no thread SDL; startActivityForResult
+        // tem de correr no thread de UI (5B.5 auditoria JNI).
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                     | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(i, REQ_OPEN_PROJECT_DIR);
+        });
     }
 
     @Override

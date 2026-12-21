@@ -77,11 +77,15 @@ CATALOG: list[Checkpoint] = [
     # --- JNI
     Checkpoint("cp-jni-init", "JNI bridge inicializado (nativeSetProjectsTree disponível)",
                "jni", "inferred",
+               patterns=[r"nativeSetProjectsTree", r"AndroidFilesDir: externo",
+                         r"AndroidFilesDir: interno"],
                fatal=[r"JNI DETECTED ERROR", r"pending exception",
-                      r"JNI .* error", r"GetMethodID.*fail"],
+                      r"JNI .* error", r"GetMethodID.*fail",
+                      r"NoSuchMethodError", r"NoSuchFieldError",
+                      r"no non-static method"],
                fatal_subsystem="JNI",
-               note="O código ainda não emite log de chamada; evidência = símbolo exportado "
-                    "e ausência de erros JNI."),
+               note="Evidência = símbolo exportado, logs de resolução da bridge e "
+                    "ausência de NoSuchMethodError/Exceção pendente (5B.5)."),
 
     # --- ponto de entrada VYGO
     Checkpoint("cp-sdl-main", "SDL_main VYGO arranque (VYGO_BOOT_001)", "app", "marker",
@@ -93,11 +97,13 @@ CATALOG: list[Checkpoint] = [
     Checkpoint("cp-filesystem", "Pasta de ficheiros/projeto resolvida (AndroidFilesDir)",
                "dados", "marker",
                patterns=[r"pasta de ficheiros", r"projeto criado", r"projeto aberto",
-                         r"extraindo fixtures"],
+                         r"extraindo fixtures", r"AndroidFilesDir:"],
                fatal=[r"SAFE FOLDER", r"não gravável|nao gravavel|Permission denied",
-                      r"criar projeto em.*falha"],
+                      r"criar projeto em.*falha", r"NoSuchMethodError"],
                fatal_subsystem="filesystem/projeto",
-               note="Android 10+ usa scoped storage; cair em /data/data/<pkg>/files é aceitável."),
+               note="Android 10+ usa scoped storage; cair em /data/data/<pkg>/files é aceitável. "
+                    "5B.5: getExternalFilesDir exige assinatura (String) -> File; "
+                    "NoSuchMethodError aqui derruba SDL_main antes do runtime."),
     Checkpoint("cp-runtime-init", "Runtime.Initialize (SDL3+Vulkan) chamado (VYGO_BOOT_005)",
                "engine", "marker",
                patterns=[r"VYGO_BOOT_005"],
