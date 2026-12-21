@@ -261,9 +261,14 @@ Critérios de sucesso (secção 6 do pedido):
   (https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50872563080);
   gate `GATE_PASS`, veredicto `STATIC_ONLY`, 13 testes de runtime SKIPPED
   honestamente (sem device/KVM).
-- CI build (falha pré-existente, fora de escopo): runs `50870328766` e
-  `50872563337` — `scene_script` SEGFAULT (Linux) e `Testes` (Windows assets);
-  não relacionados com a ponte JNI.
+- CI build (falha pré-existente, fora de escopo): runs `50870328766`,
+  `50872563337` e `50873702880` — `scene_script` SEGFAULT (Linux) e `Testes`
+  (Windows assets); não relacionados com a ponte JNI.
+- **HEAD final `275ce38`:** android `50873702775` success;
+  android-diagnostic `50873702803` success; build `50873702880` failure
+  pré-existente.
 - Suite offline do HEAD: `5B5-evidence/head_offline/`
   (`verdict.json`: `STATIC_ONLY`; `apk_gate.json`: `GATE_PASS`;
   SHA256 do APK do artefacto CI `31138c62e55f...`; 16 620 211 bytes).
+- O APK dos artefactos CI existe apenas como gate de compilação/estático;
+  não foi distribuído como APK de release antes da validação física.
