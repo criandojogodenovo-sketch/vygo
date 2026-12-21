@@ -81,7 +81,7 @@ jobs:
       - name: Compilar e testar com sanitizers
         run: |
           cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
-                 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+                 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSDL_WAYLAND=OFF
           cmake --build build-asan -j"$(nproc)"
           cd build-asan && ctest --output-on-failure
 
