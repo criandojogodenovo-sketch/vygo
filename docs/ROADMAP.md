@@ -123,6 +123,38 @@ no ambiente aplicável. Nada é declarado antecipadamente.
 - [x] Assíncrono: AsyncLoader (thread CPU; entrega limitada/frame;
       cancelamento; falhas com erro específico; sem Vulkan na worker).
 
+## Marco 5B.1 — Auditoria forense do arranque + crash fix (2026-12-21)
+
+Sintoma: a app instalava mas fechava quase imediatamente ao abrir.
+
+Causa raiz (cadeia completa auditada):
+1. `MainActivity.nativeSetProjectsTree` era declarado em Java SEM
+   implementação nativa — `UnsatisfiedLinkError` (crash) ao escolher
+   pasta SAF. Corrigido: `Java_com_vygo_engine_MainActivity_nativeSetProjectsTree`
+   implementado em vygo_android_jni.cpp (verificado com nm no APK).
+2. `AndroidFilesDir()` chamava `SDL_Init(VIDEO)` e o fallback era
+   `/sdcard/VYGO` — NÃO gravável em Android 11+ (scoped storage).
+   Se getExternalFilesDir devolvesse null (storage a montar), o
+   ProjectManager falhava em `/sdcard` → `return 3` → app fechava em
+   ~1s sem qualquer mensagem. Corrigido: cascata externo→interno→
+   /data/data com teste real de gravabilidade (std::filesystem).
+3. Todo o diagnóstico da engine ia para stdout — INVISÍVEL no logcat;
+   era impossível diagnosticar o fechamento. Corrigido: macro
+   VYGO_STAGE (21 pontos) → stderr + `__android_log_print` tag VYGO.
+4. Fixtures de demonstração dependiam de `VYGO_EDITOR_FIXTURES`
+   (caminho de build) que não existe no APK. Corrigido: fixtures
+   embutidas no binário (scripts/gen_android_fixtures.py) e extraídas
+   para <filesDir>/MeuProjeto na 1ª execução.
+
+Validação: Linux 7/7 suítes + editor 8 frames (SDL3+Vulkan lavapipe);
+ARM64 compila; assembleDebug OK; APK validado (símbolos SDL_main +
+JNI novo, strings de diagnóstico, launchable, arm64+x86_64).
+RUNTIME EM DISPOSITIVO: PENDING (sandbox sem emulador: 1.8GB livres
+vs ~4.2GB necessários; sem device físico).
+Como testar no device: `adb logcat -s VYGO SDL` mostra cada etapa
+("arranque: inicializar runtime" → "ciclo principal iniciado"); se
+algo falhar, a mensagem "FALHA CRITICA: ..." identifica a etapa.
+
 ## Marco 5B — Android nativo (CONCLUÍDO 2026-12-21; validação parcial)
 
 - [x] Cross-compile arm64 (NDK r28b, c++_shared); engine completa.

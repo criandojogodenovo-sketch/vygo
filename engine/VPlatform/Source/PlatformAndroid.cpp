@@ -30,6 +30,7 @@ std::string AndroidSavedTree() { return {}; }
 bool AndroidSafWrite(const std::string&, const std::string&) { return false; }
 std::string AndroidSafRead(const std::string&) { return {}; }
 void AndroidPickProjectsFolder() {}
+void AndroidLog(const char*) {}
 #endif
 
 } // namespace vygo::vp

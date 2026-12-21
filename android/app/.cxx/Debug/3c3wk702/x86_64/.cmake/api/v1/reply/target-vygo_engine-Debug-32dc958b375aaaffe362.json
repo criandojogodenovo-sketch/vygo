@@ -264,15 +264,15 @@
 		},
 		{
 			"backtrace" : 3,
-			"id" : "volk::@037116246cbfaaeb5504"
-		},
-		{
-			"backtrace" : 3,
 			"id" : "lua54::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
 			"id" : "SDL3-static::@b80704b6409d5d7a043a"
+		},
+		{
+			"backtrace" : 3,
+			"id" : "volk::@037116246cbfaaeb5504"
 		}
 	],
 	"id" : "vygo_engine::@4088515cb4035b412499",

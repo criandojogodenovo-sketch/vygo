@@ -37,7 +37,10 @@ jobs:
             grep -q "launchable-activity: name='com.vygo.engine.MainActivity'"
           unzip -p $APK lib/arm64-v8a/libvygo-editor.so > /tmp/lib.so
           nm -D --defined-only /tmp/lib.so | grep -q " T SDL_main"
-          echo "APK validado: símbolos + launchable OK"
+          nm -D --defined-only /tmp/lib.so | \
+            grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
+          strings /tmp/lib.so | grep -q "FALHA CRITICA"   # diagnóstico 5B.1
+          echo "APK validado: símbolos + launchable + diagnóstico OK"
       - uses: actions/upload-artifact@v4
         with:
           name: vygo-editor-debug-apk

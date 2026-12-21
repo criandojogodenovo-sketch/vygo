@@ -19,7 +19,10 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h> // define main->SDL_main; em Android exporta
+#include <SDL3/SDL_main.h>
+#if defined(VYGO_ANDROID)
+#include "android/vygo_android_fixtures.h" // fixtures embutidas (5B.1)
+#endif // define main->SDL_main; em Android exporta
                            // SDL_main (chamado pela SDLActivity via JNI);
                            // em desktop fornece main() que invoca SDL_main
 #endif
@@ -238,6 +241,22 @@ bool SaveScreenshot(const std::string& path)
 
 } // namespace
 
+// ------------------------------------------------- diagnóstico 5B.1
+// Logcat (Android) com tag VYGO em cada etapa crítica do arranque;
+// no desktop escreve no stdout normal. Nunca silenciar falhas.
+#if defined(VYGO_ANDROID)
+#define VYGO_STAGE(msg, ...) do { \
+    std::fprintf(stderr, "[VYGO] " msg "\n", ##__VA_ARGS__); \
+    std::fflush(stderr); \
+    vygo::vp::AndroidLog(("[VYGO] " + std::string(msg)).c_str()); \
+} while (0)
+#else
+#define VYGO_STAGE(msg, ...) do { \
+    std::fprintf(stderr, "[VYGO] " msg "\n", ##__VA_ARGS__); \
+    std::fflush(stderr); \
+} while (0)
+#endif
+
 // --------------------------------------------------------------------- main
 
 #if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
@@ -266,23 +285,36 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     desc.renderer.appName      = "VYGO Editor";
     desc.maxFrames = frames;
 
+    VYGO_STAGE("arranque: inicializar runtime (SDL3 + Vulkan)");
     vrt::Runtime runtime;
     if (!runtime.Initialize(desc))
     {
+        VYGO_STAGE("FALHA CRITICA: runtime.Initialize() — ver diagnostico");
         std::fprintf(stderr, "VYGO Editor: inicializacao falhou\n");
         return 1;
     }
     g_app.runtime = &runtime;
     std::printf("%s", runtime.StatusReport().c_str());
+    {
+        const std::string st = runtime.StatusReport();
+        VYGO_STAGE("runtime pronto. %s", st.c_str());
+    }
 
     vr::RenderSystem* rs = runtime.Render();
     if (rs == nullptr)
     {
+        // 5B.1: em Android isto encerrava a app em ~1s sem explicação.
+        // Agora: mensagem clara no logcat ANTES de sair (o utilizador
+        // pode consultar; a CI falha o teste se isto aparecer).
+        VYGO_STAGE("FALHA CRITICA: sem Vulkan/surface — o dispositivo "
+                   "nao suporta Vulkan ou a surface nao foi criada. "
+                   "Encerrando (exit 2).");
         std::fprintf(stderr, "VYGO Editor: sem Vulkan — impossivel editar "
                              "(usar vygo-bootstrap para headless)\n");
         runtime.Shutdown();
         return 2;
     }
+    VYGO_STAGE("Vulkan ativo: render system pronto");
 
     // ---- editor core + UI
     g_app.editor.BindScene(&runtime.Scene());
@@ -295,6 +327,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
 
     // ---- projeto: abre ou cria (default ./VYGOProject)
     if (projectDir.empty()) projectDir = "VYGOProject";
+    VYGO_STAGE("abrindo projeto: %s", projectDir.c_str());
     ved::ProjectError pe = ved::ProjectManager::Open(projectDir, &g_app.project);
     if (!pe.ok)
     {
@@ -302,11 +335,17 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         pe = ved::ProjectManager::Create(projectDir, "MeuProjeto", &g_app.project);
         if (!pe.ok)
         {
+            // 5B.1: caminho não gravável (causa clássica: fallback
+            // /sdcard em scoped storage). Logcat explícito + saída 3.
+            VYGO_STAGE("FALHA CRITICA: criar projeto em '%s': %s",
+                       projectDir.c_str(), pe.message.c_str());
             std::fprintf(stderr, "falha ao criar projeto: %s\n", pe.message.c_str());
             runtime.Shutdown();
             return 3;
         }
+        VYGO_STAGE("projeto criado: %s", projectDir.c_str());
     }
+    else VYGO_STAGE("projeto aberto: %s", projectDir.c_str());
     g_app.projectOpen = true;
 
     // ---- assets (M4): gestor ligado à raiz do projeto
@@ -327,6 +366,25 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         std::error_code ec;
         std::filesystem::create_directories(
             projectDir + "/Assets/Imported", ec);
+#if defined(VYGO_ANDROID)
+        // 5B.1: fixtures EMBUTIDAS no binário (o APK não empacota
+        // tests/fixtures): extraídas para o projeto na 1ª execução.
+        VYGO_STAGE("extraindo fixtures embutidas para o projeto");
+        for (const vygo::vp::EmbeddedFixture* fx =
+                 vygo::vp::kEmbeddedFixtures; fx->name != nullptr; ++fx)
+        {
+            const std::string dst = projectDir + "/Assets/Imported/" + fx->name;
+            if (std::filesystem::exists(dst, ec)) continue;
+            std::FILE* out = std::fopen(dst.c_str(), "wb");
+            if (out == nullptr)
+            {
+                VYGO_STAGE("aviso: nao foi possivel extrair %s", fx->name);
+                continue;
+            }
+            std::fwrite(fx->data, 1, fx->size, out);
+            std::fclose(out);
+        }
+#else
         for (const char* f : {"duas_caixas.gltf", "duas_caixas.bin",
                               "duas_caixas.glb", "checker.png"})
         {
@@ -338,13 +396,20 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
                 std::filesystem::copy_file(src, dst,
                     std::filesystem::copy_options::overwrite_existing, ec);
         }
+#endif
         // importa a fixture (a partir da 2ª sessão o .gltf reimporta igual)
         va::AssetResult ir = g_app.assets.ImportModel(
             "Assets/Imported/duas_caixas.glb");
         if (ir.ok)
+        {
             std::printf("asset demo importado: Assets/Imported/duas_caixas.glb\n");
+            VYGO_STAGE("asset demo importado com sucesso");
+        }
         else
+        {
             std::printf("asset demo: %s\n", ir.message.c_str());
+            VYGO_STAGE("aviso: asset demo nao importado: %s", ir.message.c_str());
+        }
     }
 
     // cena inicial do projeto -> runtime; se vazia, cria conteúdo de arranque
@@ -449,6 +514,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     initInfo.DescriptorPoolSize = 128;
     ImGui_ImplVulkan_Init(&initInfo);
     g_app.imguiReady = true;
+    VYGO_STAGE("ImGui Vulkan pronto");
 
     // overlay da UI dentro do render pass do runtime
     rs->SetOverlayCallback(nullptr, OverlayImGui);
@@ -461,7 +527,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     runtime.Platform()->SetRawEventHook(nullptr, EditorSDLEventHook);
 
     // ---- ciclo principal (o hook do editor corre a UI/gizmos por frame)
+    VYGO_STAGE("ciclo principal iniciado");
     const int exitCode = runtime.Run();
+    VYGO_STAGE("ciclo principal terminou (exit %d) — encerrando ordenadamente", exitCode);
 
     // ---- screenshot da ÚLTIMA imagem apresentada (antes de desligar:
     // dispositivo/swapchain ainda vivos; UI já renderizada por cima)
@@ -531,10 +599,14 @@ int main(int argc, char** argv)
 int main(int argc, char** argv)
 {
     (void)argc; (void)argv;
+    VYGO_STAGE("SDL_main: arranque VYGO Editor 0.1 (Android)");
     const std::string filesDir = vygo::vp::AndroidFilesDir();
+    VYGO_STAGE("pasta de ficheiros: %s", filesDir.c_str());
     const std::string projectDir = filesDir + "/MeuProjeto";
-    return VygoEditorRun(projectDir, /*frames*/ 0,
-                         /*screenshot*/ nullptr, /*noUI*/ false);
+    const int rc = VygoEditorRun(projectDir, /*frames*/ 0,
+                                 /*screenshot*/ nullptr, /*noUI*/ false);
+    VYGO_STAGE("SDL_main terminou (%d)", rc);
+    return rc;
 }
 
 #endif // !VYGO_ANDROID

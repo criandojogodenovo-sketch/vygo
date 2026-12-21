@@ -98,3 +98,28 @@ A CI corre o **editor completo** com janela (xvfb) + lavapipe:
   pipeline completo; no Windows o teste `assets` termina com 0xc0000409
   e no ASan do runner um teste falha — ambos passam localmente (Linux
   sandbox + lavapipe). Diagnosticar no M5 com ambiente dedicado.
+
+## Marco 5B.1 — Diagnóstico de arranque Android
+
+O binário Android reporta cada etapa crítica no logcat com a tag
+`VYGO` (e também em stderr, visível em `adb shell run-as`):
+
+```
+adb logcat -s VYGO SDL
+```
+
+Sequência esperada num arranque saudável:
+1. `SDL_main: arranque VYGO Editor 0.1 (Android)`
+2. `pasta de ficheiros: /storage/emulated/0/Android/data/com.vygo.engine/files`
+3. `arranque: inicializar runtime (SDL3 + Vulkan)`
+4. `runtime pronto. VYGO Engine — estado dos subsistemas ...`
+5. `Vulkan ativo: render system pronto`
+6. `projeto criado: .../MeuProjeto` (ou "aberto")
+7. `extraindo fixtures embutidas para o projeto`
+8. `asset demo importado com sucesso`
+9. `ImGui Vulkan pronto` → `ciclo principal iniciado`
+
+Qualquer `FALHA CRITICA: ...` identifica exatamente a etapa morta
+(sem Vulkan/surface, pasta não gravável, etc.). Os testes de runtime
+no dispositivo/emulador estão PENDING (sem emulador na sandbox do
+desenvolvimento; ver ROADMAP 5B.1).

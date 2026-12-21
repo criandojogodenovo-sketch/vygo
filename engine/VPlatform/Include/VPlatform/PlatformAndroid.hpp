@@ -42,6 +42,10 @@ public:
 /// Abre o diálogo SAF (escolha da pasta de projetos). Desktop: no-op.
 void AndroidPickProjectsFolder();
 
+/// Logcat (tag VYGO) — usado pelo editor para diagnóstico de arranque.
+/// Desktop: no-op.
+void AndroidLog(const char* msg);
+
 // ---- SAF (5B FASE 4): escrever/ler na árvore escolhida pelo utilizador
 /// Escreve content em relPath na árvore SAF (cria diretórios).
 /// Desktop: sempre false (não existe árvore SAF).

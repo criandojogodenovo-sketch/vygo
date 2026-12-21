@@ -138,28 +138,28 @@
 				{
 					"directoryIndex" : 2,
 					"id" : "SDL3-static::@b80704b6409d5d7a043a",
-					"jsonFile" : "target-SDL3-static-Debug-5ade8aa0aee77c243110.json",
+					"jsonFile" : "target-SDL3-static-Debug-7a2ea3e439580a4d9163.json",
 					"name" : "SDL3-static",
 					"projectIndex" : 1
 				},
 				{
 					"directoryIndex" : 2,
 					"id" : "SDL3_test::@b80704b6409d5d7a043a",
-					"jsonFile" : "target-SDL3_test-Debug-f5f1292b3a4586201862.json",
+					"jsonFile" : "target-SDL3_test-Debug-9d49d5b07846492aa0be.json",
 					"name" : "SDL3_test",
 					"projectIndex" : 1
 				},
 				{
 					"directoryIndex" : 2,
 					"id" : "SDL_uclibc::@b80704b6409d5d7a043a",
-					"jsonFile" : "target-SDL_uclibc-Debug-e37498f7bf68a263f79a.json",
+					"jsonFile" : "target-SDL_uclibc-Debug-ce40cd40a69fa09b6101.json",
 					"name" : "SDL_uclibc",
 					"projectIndex" : 1
 				},
 				{
 					"directoryIndex" : 1,
 					"id" : "imgui::@037116246cbfaaeb5504",
-					"jsonFile" : "target-imgui-Debug-9384f7d9fb78bff23dba.json",
+					"jsonFile" : "target-imgui-Debug-0779c05a3e91acb69dad.json",
 					"name" : "imgui",
 					"projectIndex" : 0
 				},
@@ -180,28 +180,28 @@
 				{
 					"directoryIndex" : 4,
 					"id" : "vygo-bootstrap::@dcf6d6b3a78d87189fa9",
-					"jsonFile" : "target-vygo-bootstrap-Debug-dde1d15d3f53cdf83c0e.json",
+					"jsonFile" : "target-vygo-bootstrap-Debug-8e5e1bc8d1310795d98a.json",
 					"name" : "vygo-bootstrap",
 					"projectIndex" : 0
 				},
 				{
 					"directoryIndex" : 4,
 					"id" : "vygo-editor::@dcf6d6b3a78d87189fa9",
-					"jsonFile" : "target-vygo-editor-Debug-7e05e60790d887d96d63.json",
+					"jsonFile" : "target-vygo-editor-Debug-5c46d32ed5f81ec21f56.json",
 					"name" : "vygo-editor",
 					"projectIndex" : 0
 				},
 				{
 					"directoryIndex" : 4,
 					"id" : "vygo-viewport::@dcf6d6b3a78d87189fa9",
-					"jsonFile" : "target-vygo-viewport-Debug-96f8fd4a1d4109c22a04.json",
+					"jsonFile" : "target-vygo-viewport-Debug-0964d885b538ed0f483e.json",
 					"name" : "vygo-viewport",
 					"projectIndex" : 0
 				},
 				{
 					"directoryIndex" : 3,
 					"id" : "vygo_engine::@4088515cb4035b412499",
-					"jsonFile" : "target-vygo_engine-Debug-12e02304a7839b56fa4a.json",
+					"jsonFile" : "target-vygo_engine-Debug-32dc958b375aaaffe362.json",
 					"name" : "vygo_engine",
 					"projectIndex" : 0
 				}
@@ -211,7 +211,7 @@
 	"kind" : "codemodel",
 	"paths" : 
 	{
-		"build" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a",
+		"build" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64",
 		"source" : "/home/z/my-project/vygo"
 	},
 	"version" : 

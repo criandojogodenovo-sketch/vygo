@@ -2,7 +2,7 @@
 	"artifacts" : 
 	[
 		{
-			"path" : "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/vygo-bootstrap"
+			"path" : "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/x86_64/libvygo-editor.so"
 		}
 	],
 	"backtrace" : 1,
@@ -10,12 +10,14 @@
 	{
 		"commands" : 
 		[
-			"add_executable",
+			"add_library",
 			"target_link_libraries",
 			"sdl_generic_link_dependency",
 			"sdl_link_dependency",
 			"add_compile_options",
-			"add_compile_definitions"
+			"target_compile_definitions",
+			"add_compile_definitions",
+			"target_sources"
 		],
 		"files" : 
 		[
@@ -33,13 +35,13 @@
 			{
 				"command" : 0,
 				"file" : 0,
-				"line" : 4,
+				"line" : 28,
 				"parent" : 0
 			},
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 5,
+				"line" : 32,
 				"parent" : 0
 			},
 			{
@@ -131,9 +133,27 @@
 			},
 			{
 				"command" : 5,
+				"file" : 0,
+				"line" : 46,
+				"parent" : 0
+			},
+			{
+				"command" : 5,
+				"file" : 0,
+				"line" : 34,
+				"parent" : 0
+			},
+			{
+				"command" : 6,
 				"file" : 4,
 				"line" : 38,
 				"parent" : 17
+			},
+			{
+				"command" : 7,
+				"file" : 0,
+				"line" : 44,
+				"parent" : 0
 			}
 		]
 	},
@@ -143,7 +163,7 @@
 			"compileCommandFragments" : 
 			[
 				{
-					"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -std=c++20 -fPIE"
+					"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -std=c++20 -fPIC"
 				},
 				{
 					"backtrace" : 18,
@@ -166,6 +186,18 @@
 				},
 				{
 					"backtrace" : 19,
+					"define" : "VYGO_ANDROID=1"
+				},
+				{
+					"backtrace" : 20,
+					"define" : "VYGO_EDITOR_FIXTURES=\"/home/z/my-project/vygo/tests/fixtures/generated\""
+				},
+				{
+					"backtrace" : 19,
+					"define" : "VYGO_EDITOR_FIXTURES=\"assets_fixtures\""
+				},
+				{
+					"backtrace" : 21,
 					"define" : "VYGO_PLATFORM_ANDROID"
 				},
 				{
@@ -175,6 +207,9 @@
 				{
 					"backtrace" : 2,
 					"define" : "VYGO_WITH_EDITOR=1"
+				},
+				{
+					"define" : "vygo_editor_EXPORTS"
 				}
 			],
 			"includes" : 
@@ -249,7 +284,7 @@
 				},
 				{
 					"backtrace" : 2,
-					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/include-revision"
+					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/third_party/sdl3/include-revision"
 				},
 				{
 					"backtrace" : 2,
@@ -267,7 +302,8 @@
 			},
 			"sourceIndexes" : 
 			[
-				0
+				0,
+				1
 			],
 			"sysroot" : 
 			{
@@ -279,15 +315,15 @@
 	[
 		{
 			"backtrace" : 2,
+			"id" : "imgui::@037116246cbfaaeb5504"
+		},
+		{
+			"backtrace" : 2,
 			"id" : "lua54::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
-			"id" : "volk::@037116246cbfaaeb5504"
-		},
-		{
-			"backtrace" : 2,
-			"id" : "imgui::@037116246cbfaaeb5504"
+			"id" : "vygo_engine::@4088515cb4035b412499"
 		},
 		{
 			"backtrace" : 2,
@@ -295,18 +331,14 @@
 		},
 		{
 			"backtrace" : 2,
-			"id" : "vygo_engine::@4088515cb4035b412499"
+			"id" : "volk::@037116246cbfaaeb5504"
 		}
 	],
-	"id" : "vygo-bootstrap::@dcf6d6b3a78d87189fa9",
+	"id" : "vygo-editor::@dcf6d6b3a78d87189fa9",
 	"link" : 
 	{
 		"commandFragments" : 
 		[
-			{
-				"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info",
-				"role" : "flags"
-			},
 			{
 				"fragment" : "-Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments",
 				"role" : "flags"
@@ -377,8 +409,8 @@
 			"path" : "/home/z/android-ndk/android-ndk-r28b/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 		}
 	},
-	"name" : "vygo-bootstrap",
-	"nameOnDisk" : "vygo-bootstrap",
+	"name" : "vygo-editor",
+	"nameOnDisk" : "libvygo-editor.so",
 	"paths" : 
 	{
 		"build" : "runtime",
@@ -390,7 +422,8 @@
 			"name" : "Source Files",
 			"sourceIndexes" : 
 			[
-				0
+				0,
+				1
 			]
 		}
 	],
@@ -399,9 +432,15 @@
 		{
 			"backtrace" : 1,
 			"compileGroupIndex" : 0,
-			"path" : "runtime/vygo-bootstrap.cpp",
+			"path" : "runtime/vygo-editor.cpp",
+			"sourceGroupIndex" : 0
+		},
+		{
+			"backtrace" : 22,
+			"compileGroupIndex" : 0,
+			"path" : "runtime/android/vygo_android_jni.cpp",
 			"sourceGroupIndex" : 0
 		}
 	],
-	"type" : "EXECUTABLE"
+	"type" : "SHARED_LIBRARY"
 }

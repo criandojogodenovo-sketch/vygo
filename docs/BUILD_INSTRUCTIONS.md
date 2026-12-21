@@ -120,9 +120,10 @@ cd android && ./gradlew assembleDebug
 # 3) instalar ( dispositivo/emulador )
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-# 4) ver logs da engine
+# 4) ver logs da engine (5B.1: cada etapa do arranque)
 adb logcat -s VYGO SDL
-```
+# sequência saudável: "arranque: inicializar runtime" → "Vulkan ativo"
+# → "projeto criado" → "ciclo principal iniciado"
 
 Cross-compile nativo sem Gradle (biblioteca + engine para arm64):
 ```bash

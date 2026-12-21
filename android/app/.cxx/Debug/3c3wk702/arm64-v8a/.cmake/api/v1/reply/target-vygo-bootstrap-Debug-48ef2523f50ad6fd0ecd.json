@@ -2,7 +2,7 @@
 	"artifacts" : 
 	[
 		{
-			"path" : "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/x86_64/vygo-bootstrap"
+			"path" : "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/vygo-bootstrap"
 		}
 	],
 	"backtrace" : 1,
@@ -249,7 +249,7 @@
 				},
 				{
 					"backtrace" : 2,
-					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/third_party/sdl3/include-revision"
+					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/include-revision"
 				},
 				{
 					"backtrace" : 2,
@@ -279,11 +279,7 @@
 	[
 		{
 			"backtrace" : 2,
-			"id" : "imgui::@037116246cbfaaeb5504"
-		},
-		{
-			"backtrace" : 2,
-			"id" : "vygo_engine::@4088515cb4035b412499"
+			"id" : "lua54::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
@@ -291,7 +287,11 @@
 		},
 		{
 			"backtrace" : 2,
-			"id" : "lua54::@037116246cbfaaeb5504"
+			"id" : "vygo_engine::@4088515cb4035b412499"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "imgui::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
