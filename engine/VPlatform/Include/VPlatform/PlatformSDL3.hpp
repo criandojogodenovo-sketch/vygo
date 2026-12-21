@@ -6,6 +6,7 @@
 #pragma once
 
 #include "VPlatform/Platform.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
 
 #include <volk.h>
 
@@ -31,5 +32,9 @@ std::unique_ptr<IPlatform> CreateSDL3Platform();
 
 /// Devolve a interface de superfície do backend (dynamic_cast seguro).
 [[nodiscard]] ISDL3Surface* AsSDL3Surface(IPlatform* platform);
+
+/// Injeta o hub de diagnóstico no backend (erros de janela/SDL reportados
+/// em VPL-xxx). Sem isto, falhas da SDL ficam apenas no logcat.
+void SetSDL3Diagnostics(vd::DiagnosticsHub* hub);
 
 } // namespace vygo::vp

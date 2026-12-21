@@ -322,6 +322,18 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     std::string projectDir = projectArg;
     std::string screenshotOut = screenshotOutArg ? screenshotOutArg : "";
 
+    // 5B.7 (reabertura da Activity no mesmo processo): o SDL_main pode correr
+    // DUAS vezes no mesmo processo (Activity recriada sem matar o processo).
+    // g_app é estático e sobrevive à 1.ª sessão — repor os flags que só são
+    // válidos dentro de uma sessão. Sem isto, a 2.ª sessão arrancava com
+    // imguiReady=true antes de recriar o contexto (crash ImGui) e
+    // projectOpen de um projeto já fechado.
+    g_app.imguiReady = false;
+    g_app.projectOpen = false;
+    g_app.noUI = noUI;
+    g_app.importDemo = false;
+    g_app.runtime = nullptr; // o anterior já foi destruído no fim da 1.ª sessão
+
     // ---- runtime (janela + Vulkan + cena + câmara)
     vrt::RuntimeDesc desc;
     desc.platform.appName     = "VYGO Editor";
@@ -652,6 +664,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
 
+    g_app.runtime = nullptr; // sessão a terminar: nada aponta para o runtime
     runtime.Shutdown();
     std::printf("VYGO Editor terminado (%d)\n", exitCode);
     return exitCode;

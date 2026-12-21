@@ -308,7 +308,11 @@ bool RenderSystem::CreatePipelines()
     vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vi.vertexBindingDescriptionCount = 1;
     vi.pVertexBindingDescriptions = &binding;
-    vi.vertexAttributeDescriptionCount = 4;
+    // 5B.7: era 4 com array de 3 — a 4.ª descrição era lixo de pilha; o
+    // driver lê fora dos limites → SIGSEGV (backtrace real:
+    // vkCreateGraphicsPipelines <- CreatePipelines <- Initialize). O shader
+    // consome 3 atributos (location 0/1/2 = pos/normal/color).
+    vi.vertexAttributeDescriptionCount = 3;
     vi.pVertexAttributeDescriptions = attribs;
 
     VkPipelineInputAssemblyStateCreateInfo iaSolid{};

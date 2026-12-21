@@ -43,3 +43,9 @@ target_compile_definitions(vygo_test_assets PRIVATE
 add_dependencies(vygo_test_assets vygo_fixtures)
 add_test(NAME assets COMMAND vygo_test_assets
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# 5B.7 (VRT-002): plataforma — dupla inicialização, uma janela; shutdown +
+# reabertura (Activity no mesmo processo); adoção de janela entre backends.
+add_executable(vygo_test_platform test_platform.cpp)
+target_link_libraries(vygo_test_platform PRIVATE vygo_engine)
+add_test(NAME platform COMMAND vygo_test_platform)

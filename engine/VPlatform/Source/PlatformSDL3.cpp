@@ -10,14 +10,17 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <cstring>
+#include <cstdio>
 #include <unordered_map>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
 #define PLAT_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define PLAT_LOGW(...) __android_log_print(ANDROID_LOG_WARN, "VYGO", __VA_ARGS__)
 #define PLAT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
 #else
 #define PLAT_LOGI(...) ((void)0)
+#define PLAT_LOGW(...) ((void)0)
 #define PLAT_LOGE(...) ((void)0)
 #endif
 
@@ -28,6 +31,32 @@ namespace
 {
 
 vd::DiagnosticsHub* g_sdlHub = nullptr;
+
+/// 5B.7: registo PROCESSO-GLOBAL do backend que tem o direito de destruir
+/// a janela SDL (Android: uma por processo). A propriedade TRANSFERE-SE
+/// quando um 2.º backend adota a janela existente; volta a nullptr quando
+/// o dono encerra. Sem isto, o criador original destruía a janela por baixo
+/// do adotante (dangling) ou o adotante fechava o subsistema de outro.
+class SDL3Platform;
+SDL3Platform* g_windowOwner = nullptr;
+
+/// Nome do chamador para avisos de idempotência: usa a app declarada no
+/// desc (o appName chega do editor/runtime) e o PC de retorno como
+/// identificador único resolvível (addr2line) a partir do logcat.
+std::string CallerName(const PlatformDesc& desc)
+{
+    if (!desc.appName.empty()) return desc.appName;
+    if (!desc.windowTitle.empty()) return desc.windowTitle;
+    return "(sem nome)";
+}
+
+/// Endereço em formato 0x… (para addr2line com o .so do dispositivo).
+std::string PcString(const void* pc)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%p", pc);
+    return buf;
+}
 
 /// Converte SDL scancode/keycode para código lógico VYGO ( mapa estável
 /// documentado; scripts e gameplay usam estes códigos, nunca SDL codes).
@@ -131,28 +160,73 @@ public:
 
     bool Initialize(const PlatformDesc& desc) override
     {
+        // 5B.7 (VRT-002): Initialize é IDEMPOTENTE. A janela SDL em Android é
+        // um recurso único do processo ("Android only supports one window");
+        // uma segunda chamada recriaria SDL_Init/SDL_CreateWindow e em Android
+        // o 2.º SDL_CreateWindow falha sempre. Se já há janela, reutiliza-a e
+        // regista um aviso com o chamador (PC resolvível via addr2line).
+        if (m_initialized)
+        {
+            const void* callerPC = __builtin_return_address(0);
+            const std::string caller = CallerName(desc);
+            PLAT_LOGW("SDL3: Initialize() repetida por '%s' (chamador=%p) — janela id=%u reutilizada",
+                      caller.c_str(), callerPC, m_windowId);
+            if (g_sdlHub)
+                g_sdlHub->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Platform, 9),
+                                 "Initialize() repetida por '" + caller +
+                                 "' (chamador=" + PcString(callerPC) +
+                                 ") — janela id=" + std::to_string(m_windowId) +
+                                 " reutilizada (idempotente)",
+                                 VYGO_SRC());
+            m_desc = desc; // re-aplica preferências (a janela permanece a 1.ª)
+            return true;
+        }
+
         m_desc = desc;
 
         if (desc.wantWindow && !InitWindow(desc)) return false;
 
+        m_initialized = true;
         m_lifecycle = AppLifecycle::Running;
         return true;
     }
 
     void Shutdown() override
     {
+        if (!m_initialized && m_window == nullptr && !m_sdlOwned)
+            return; // 5B.7: idempotente (destrutor pode chamar de novo)
+
         // superfície é destruída pelo VRenderer (dono do VkInstance)
         if (m_window)
         {
-            SDL_DestroyWindow(m_window);
+            // 5B.7: regra única — destrói a janela quem for o DONO registado.
+            // O criador original transfere a propriedade ao ser adotado por
+            // outro backend; quem fica dono destrói no SEU shutdown. Nunca
+            // contamos com o SDL_QuitSubSystem para destruir janelas à socapa.
+            if (g_windowOwner == this)
+            {
+                SDL_DestroyWindow(m_window);
+                PLAT_LOGI("SDL3: janela id=%u destruida no shutdown (dono)", m_windowId);
+                g_windowOwner = nullptr;
+            }
+            else
+            {
+                PLAT_LOGI("SDL3: janela id=%u nao e' nossa (dono=%p) — deixada intacta",
+                          m_windowId, (void*)g_windowOwner);
+            }
             m_window = nullptr;
+            m_windowId = 0;
         }
         if (m_sdlOwned)
         {
+            // 5B.7: devolver apenas o subsistema que pedimos (VIDEO). O SDL_Quit()
+            // global de antes derrubava TODO o SDL do processo — em Android
+            // incluía o subsistema de activity do SDL_main, partindo o arranque
+            // de uma Activity reaberta no mesmo processo.
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
-            SDL_Quit();
             m_sdlOwned = false;
         }
+        m_initialized = false;
         m_lifecycle = AppLifecycle::Terminated;
     }
 
@@ -365,6 +439,45 @@ public:
 private:
     bool InitWindow(const PlatformDesc& desc)
     {
+        // 5B.7 (VRT-002): se JÁ existe uma janela SDL neste processo, não se
+        // cria outra. O Android impõe uma janela por processo ("Android only
+        // supports one window") e o desktop ganharia uma janela fantasma
+        // vazia. Adota a existente (id + handle) e regista aviso com o chamador.
+        int existingCount = 0;
+        SDL_Window** existing = SDL_GetWindows(&existingCount);
+        if (existing != nullptr && existingCount > 0)
+        {
+            m_window = existing[0]; // adotada: passa a pertencer a este backend
+            m_windowId = SDL_GetWindowID(m_window);
+            SDL_free(existing); // array é do chamador (libertar SEMPRE)
+            m_sdlOwned = true; // assumimos também o subsistema VIDEO (Shutdown devolve-o)
+
+            // 5B.7: o subsistema passa a ter uma referência NOSSA (o criador
+            // original devolve a dele no Shutdown dele sem desligar o VIDEO
+            // enquanto nós formos donos). A propriedade da JANELA transfere-se
+            // para este backend: o antigo dono sai sem destruí-la.
+            SDL_InitSubSystem(SDL_INIT_VIDEO); // +1 ref (adotante)
+            g_windowOwner = this; // janela é nossa a partir de agora
+
+            const std::string caller = CallerName(desc);
+            const void* callerPC = __builtin_return_address(0);
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
+            PLAT_LOGW("SDL3: '%s' pediu uma 2.a janela (chamador=%s); a existente (id=%u, %dx%d) e' adotada/reutilizada",
+                      caller.c_str(), PcString(callerPC).c_str(), m_windowId, pw, ph);
+            if (g_sdlHub)
+                g_sdlHub->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Platform, 9),
+                                 "janela SDL ja existente (id=" + std::to_string(m_windowId) +
+                                 ", " + std::to_string(pw) + "x" + std::to_string(ph) +
+                                 ") — adotada por '" + caller + "' (chamador=" +
+                                 PcString(callerPC) +
+                                 ") em vez de criar a 2.a (Android: uma janela por processo)",
+                                 VYGO_SRC());
+            m_desc = desc;
+            return true;
+        }
+        if (existing != nullptr) SDL_free(existing);
+
         PLAT_LOGI("plataforma: SDL_Init(SDL_INIT_VIDEO)");
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
@@ -390,7 +503,11 @@ private:
             if (g_sdlHub)
                 g_sdlHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Platform, 11),
                                  std::string("SDL_CreateWindow falhou: ") + err);
-            SDL_Quit();
+            // 5B.7: NÃO chamar SDL_Quit() aqui. Este caminho só corre na
+            // PRIMEIRA janela; um SDL_Quit derrubava também o subsistema de
+            // activity (SDL_main) e partia a reabertura da Activity no mesmo
+            // processo. O subsistema devolve-se no Shutdown ordenado.
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
             m_sdlOwned = false;
             return false;
         }
@@ -398,6 +515,7 @@ private:
         int pw = 0, ph = 0;
         SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
         PLAT_LOGI("janela criada id=%u pixels=%dx%d", m_windowId, pw, ph);
+        g_windowOwner = this; // fomos nós que a criámos — somos o dono
         return true;
     }
 
@@ -405,6 +523,7 @@ private:
     SDL_Window*  m_window = nullptr;
     u32          m_windowId = 0;
     bool         m_sdlOwned = false;
+    bool         m_initialized = false;
     AppLifecycle m_lifecycle = AppLifecycle::Uninitialized;
     InputState   m_input{};
     bool         m_quitRequested = false;

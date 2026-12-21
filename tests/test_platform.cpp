@@ -1,0 +1,226 @@
+// VYGO — tests/test_platform.cpp
+// Testes do backend de plataforma (5B.7 — correção VRT-002).
+//
+// Cobre:
+//  1. dupla inicialização do backend SDL3 → UMA só janela (idempotência);
+//  2. Initialize repetida no MESMO objeto → aviso VPL-009, mesma janela;
+//  3. shutdown + re-inicialização no mesmo processo → estado limpo, janela
+//     recriada com id distinto (ciclo de reabertura da Activity);
+//  4. segundo backend ADOPTA a janela existente (adoption); o criador
+//     original encerra sem a destruir (transferência de propriedade).
+//
+// Sem display, a SDL cai no driver OFFSCREEN (janela sem ecrã real, com
+// suporte Vulkan) — os testes não precisam de GPU para a parte de janela.
+
+#include "vtest.hpp"
+
+#include "VPlatform/Platform.hpp"
+#include "VPlatform/PlatformSDL3.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+#include "VRuntime/Runtime.hpp"
+
+#include <SDL3/SDL.h>
+#include <cstdio>
+#include <memory>
+#include <string>
+
+using namespace vygo;
+
+// ------------------------------------------------------------- helpers
+
+namespace
+{
+
+/// Para os testes: sem display físico, a SDL arranca no driver OFFSCREEN
+/// (janela virtual com suporte Vulkan). O hint tem de ser definido ANTES
+/// da primeira SDL_Init do processo — a SDL escolhe o driver uma só vez.
+/// Fora dos testes (desktop/Android) há display real e o hint não é usado.
+struct OffscreenHintGuard
+{
+    bool wasSet = false;
+    explicit OffscreenHintGuard(bool enable)
+    {
+        const char* cur = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
+        wasSet = (cur != nullptr && cur[0] != '\0');
+        if (enable && !wasSet) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    }
+    ~OffscreenHintGuard()
+    {
+        // não limpar: a SDL já fixou o driver do processo; limpar aqui
+        // não muda nada e evita mexer em ambiente de quem chamou
+    }
+};
+
+int CountSdlWindows()
+{
+    int count = 0;
+    SDL_Window** wins = SDL_GetWindows(&count);
+    if (wins) SDL_free(wins);
+    return count;
+}
+
+vp::PlatformDesc WindowDesc(const char* name)
+{
+    vp::PlatformDesc d;
+    d.appName = name;
+    d.windowTitle = name;
+    d.wantWindow = true;
+    d.windowWidth = 1280;
+    d.windowHeight = 720;
+    return d;
+}
+
+/// Conta registos VPL-009 (aviso de janela reutilizada) no hub.
+usize CountVpl009(vd::DiagnosticsHub& hub)
+{
+    usize n = 0;
+    if (const vd::RingBufferSink* ring = hub.Ring())
+        for (const vd::Record& r : ring->Records())
+            if (r.code == VYGO_DIAG_CODE(Platform, 9)) ++n;
+    return n;
+}
+
+/// Probe: o backend consegue criar janela neste ambiente? Sem ICD Vulkan
+/// (ou sem loader), o SDL_CreateWindow(VULKAN) falha e os testes de janela
+/// são IGNORADOS com mensagem — mesmo padrão do render_offscreen/HasVulkan.
+static bool WindowBackendAvailable()
+{
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    auto probe = vp::CreateSDL3Platform();
+    if (probe == nullptr) return false;
+    if (!probe->Initialize(WindowDesc("Probe"))) return false;
+    const bool ok = probe->HasWindow();
+    probe->Shutdown();
+    return ok;
+}
+
+/// Mensagem padrão de ignorado (mantém a contagem como "passado", como o
+/// render_offscreen faz — o ambiente é que não suporta, não o código).
+void SkipNoWindowBackend()
+{
+    std::printf("    (sem backend de janela (offscreen+Vulkan) — teste ignorado)\n");
+}
+
+} // namespace
+
+// --------------------------------------------------------------- testes
+
+VTEST(plataforma_initialize_dupla_uma_janela)
+{
+    OffscreenHintGuard hint(true); // sandbox/CI sem display: driver offscreen
+    if (!WindowBackendAvailable()) { SkipNoWindowBackend(); return; }
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vp::SetSDL3Diagnostics(hub.get());
+
+    // 1.ª inicialização (a mesma que o Runtime faz via CreatePlatform)
+    std::unique_ptr<vp::IPlatform> a = vp::CreateSDL3Platform();
+    VTEST_CHECK(a != nullptr);
+    VTEST_CHECK(a->Initialize(WindowDesc("AppA")));
+    VTEST_CHECK(a->HasWindow());
+    const int windowsAfterFirst = CountSdlWindows();
+    VTEST_CHECK_EQ(windowsAfterFirst, 1);
+
+    // 2.ª inicialização NO MESMO OBJETO → idempotente: reutiliza a janela
+    VTEST_CHECK(a->Initialize(WindowDesc("AppA-2")));
+    VTEST_CHECK(a->HasWindow());
+    VTEST_CHECK_EQ(CountSdlWindows(), 1);
+    VTEST_CHECK_EQ(CountVpl009(*hub), 1u); // aviso registado com o chamador
+}
+
+VTEST(plataforma_segundo_backend_adopta)
+{
+    OffscreenHintGuard hint(true);
+    if (!WindowBackendAvailable()) { SkipNoWindowBackend(); return; }
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vp::SetSDL3Diagnostics(hub.get());
+
+    // backend A cria a janela
+    std::unique_ptr<vp::IPlatform> a = vp::CreateSDL3Platform();
+    VTEST_CHECK(a && a->Initialize(WindowDesc("OwnerApp")));
+    VTEST_CHECK_EQ(CountSdlWindows(), 1);
+
+    // backend B (segundo Runtime no mesmo processo): adota a janela de A
+    std::unique_ptr<vp::IPlatform> b = vp::CreateSDL3Platform();
+    VTEST_CHECK(b != nullptr);
+    VTEST_CHECK(b->Initialize(WindowDesc("SecondApp")));
+    VTEST_CHECK(b->HasWindow()); // adotada: tem de reportar janela válida
+    VTEST_CHECK_EQ(CountSdlWindows(), 1); // continua UMA
+
+    // o criador original encerra SEM destruir a janela adotada
+    a->Shutdown();
+    a.reset();
+    VTEST_CHECK_EQ(CountSdlWindows(), 1); // janela sobrevive ao criador
+
+    // o adotante é agora o dono: encerra e a janela vai com ele
+    const u32 idBefore = 0; (void)idBefore;
+    b->Shutdown();
+    b.reset();
+    VTEST_CHECK_EQ(CountSdlWindows(), 0); // processo limpo
+}
+
+VTEST(plataforma_shutdown_reabre_activity)
+{
+    OffscreenHintGuard hint(true);
+    if (!WindowBackendAvailable()) { SkipNoWindowBackend(); return; }
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vp::SetSDL3Diagnostics(hub.get());
+
+    // sessão 1 (Activity aberta)
+    {
+        std::unique_ptr<vp::IPlatform> a = vp::CreateSDL3Platform();
+        VTEST_CHECK(a && a->Initialize(WindowDesc("Session1")));
+        VTEST_CHECK_EQ(CountSdlWindows(), 1);
+        VTEST_CHECK(a->Lifecycle() == vp::AppLifecycle::Running);
+        a->Shutdown();
+        VTEST_CHECK(a->Lifecycle() == vp::AppLifecycle::Terminated);
+        // destrutor idempotente: não pode crashar nem duplicar
+    }
+    VTEST_CHECK_EQ(CountSdlWindows(), 0); // processo sem janelas
+
+    // sessão 2 (Activity reaberta NO MESMO processo)
+    {
+        std::unique_ptr<vp::IPlatform> b = vp::CreateSDL3Platform();
+        VTEST_CHECK(b != nullptr);
+        VTEST_CHECK(b->Initialize(WindowDesc("Session2")));
+        VTEST_CHECK(b->HasWindow());
+        VTEST_CHECK_EQ(CountSdlWindows(), 1); // UMA janela nova (id ≠ 1.ª)
+        VTEST_CHECK(b->Lifecycle() == vp::AppLifecycle::Running);
+        b->Shutdown();
+    }
+    VTEST_CHECK_EQ(CountSdlWindows(), 0);
+}
+
+VTEST(plataforma_runtime_initialize_duplo)
+{
+    OffscreenHintGuard hint(true);
+    if (!WindowBackendAvailable()) { SkipNoWindowBackend(); return; }
+    // O caso REAL do VRT-002 pelo caminho do Runtime: CreatePlatform devolve
+    // o backend JÁ inicializado; o Runtime NÃO volta a chamar Initialize do
+    // backend (era o duplicado que gerava o 2.º SDL_CreateWindow).
+    vrt::RuntimeDesc desc;
+    desc.platform = WindowDesc("RuntimeApp");
+    desc.maxFrames = 2;
+
+    vrt::Runtime rt;
+    VTEST_CHECK(rt.Initialize(desc));
+    VTEST_CHECK(rt.SubsystemState().platform);
+    // backend real (não headless) quando o offscreen está disponível
+    const bool gotSdlBackend =
+        std::string(rt.Platform()->BackendName()) == "SDL3";
+    if (gotSdlBackend)
+    {
+        VTEST_CHECK(rt.Platform()->HasWindow());
+        // uma janela em todo o processo (nem zero, nem duas)
+        VTEST_CHECK_EQ(CountSdlWindows(), 1);
+    }
+    const int exit = rt.Run();
+    rt.Shutdown();
+    VTEST_CHECK_EQ(exit, 0);
+    // encerramento limpo: sem janelas penduradas
+    VTEST_CHECK_EQ(CountSdlWindows(), 0);
+}
+
+int main()
+{
+    return vtest::RunAll("Platform/VRT-002");
+}

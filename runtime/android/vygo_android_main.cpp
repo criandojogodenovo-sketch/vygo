@@ -15,9 +15,11 @@ int AndroidConsumeGestures(vp::InputState& in, float& orbitDX,
                             float& zoomDelta)
 {
     // 2 dedos: pinch → zoom; movimento médio → pan
+    // 5B.7: y0 usava touchY[1] (bug de index trocado) — pinch/pan
+    // calculavam distâncias erradas desde 5B.
     if (in.touchCount >= 2)
     {
-        const float x0 = in.touchX[0], y0 = in.touchY[1];
+        const float x0 = in.touchX[0], y0 = in.touchY[0];
         const float x1 = in.touchX[1], y1 = in.touchY[1];
         const float dx = x1 - x0;
         const float dy = y1 - y0;
@@ -26,7 +28,7 @@ int AndroidConsumeGestures(vp::InputState& in, float& orbitDX,
         static float lastDist = 0.0f;
         static float lastCx = 0.0f, lastCy = 0.0f;
         const float cx = (x0 + x1) * 0.5f;
-        const float cy = (y0 + in.touchY[0]) * 0.5f;
+        const float cy = (y0 + y1) * 0.5f;
         int acted = 0;
         if (lastDist > 0.0f && dist > 0.0f)
         {

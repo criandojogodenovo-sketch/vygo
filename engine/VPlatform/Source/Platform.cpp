@@ -91,6 +91,10 @@ std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc, bool allowFa
 #if defined(VYGO_PLATFORM_SDL3)
     if (desc.wantWindow)
     {
+        // 5B.7 (VRT-002): a fábrica devolve o backend JÁ INICIALIZADO. Nunca
+        // chamar Initialize() aqui de novo no chamador: a segunda chamada
+        // recriava SDL_Init/SDL_CreateWindow e em Android o 2.º
+        // SDL_CreateWindow falha ("Android only supports one window").
         auto p = CreateSDL3Platform();
         if (p && p->Initialize(desc)) return p;
         // falha (sem display, etc.) registada via diagnóstico pelo backend
@@ -102,7 +106,12 @@ std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc, bool allowFa
 
     if (allowFallbackHeadless)
     {
-        return CreateHeadlessPlatform();
+        // 5B.7: mesmo contrato do backend SDL3 — devolver JÁ INICIALIZADO
+        // (lifecycle Running, relógio arrancado). Sem isto, o Runtime ficava
+        // responsável por uma segunda Initialize (a fonte do VRT-002).
+        auto h = CreateHeadlessPlatform();
+        if (h && h->Initialize(desc)) return h;
+        h.reset();
     }
     return nullptr;
 }

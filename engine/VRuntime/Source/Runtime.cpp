@@ -65,8 +65,16 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     RT_LOGI("RT-02 plataforma: inicializando SDL3 (janela=%d, %ux%u)",
             (int)desc.platform.wantWindow,
             desc.platform.windowWidth, desc.platform.windowHeight);
+    // 5B.7 (VRT-002): erros de SDL/janela reportados no hub (VPL-xxx).
+    // Antes, SetSDL3Diagnostics nunca era chamado — falhas da SDL ficavam
+    // apenas no logcat, fora do diagnóstico da engine.
+    vp::SetSDL3Diagnostics(m_diag.get());
+    // A fábrica devolve o backend JÁ INICIALIZADO (com degradação headless
+    // documentada quando o backend de janela falha). Nunca chamar
+    // m_platform->Initialize() de novo: era a 2.ª inicialização que gerava
+    // o 2.º SDL_CreateWindow ("Android only supports one window", VRT-002).
     m_platform = vp::CreatePlatform(desc.platform);
-    if (m_platform == nullptr || !m_platform->Initialize(desc.platform))
+    if (m_platform == nullptr)
     {
         RT_LOGE("RT-02 plataforma falhou a inicializacao (ver erros SDL acima)");
         m_diag->Report(vd::Severity::Critical, VYGO_DIAG_CODE(Runtime, 2),
@@ -331,6 +339,21 @@ void Runtime::Shutdown()
         m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 30),
                        "encerramento completo — " + m_diag->Summary());
     }
+
+    // 5B.7 (use-after-free): os módulos guardam ponteiros globais para o hub
+    // injetado em Initialize (g_hub/g_sdlHub/...). Sem isto, o próximo
+    // Report() de qualquer módulo — por exemplo o de um ScriptRuntime de
+    // teste após este Runtime — usava o hub já destruído (SEGFAULT em
+    // DiagnosticsHub::FindChannel; backtrace real capturado em
+    // test_scene_script com ICD Vulkan ativo).
+    vscript::SetDiagnostics(nullptr);
+    vr::SetDiagnostics(nullptr);
+    vr::SetSwapchainDiagnostics(nullptr);
+    vr::SetRenderSystemDiagnostics(nullptr);
+#if defined(VYGO_PLATFORM_SDL3)
+    vp::SetSDL3Diagnostics(nullptr);
+#endif
+
     m_diag.reset();
     m_initialized = false;
 }
