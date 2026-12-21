@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.vygo.engine"
     compileSdk = 34
+    ndkVersion = "28.1.13356709"   // r28b (instalado)
 
     defaultConfig {
         applicationId = "com.vygo.engine"
@@ -29,7 +30,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("../../CMakeLists.txt")   // raiz do repo (vygo/)
-            version = "3.31.0"
+            version = "3.31.6"
         }
     }
 
@@ -66,7 +67,7 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.documentfile:documentfile:1.0.1'
 }
+

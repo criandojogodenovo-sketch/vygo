@@ -66,17 +66,14 @@ public class MainActivity extends SDLActivity {
 
     // ---------------------------------------------------- teclado/inputs
 
-    /** Mostra o teclado para campos numéricos do ImGui (chamado nativo). */
+    /** Mostra o teclado para campos numéricos do ImGui (chamado nativo).
+     *  A SDLActivity fornece SDLStartTextInput(); o posicionamento é
+     *  gerido pelo SO (campo na parte inferior). */
     public void showTextInput(int x, int y, int w, int h) {
         runOnUiThread(() -> {
-            // SDLInputConnection já existe; exibir por API pública
-            superShowTextInput(x, y, w, h);
+            // API pública da SDLActivity (JNI nativo incluído na SDL)
+            org.libsdl.app.SDLActivity.showTextInput(0, x, y, w, h);
         });
-    }
-
-    private void superShowTextInput(int x, int y, int w, int h) {
-        // delega na SDLActivity (método nativo existente)
-        org.libsdl.app.SDLActivity.onNativeShowTextInput(0, x, y, w, h);
     }
 
     // ------------------------------------------------------------- JNI

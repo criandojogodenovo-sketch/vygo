@@ -22,7 +22,13 @@ target_link_libraries(vygo-viewport PRIVATE vygo_engine)
 
 # Marco 3/4: o EDITOR 3D (viewport + hierarquia + inspector + gizmos + assets)
 if(VYGO_BUILD_EDITOR)
-    add_executable(vygo-editor vygo-editor.cpp)
+    if(ANDROID)
+        # 5B: biblioteca nativa carregada pela SDLActivity (Java) — o entry
+        # é SDL_main exportado (gerado por SDL_main.h a partir do main())
+        add_library(vygo-editor SHARED vygo-editor.cpp)
+    else()
+        add_executable(vygo-editor vygo-editor.cpp)
+    endif()
     target_link_libraries(vygo-editor PRIVATE vygo_engine)
     # caminho absoluto das fixtures (asset demo da 1ª execução)
     target_compile_definitions(vygo-editor PRIVATE

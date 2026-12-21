@@ -1,0 +1,100 @@
+{
+  "buildFiles": [
+    "/home/z/my-project/vygo/CMakeLists.txt",
+    "/home/z/my-project/vygo/engine/CMakeLists.txt",
+    "/home/z/my-project/vygo/runtime/CMakeLists.txt",
+    "/home/z/my-project/vygo/third_party/CMakeLists.txt",
+    "/home/z/my-project/vygo/third_party/sdl3/CMakeLists.txt",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/3rdparty.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake.in",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedEmscriptenCache.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedMSVCCache.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/SDL3Config.cmake.in",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/macros.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdlchecks.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcompilers.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcpu.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdlmanpages.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdlplatform.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/cmake/sdltargets.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_build_config.h.cmake",
+    "/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_revision.h.cmake"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/z/android-sdk/cmake/3.31.6/bin/ninja",
+      "-C",
+      "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/z/android-sdk/cmake/3.31.6/bin/ninja",
+    "-C",
+    "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "volk::@037116246cbfaaeb5504": {
+      "artifactName": "volk",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/libvolk.a",
+      "runtimeFiles": []
+    },
+    "vygo-bootstrap::@dcf6d6b3a78d87189fa9": {
+      "artifactName": "vygo-bootstrap",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/vygo-bootstrap",
+      "runtimeFiles": []
+    },
+    "SDL3_test::@b80704b6409d5d7a043a": {
+      "artifactName": "SDL3_test",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/libSDL3_test.a",
+      "runtimeFiles": []
+    },
+    "vygo_engine::@4088515cb4035b412499": {
+      "artifactName": "vygo_engine",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/engine/libvygo_engine.a",
+      "runtimeFiles": []
+    },
+    "vygo-editor::@dcf6d6b3a78d87189fa9": {
+      "artifactName": "vygo-editor",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/libvygo-editor.so",
+      "runtimeFiles": []
+    },
+    "imgui::@037116246cbfaaeb5504": {
+      "artifactName": "imgui",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/libimgui.a",
+      "runtimeFiles": []
+    },
+    "SDL3-static::@b80704b6409d5d7a043a": {
+      "artifactName": "SDL3-static",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/libSDL3.a",
+      "runtimeFiles": []
+    },
+    "lua54::@037116246cbfaaeb5504": {
+      "artifactName": "lua54",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/liblua54.a",
+      "runtimeFiles": []
+    },
+    "vygo-viewport::@dcf6d6b3a78d87189fa9": {
+      "artifactName": "vygo-viewport",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/vygo-viewport",
+      "runtimeFiles": []
+    },
+    "SDL_uclibc::@b80704b6409d5d7a043a": {
+      "artifactName": "SDL_uclibc",
+      "abi": "arm64-v8a",
+      "output": "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/libSDL_uclibc.a",
+      "runtimeFiles": []
+    }
+  }
+}

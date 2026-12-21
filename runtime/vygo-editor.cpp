@@ -19,10 +19,9 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 #include <SDL3/SDL.h>
-#if defined(VYGO_ANDROID)
-// Android: SDL_main.h incluído no fim (transforma o main() abaixo em
-// SDL_main exportado chamado pela SDLActivity via JNI)
-#endif
+#include <SDL3/SDL_main.h> // define main->SDL_main; em Android exporta
+                           // SDL_main (chamado pela SDLActivity via JNI);
+                           // em desktop fornece main() que invoca SDL_main
 #endif
 
 #include <cstdio>
@@ -526,7 +525,6 @@ int main(int argc, char** argv)
                          /*screenshot*/ nullptr, /*noUI*/ false);
 }
 
-#include <SDL3/SDL_main.h> // gera SDL_main exportado a partir do main
 #endif // !VYGO_ANDROID
 
 #else // !WITH_EDITOR

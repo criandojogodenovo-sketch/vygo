@@ -1,0 +1,407 @@
+{
+	"artifacts" : 
+	[
+		{
+			"path" : "/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a/vygo-viewport"
+		}
+	],
+	"backtrace" : 1,
+	"backtraceGraph" : 
+	{
+		"commands" : 
+		[
+			"add_executable",
+			"target_link_libraries",
+			"sdl_generic_link_dependency",
+			"sdl_link_dependency",
+			"add_compile_options",
+			"add_compile_definitions"
+		],
+		"files" : 
+		[
+			"runtime/CMakeLists.txt",
+			"engine/CMakeLists.txt",
+			"third_party/sdl3/cmake/sdltargets.cmake",
+			"third_party/sdl3/CMakeLists.txt",
+			"CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 20,
+				"parent" : 0
+			},
+			{
+				"command" : 1,
+				"file" : 0,
+				"line" : 21,
+				"parent" : 0
+			},
+			{
+				"file" : 1
+			},
+			{
+				"command" : 1,
+				"file" : 1,
+				"line" : 73,
+				"parent" : 3
+			},
+			{
+				"command" : 1,
+				"file" : 1,
+				"line" : 76,
+				"parent" : 3
+			},
+			{
+				"command" : 1,
+				"file" : 1,
+				"line" : 90,
+				"parent" : 3
+			},
+			{
+				"file" : 3
+			},
+			{
+				"command" : 3,
+				"file" : 3,
+				"line" : 1049,
+				"parent" : 7
+			},
+			{
+				"command" : 2,
+				"file" : 2,
+				"line" : 75,
+				"parent" : 8
+			},
+			{
+				"command" : 1,
+				"file" : 2,
+				"line" : 56,
+				"parent" : 9
+			},
+			{
+				"command" : 3,
+				"file" : 3,
+				"line" : 1398,
+				"parent" : 7
+			},
+			{
+				"command" : 2,
+				"file" : 2,
+				"line" : 75,
+				"parent" : 11
+			},
+			{
+				"command" : 1,
+				"file" : 2,
+				"line" : 56,
+				"parent" : 12
+			},
+			{
+				"command" : 3,
+				"file" : 3,
+				"line" : 1409,
+				"parent" : 7
+			},
+			{
+				"command" : 2,
+				"file" : 2,
+				"line" : 75,
+				"parent" : 14
+			},
+			{
+				"command" : 1,
+				"file" : 2,
+				"line" : 56,
+				"parent" : 15
+			},
+			{
+				"file" : 4
+			},
+			{
+				"command" : 4,
+				"file" : 4,
+				"line" : 28,
+				"parent" : 17
+			},
+			{
+				"command" : 5,
+				"file" : 4,
+				"line" : 38,
+				"parent" : 17
+			}
+		]
+	},
+	"compileGroups" : 
+	[
+		{
+			"compileCommandFragments" : 
+			[
+				{
+					"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -std=c++20 -fPIE"
+				},
+				{
+					"backtrace" : 18,
+					"fragment" : "-Wall"
+				},
+				{
+					"backtrace" : 18,
+					"fragment" : "-Wextra"
+				},
+				{
+					"backtrace" : 18,
+					"fragment" : "-Wpedantic"
+				}
+			],
+			"defines" : 
+			[
+				{
+					"backtrace" : 2,
+					"define" : "VK_USE_PLATFORM_ANDROID_KHR"
+				},
+				{
+					"backtrace" : 19,
+					"define" : "VYGO_PLATFORM_ANDROID"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "VYGO_PLATFORM_SDL3"
+				},
+				{
+					"backtrace" : 2,
+					"define" : "VYGO_WITH_EDITOR=1"
+				}
+			],
+			"includes" : 
+			[
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VCore/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VDiagnostics/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VPlatform/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VRenderer/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VScene/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VObjects/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VScript/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VRuntime/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VEditor/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/engine/VAssets/Include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/lua54"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/volk"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/vulkan-headers/include"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/cgltf"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/imgui"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/imgui/backends"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/include-revision"
+				},
+				{
+					"backtrace" : 2,
+					"path" : "/home/z/my-project/vygo/third_party/sdl3/include"
+				}
+			],
+			"language" : "CXX",
+			"languageStandard" : 
+			{
+				"backtraces" : 
+				[
+					2
+				],
+				"standard" : "20"
+			},
+			"sourceIndexes" : 
+			[
+				0
+			],
+			"sysroot" : 
+			{
+				"path" : "/home/z/android-ndk/android-ndk-r28b/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+			}
+		}
+	],
+	"dependencies" : 
+	[
+		{
+			"backtrace" : 2,
+			"id" : "SDL3-static::@b80704b6409d5d7a043a"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "vygo_engine::@4088515cb4035b412499"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "volk::@037116246cbfaaeb5504"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "lua54::@037116246cbfaaeb5504"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "imgui::@037116246cbfaaeb5504"
+		}
+	],
+	"id" : "vygo-viewport::@dcf6d6b3a78d87189fa9",
+	"link" : 
+	{
+		"commandFragments" : 
+		[
+			{
+				"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info",
+				"role" : "flags"
+			},
+			{
+				"fragment" : "-Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments",
+				"role" : "flags"
+			},
+			{
+				"backtrace" : 2,
+				"fragment" : "engine/libvygo_engine.a",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 4,
+				"fragment" : "third_party/liblua54.a",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 4,
+				"fragment" : "third_party/libvolk.a",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 5,
+				"fragment" : "third_party/libimgui.a",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 6,
+				"fragment" : "third_party/sdl3/libSDL3.a",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 10,
+				"fragment" : "-lm",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 13,
+				"fragment" : "-ldl",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 13,
+				"fragment" : "-llog",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 13,
+				"fragment" : "-landroid",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 16,
+				"fragment" : "-lGLESv1_CM",
+				"role" : "libraries"
+			},
+			{
+				"backtrace" : 16,
+				"fragment" : "-lGLESv2",
+				"role" : "libraries"
+			},
+			{
+				"fragment" : "-latomic -lm",
+				"role" : "libraries"
+			}
+		],
+		"language" : "CXX",
+		"sysroot" : 
+		{
+			"path" : "/home/z/android-ndk/android-ndk-r28b/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+		}
+	},
+	"name" : "vygo-viewport",
+	"nameOnDisk" : "vygo-viewport",
+	"paths" : 
+	{
+		"build" : "runtime",
+		"source" : "runtime"
+	},
+	"sourceGroups" : 
+	[
+		{
+			"name" : "Source Files",
+			"sourceIndexes" : 
+			[
+				0
+			]
+		}
+	],
+	"sources" : 
+	[
+		{
+			"backtrace" : 1,
+			"compileGroupIndex" : 0,
+			"path" : "runtime/vygo-viewport.cpp",
+			"sourceGroupIndex" : 0
+		}
+	],
+	"type" : "EXECUTABLE"
+}

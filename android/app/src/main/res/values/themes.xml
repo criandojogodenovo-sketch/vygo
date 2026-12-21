@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.VYGO" parent="Theme.AppCompat.NoActionBar">
+    <style name="Theme.VYGO" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0E0F13</item>
         <item name="android:statusBarColor">#131419</item>
         <item name="android:navigationBarColor">#131419</item>
-        <item name="colorAccent">#E23744</item>
         <item name="android:colorAccent">#E23744</item>
     </style>
 </resources>
