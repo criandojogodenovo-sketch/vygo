@@ -94,3 +94,7 @@ A CI corre o **editor completo** com janela (xvfb) + lavapipe:
   embedded fica para o M5 (documentado no ASSET_PIPELINE.md).
 - Drag&drop visual no editor: validado pelos screenshots end-to-end,
   não por unit tests.
+- **CI Windows/ASan (pendente M4)**: o job Linux (gcc) está verde com o
+  pipeline completo; no Windows o teste `assets` termina com 0xc0000409
+  e no ASan do runner um teste falha — ambos passam localmente (Linux
+  sandbox + lavapipe). Diagnosticar no M5 com ambiente dedicado.
