@@ -50,6 +50,30 @@ struct MeshPNU
     std::vector<u32>       indices;
 };
 
+/// Vértice PBR com tangente (5A.3): pos+normal+uv+tangent. 48 bytes.
+/// w da tangente = sinal do bitangent (padrão GLTF/MikkTSpace).
+struct VertexPNUT
+{
+    f32 x, y, z;
+    f32 nx, ny, nz;
+    f32 u, v;
+    f32 tx, ty, tz, tw;
+
+    VertexPNUT() = default;
+    VertexPNUT(f32 px, f32 py, f32 pz, f32 nx_, f32 ny_, f32 nz_,
+               f32 u_, f32 v_, f32 txx, f32 tyy, f32 tzz, f32 tw_)
+        : x(px), y(py), z(pz), nx(nx_), ny(ny_), nz(nz_), u(u_), v(v_),
+          tx(txx), ty(tyy), tz(tzz), tw(tw_) {}
+};
+static_assert(sizeof(VertexPNUT) == 48);
+
+/// Mesh PBR com tangentes (upload preferido quando o modelo as tem).
+struct MeshPNUT
+{
+    std::vector<VertexPNUT> vertices;
+    std::vector<u32>       indices;
+};
+
 /// Cubo unitário centrado na origem (lado 1), com normais e cor base.
 [[nodiscard]] GeneratedMesh MakeCube(f32 r = 0.85f, f32 g = 0.20f, f32 f32b = 0.24f);
 

@@ -7,6 +7,7 @@
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AssetPath.hpp"
 #include "VAssets/V3dFormat.hpp"
+#include "VAssets/AsyncLoader.hpp"
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
 #include "VRenderer/RenderSystem.hpp"
@@ -17,6 +18,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <thread>
+#include <chrono>
 #include <sstream>
 
 using namespace vygo;
@@ -430,6 +433,110 @@ VTEST(scene_renders_imported_asset_offscreen)
 
 // ----------------------------------------------------- carregamento repetido
 
+VTEST(light_changes_render_output)
+{
+    if (!HasVulkan())
+    {
+        std::printf("  [skip] sem driver Vulkan\n");
+        return;
+    }
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vr::SetDiagnostics(hub.get());
+    vr::SetSwapchainDiagnostics(hub.get());
+    vr::SetRenderSystemDiagnostics(hub.get());
+
+    vr::RendererContext ctx;
+    VTEST_CHECK(ctx.Initialize({}) == vr::RendererState::DeviceReady);
+    vr::RenderSystemDesc rsDesc;
+    rsDesc.offscreen = true;
+    rsDesc.offscreenWidth = 256;
+    rsDesc.offscreenHeight = 256;
+    vr::RenderSystem rs;
+    VTEST_CHECK(rs.Initialize(&ctx, nullptr, 256, 256, rsDesc));
+
+    // projeto com a fixture
+    fs::create_directories("vtest_light/Assets/Imported");
+    const std::string fx = VYGO_TEST_FIXTURES;
+    for (const std::string f : {"duas_caixas.gltf", "duas_caixas.bin", "checker.png"})
+        fs::copy_file(fx + "/" + f, "vtest_light/Assets/Imported/" + f,
+                      fs::copy_options::overwrite_existing);
+    va::AssetManager am;
+    am.BindProject("vtest_light", nullptr);
+    VTEST_CHECK(am.ImportModel("Assets/Imported/duas_caixas.gltf").ok);
+
+    va::AssetManager am2; // 2º manager não deve duplicar em disco (dedupe v3d)
+    am2.BindProject("vtest_light", nullptr);
+    VTEST_CHECK(am2.ImportModel("Assets/Imported/duas_caixas.gltf").ok);
+
+    vr::SceneRenderer sr;
+    VTEST_CHECK(sr.Initialize(&rs));
+    sr.BindAssets(&am);
+    sr.textures.Initialize(&rs);
+
+    vs::SceneManager scene("L");
+    vo::CameraController cam;
+    cam.PresetEditor();
+
+    // luz APAGADA: só ambiente
+    std::vector<vr::RenderItem> items;
+    sr.CollectFrame(scene, cam, items);
+    {
+        const vc::math::Mat4 vp =
+            cam.ProjectionMatrix(rs.Aspect()) * cam.ViewMatrix();
+        rs.RenderFrame(items, vp, &sr.textures);
+    }
+    std::vector<u8> pxOff = rs.ReadbackPixels();
+
+    // luz ACESA: directional "Sun"
+    const vc::ObjectId sunId = scene.CreateObject("Sun");
+    if (auto* sun = scene.Find(sunId))
+        if (auto* l = sun->AddComponent<vo::VLight>())
+        { l->type = 0; l->intensity = 1.2f; l->localDirection = {0.45f, -0.8f, -0.4f}; }
+    const vc::ObjectId id = scene.CreateObject("Caixas");
+    if (auto* o = scene.Find(id))
+    {
+        auto* mr = o->AddComponent<vo::VMeshRenderer>();
+        mr->meshName = "Assets/Imported/duas_caixas.gltf";
+    }
+    items.clear();
+    sr.CollectFrame(scene, cam, items);
+    {
+        const vc::math::Mat4 vp =
+            cam.ProjectionMatrix(rs.Aspect()) * cam.ViewMatrix();
+        rs.RenderFrame(items, vp, &sr.textures);
+    }
+    std::vector<u8> pxOn = rs.ReadbackPixels();
+
+    VTEST_CHECK(!pxOn.empty() && !pxOff.empty());
+    if (!pxOn.empty() && !pxOff.empty())
+    {
+        // comparar apenas pixels onde ALGO mudou (região do modelo):
+        // com luz forte, os pixels do mat_azul passam de ~fundo para azul
+        // visível. Contar pixels "não-fundo" antes/depois na zona central.
+        u32 changedBrighter = 0, changedDarker = 0;
+        const u32 w = rs.Width();
+        const u32 h = rs.Height();
+        for (u32 y = h / 4; y < h * 3 / 4; y += 1)
+            for (u32 x = w / 4; x < w * 3 / 4; x += 1)
+            {
+                const usize i = (usize(y) * w + x) * 4;
+                const int bOff = int(pxOff[i]) + pxOff[i + 1] + pxOff[i + 2];
+                const int bOn = int(pxOn[i]) + pxOn[i + 1] + pxOn[i + 2];
+                if (bOn > bOff + 24) ++changedBrighter;
+                else if (bOn + 24 < bOff) ++changedDarker;
+            }
+        std::printf("    pixels mais brilhantes=%u mais escuros=%u\n",
+                    changedBrighter, changedDarker);
+        // esperado: centenas de pixels do modelo mais brilhantes
+        VTEST_CHECK(changedBrighter > 300);
+    }
+
+    sr.textures.Shutdown();
+    rs.Shutdown();
+    ctx.Shutdown();
+    fs::remove_all("vtest_light");
+}
+
 VTEST(asset_load_same_path_single_entry)
 {
     fs::create_directories("vtest_cache");
@@ -447,6 +554,116 @@ VTEST(asset_load_same_path_single_entry)
     VTEST_CHECK(am.ApproxMemoryBytes() > 0);
 
     fs::remove_all("vtest_cache");
+}
+
+
+// ------------------------------------------------- assíncrono (5A.7)
+
+VTEST(async_loader_v3d_e_import)
+{
+    // projeto com a fixture
+    fs::create_directories("vtest_async/Assets/Imported");
+    const std::string fx = VYGO_TEST_FIXTURES;
+    for (const std::string f : {"duas_caixas.gltf", "duas_caixas.bin", "checker.png"})
+        fs::copy_file(fx + "/" + f, "vtest_async/Assets/Imported/" + f,
+                      fs::copy_options::overwrite_existing);
+
+    va::AssetManager am;
+    am.BindProject("vtest_async", nullptr);
+    VTEST_CHECK(am.ImportModel("Assets/Imported/duas_caixas.gltf").ok);
+    // .v3d gravado pelo import
+    VTEST_CHECK(fs::exists("vtest_async/Assets/Models/Imported/duas_caixas.v3d"));
+
+    va::AsyncLoader loader;
+    VTEST_CHECK(loader.Initialize(&am));
+
+    // pedir load do .v3d + import do gltf em paralelo
+    const u32 id1 = loader.RequestV3d("Assets/Models/Imported/duas_caixas.v3d");
+    const u32 id2 = loader.RequestImport("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(id1 != 0);
+    VTEST_CHECK(id2 != 0);
+    VTEST_CHECK(id1 != id2);
+
+    // esperar entrega (timeout de segurança)
+    u32 got1 = 0, got2 = 0;
+    int tries = 0;
+    while ((got1 == 0 || got2 == 0) && tries++ < 400)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        loader.Pump([&](va::AsyncJob& j)
+        {
+            if (j.id == id1) { got1 = 1; VTEST_CHECK(j.model != nullptr); }
+            if (j.id == id2) { got2 = 1; VTEST_CHECK(j.model != nullptr); }
+        }, 4);
+    }
+    VTEST_CHECK(got1 == 1);
+    VTEST_CHECK(got2 == 1);
+    VTEST_CHECK(loader.PendingCount() == 0);
+
+    // job falho: caminho inexistente
+    const u32 id3 = loader.RequestV3d("Assets/Models/Imported/nao_existe.v3d");
+    u32 got3 = 0;
+    tries = 0;
+    while (got3 == 0 && tries++ < 400)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        loader.Pump([&](va::AsyncJob& j)
+        {
+            if (j.id == id3) { got3 = 1; VTEST_CHECK(j.model == nullptr);
+                               VTEST_CHECK(!j.error.empty()); }
+        }, 4);
+    }
+    VTEST_CHECK(got3 == 1);
+
+    loader.Shutdown();
+    fs::remove_all("vtest_async");
+}
+
+VTEST(async_loader_cancela_e_fica_consistente)
+{
+    fs::create_directories("vtest_cancel/Assets/Imported");
+    const std::string fx = VYGO_TEST_FIXTURES;
+    for (const std::string f : {"duas_caixas.gltf", "duas_caixas.bin", "checker.png"})
+        fs::copy_file(fx + "/" + f, "vtest_cancel/Assets/Imported/" + f,
+                      fs::copy_options::overwrite_existing);
+    va::AssetManager am;
+    am.BindProject("vtest_cancel", nullptr);
+    VTEST_CHECK(am.ImportModel("Assets/Imported/duas_caixas.gltf").ok);
+
+    va::AsyncLoader loader;
+    VTEST_CHECK(loader.Initialize(&am));
+
+    // enfileirar N jobs e cancelar alguns
+    std::vector<u32> ids;
+    for (int i = 0; i < 8; ++i)
+        ids.push_back(loader.RequestV3d("Assets/Models/Imported/duas_caixas.v3d"));
+    // cancelar os primeiros 3 (provavelmente ainda em fila: parse rápido)
+    u32 cancelled = 0;
+    for (int i = 0; i < 3; ++i)
+        if (loader.Cancel(ids[i])) ++cancelled;
+    VTEST_CHECK(cancelled > 0);
+
+    // escoar tudo com Pump (não entrega cancelados)
+    u32 delivered = 0, dropped = 0;
+    int tries = 0;
+    usize seen = 0;
+    while (seen < ids.size() && tries++ < 400)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const u32 n = loader.Pump([&](va::AsyncJob&) { ++delivered; }, 4);
+        seen += n;
+        // nada a fazer com n individualmente
+        (void)n;
+    }
+    // após escoar: entregues + cancelados(=descartados no Pump) cobre tudo
+    // (jobs cancelados em fila contam como "vistos" quando escoados)
+    VTEST_CHECK(delivered >= 1);
+    VTEST_CHECK(loader.PendingCount() == 0);
+
+    // estado final: nenhum job pendente; Shutdown limpo
+    loader.Shutdown();
+    VTEST_CHECK(!loader.Running());
+    fs::remove_all("vtest_cancel");
 }
 
 int main()

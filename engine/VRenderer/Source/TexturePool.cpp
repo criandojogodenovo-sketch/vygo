@@ -14,7 +14,14 @@ bool TexturePool::Initialize(RenderSystem* rs)
     m_rs = rs;
     VkDevice dev = rs->Device();
 
-    // samplers partilhados
+    // ---- capacidades reais do dispositivo (5A.3): aniso + limits
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(rs->PhysicalDeviceVk(), &props);
+    m_maxAnisotropy = (props.limits.maxSamplerAnisotropy > 1.0f)
+        ? props.limits.maxSamplerAnisotropy : 0.0f;
+    m_maxImageDimension = props.limits.maxImageDimension2D;
+
+    // samplers partilhados: linear com mips + aniso (se suportado)
     VkSamplerCreateInfo si{};
     si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     si.magFilter = VK_FILTER_LINEAR;
@@ -22,7 +29,11 @@ bool TexturePool::Initialize(RenderSystem* rs)
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     si.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    si.anisotropyEnable = VK_FALSE;
+    if (m_maxAnisotropy > 0.0f)
+    {
+        si.anisotropyEnable = VK_TRUE;
+        si.maxAnisotropy = m_maxAnisotropy;
+    }
     si.maxLod = VK_LOD_CLAMP_NONE;
     if (vkCreateSampler(dev, &si, nullptr, &m_samplerLinear) != VK_SUCCESS)
         return false;
@@ -30,6 +41,7 @@ bool TexturePool::Initialize(RenderSystem* rs)
     VkSamplerCreateInfo sn = si;
     sn.magFilter = VK_FILTER_NEAREST;
     sn.minFilter = VK_FILTER_NEAREST;
+    sn.anisotropyEnable = VK_FALSE;
     if (vkCreateSampler(dev, &sn, nullptr, &m_samplerNearest) != VK_SUCCESS)
         return false;
 
@@ -68,6 +80,20 @@ int TexturePool::Upload(const std::string& name, const u8* rgba,
     }
 
     VkDevice dev = m_rs->Device();
+    // limite real da GPU verificado no Initialize (nunca presumir)
+    if (width > m_maxImageDimension || height > m_maxImageDimension)
+        return -1;
+
+    // ---- mips: full chain até 1x1 (5A.3)
+    u32 mipLevels = 1;
+    {
+        u32 w2 = width, h2 = height;
+        while (w2 > 1 || h2 > 1)
+        {
+            w2 /= 2; h2 /= 2;
+            ++mipLevels;
+        }
+    }
     const VkDeviceSize imgSize = VkDeviceSize(width) * height * 4;
 
     // staging buffer
@@ -129,7 +155,7 @@ int TexturePool::Upload(const std::string& name, const u8* rgba,
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = VK_FORMAT_R8G8B8A8_UNORM;
         ii.extent = {width, height, 1};
-        ii.mipLevels = 1;
+        ii.mipLevels = mipLevels;
         ii.arrayLayers = 1;
         ii.samples = VK_SAMPLE_COUNT_1_BIT;
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -209,11 +235,49 @@ int TexturePool::Upload(const std::string& name, const u8* rgba,
     vkCmdCopyBufferToImage(cmd, staging, tex.image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
 
+    // ---- geração de mipmaps por blits encadeados (5A.3)
+    if (mipLevels > 1)
+    {
+        i32 mipW = i32(width);
+        i32 mipH = i32(height);
+        for (u32 mip = 1; mip < mipLevels; ++mip)
+        {
+            VkImageMemoryBarrier bar = toDst;
+            bar.subresourceRange.baseMipLevel = mip - 1;
+            bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            bar.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            bar.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                                  nullptr, 0, nullptr, 1, &bar);
+
+            VkImageBlit blit{};
+            blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.mipLevel = mip - 1;
+            blit.srcSubresource.layerCount = 1;
+            blit.srcOffsets[1] = {mipW, mipH, 1};
+            blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.dstSubresource.mipLevel = mip;
+            blit.dstSubresource.layerCount = 1;
+            blit.dstOffsets[1] = {mipW > 1 ? mipW / 2 : 1,
+                                  mipH > 1 ? mipH / 2 : 1, 1};
+            vkCmdBlitImage(cmd, tex.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           tex.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           1, &blit, VK_FILTER_LINEAR);
+
+            mipW = mipW > 1 ? mipW / 2 : 1;
+            mipH = mipH > 1 ? mipH / 2 : 1;
+        }
+    }
+
     VkImageMemoryBarrier toRead = toDst;
     toRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     toRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     toRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     toRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    toRead.subresourceRange.levelCount = mipLevels; // TODOS os mips
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
                           nullptr, 0, nullptr, 1, &toRead);
@@ -228,7 +292,7 @@ int TexturePool::Upload(const std::string& name, const u8* rgba,
     vi.image = tex.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = VK_FORMAT_R8G8B8A8_UNORM;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
     if (vkCreateImageView(dev, &vi, nullptr, &tex.view) != VK_SUCCESS)
     {
         vkDestroyImage(dev, tex.image, nullptr);

@@ -112,8 +112,35 @@ function VYGO_Update(dt)
 end
 ```
 
+## Módulo `VYGO.Input` (5A.5 — implementado)
+
+Estado instantâneo de input (teclado + rato/toque). As funções devolvem
+valores do frame corrente; scripts só acedem via env próprio (sandbox).
+
+```lua
+VYGO.Input.KeyDown("Space")      -- true enquanto a tecla está baixa
+VYGO.Input.KeyPressed("Space")   -- true só no frame em que baixou
+VYGO.Input.KeyReleased("Space")  -- true só no frame em que subiu
+VYGO.Input.MouseDown(0)          -- botão do rato (0=esq, 1=dir, 2=meio)
+VYGO.Input.MouseX() / MouseY()   -- posição (pixels; DPI aplicado)
+VYGO.Input.TouchCount()          -- nº de dedos no ecrã (Android)
+VYGO.Input.TouchX(i) / TouchY(i) -- posição do dedo i (0..TouchCount()-1)
+```
+
+Notas: nomes de teclas seguem SDL (`"A"`, `"Space"`, `"Left"`, `"F1"`);
+`MouseDown` aceita índice 0-2. No Android, `TouchCount>0` reporta toques.
+
+## Sandbox (5A.5 — implementado)
+
+Cada script corre com **ambiente próprio**: `VYGO`, funções `VYGO_*` e um
+subconjunto seguro da biblioteca padrão (string/table/math — sem `io`,
+`os.execute`, `load`, `debug`). Um script não vê globals de outros
+scripts nem o `VYGO` de outro. Limites por chamada (proteção de loops
+infinitos): instruções máximas por callback; exceder desativa o script
+até `ResetScript` (circuit breaker por erros já existente).
+
 ## Roadmap da API (não implementado — não usar)
 
-`VYGO.Physics.*`, `VYGO.Input.*`, `VYGO.Audio.*`, `VYGO.Animation.*`,
+`VYGO.Physics.*`, `VYGO.Audio.*`, `VYGO.Animation.*`,
 `VYGO.Events.*` (comunicação entre objetos), `VYGO.Collisions.*`.
 Estes módulos serão adicionados a este documento **antes** da implementação.

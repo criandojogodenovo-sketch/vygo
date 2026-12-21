@@ -9,6 +9,10 @@
 #include "VObjects/Object.hpp"
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AssetPath.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+
+#include <cstdio>
+#include <cstdlib>
 #include "VRenderer/SceneRenderer.hpp"
 #include "VRenderer/RenderSystem.hpp"
 
@@ -131,6 +135,8 @@ void EditorUI::Draw()
         DrawInspector();
     }
     if (m_ui.showAssets) DrawAssetBrowser();
+    if (m_ui.showConsole) DrawConsole();
+    DrawSnapSettings();
     DrawAddComponentPopup();
 }
 
@@ -215,6 +221,9 @@ void EditorUI::DrawToolbar()
     ImGui::SameLine();
     if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
         m_ui.showAssets = !m_ui.showAssets;
+    ImGui::SameLine();
+    if (ImGui::Button(m_ui.showConsole ? "Consola [x]" : "Consola [ ]"))
+        m_ui.showConsole = !m_ui.showConsole;
 
     // estado à direita
     char info[64];
@@ -795,6 +804,117 @@ void EditorUI::DrawMaterialSection(vo::VObject* obj)
             ImGui::TreePop();
         }
         ImGui::PopID();
+    }
+}
+
+
+// ======================================================= consola (5A.6)
+
+void EditorUI::DrawConsole()
+{
+    // docked baixo-direita (FirstUseEver; 720p-friendly)
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(
+        ImVec2(io.DisplaySize.x * 0.5f + 8, io.DisplaySize.y * 0.62f),
+        ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(
+        ImVec2(io.DisplaySize.x * 0.5f - 16, io.DisplaySize.y * 0.38f - 30),
+        ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Consola", &m_ui.showConsole))
+    {
+        ImGui::End();
+        return;
+    }
+
+    // filtros: severidade mínima + texto
+    static const char* sevNames[] = {"Tudo", "Avisos+", "Erros+"};
+    ImGui::SetNextItemWidth(110);
+    ImGui::Combo("##sev", &m_consoleMinSeverity, sevNames, 3);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-60);
+    ImGui::InputTextWithHint("##filtro", "filtrar (ex.: assets, VRE, luz)",
+                             m_consoleFilter, sizeof(m_consoleFilter));
+    ImGui::SameLine();
+    if (ImGui::Button("Limpar")) m_consoleFilter[0] = '\0';
+    ImGui::Separator();
+
+    vd::Severity minSev = (m_consoleMinSeverity == 0)
+        ? vd::Severity::Info
+        : (m_consoleMinSeverity == 1) ? vd::Severity::Warning
+                                     : vd::Severity::Error;
+    const char* filter = m_consoleFilter;
+    const bool hasFilter = m_consoleFilter[0] != '\0';
+
+    const vd::RingBufferSink* ring =
+        (m_diag != nullptr) ? m_diag->Ring() : nullptr;
+    if (ring == nullptr)
+    {
+        ImGui::TextDisabled("(diagnósticos não ligados — BindDiagnostics)");
+        ImGui::End();
+        return;
+    }
+
+    // registos (mais recentes no fim; mostrar fim primeiro)
+    const auto& recs = ring->Records();
+    if (recs.empty())
+    {
+        ImGui::TextDisabled("(sem registos)");
+    }
+    for (const vd::Record& r : recs)
+    {
+        if (r.severity < minSev) continue;
+        if (hasFilter && r.message.find(filter) == std::string::npos &&
+            r.detail.find(filter) == std::string::npos) continue;
+
+        ImVec4 col{0.62f, 0.64f, 0.68f, 1.0f};
+        const char* tag = "INFO ";
+        if (r.severity >= vd::Severity::Error)
+        { tag = "ERRO "; col = {0.95f, 0.30f, 0.32f, 1.0f}; }
+        else if (r.severity >= vd::Severity::Warning)
+        { tag = "AVISO"; col = {0.95f, 0.75f, 0.30f, 1.0f}; }
+
+        ImGui::PushStyleColor(ImGuiCol_Text, col);
+        ImGui::Text("[%8.3f] %s", r.timestamp, tag);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        // mensagem: código + texto + detalhe
+        ImGui::TextWrapped("%s%s%s", r.message.c_str(),
+                            r.detail.empty() ? "" : " — ",
+                            r.detail.c_str());
+        // navegação para ficheiro:linha (se disponível e existente)
+        if (r.source.file != nullptr && r.source.line > 0)
+        {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, {0.45f, 0.5f, 0.9f, 1.0f});
+            ImGui::Text("%s:%d", r.source.file, r.source.line);
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered() &&
+                ImGui::IsMouseDoubleClicked(0))
+            {
+                // abrir no editor de texto do sistema (best effort; xdg-open)
+                char cmd[1024];
+                std::snprintf(cmd, sizeof(cmd), "xdg-open %s 2>/dev/null &",
+                              r.source.file);
+                if (std::system(cmd) != 0) {}
+            }
+        }
+    }
+
+    ImGui::End();
+}
+
+void EditorUI::DrawSnapSettings()
+{
+    if (m_editor == nullptr) return;
+    ved::Editor::SnapSettings& snap = m_editor->SnapMut();
+    ImGui::Checkbox("Snap", &snap.enabled);
+    if (snap.enabled)
+    {
+        ImGui::Indent();
+        ImGui::SliderFloat("Posição", &snap.positionStep, 0.1f, 2.0f, "%.2f");
+        ImGui::SliderFloat("Rotação", &snap.rotationStepDeg, 1.0f, 45.0f, "%.0f°");
+        ImGui::SliderFloat("Escala", &snap.scaleStep, 0.05f, 1.0f, "%.2f");
+        ImGui::Unindent();
     }
 }
 

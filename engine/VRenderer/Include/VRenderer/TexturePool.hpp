@@ -18,7 +18,7 @@ namespace vygo::vr
 
 class RenderSystem;
 
-/// Uma textura em GPU.
+/// Uma textura em GPU (com cadeia completa de mipmaps).
 struct GpuTexture
 {
     VkImage        image = VK_NULL_HANDLE;
@@ -26,6 +26,7 @@ struct GpuTexture
     VkImageView    view = VK_NULL_HANDLE;
     u32            width = 0;
     u32            height = 0;
+    u32            mipLevels = 1;
     bool           valid = false;
 };
 
@@ -60,10 +61,17 @@ public:
 
     void Shutdown();
 
+    /// Anisotropia máxima suportada (0 = sem suporte; verificado da GPU).
+    [[nodiscard]] f32 MaxAnisotropy() const { return m_maxAnisotropy; }
+    /// Maior dimensão 2D que a GPU aceita (verificado).
+    [[nodiscard]] u32 MaxImageDimension() const { return m_maxImageDimension; }
+
 private:
     RenderSystem* m_rs = nullptr;
     VkSampler m_samplerLinear = VK_NULL_HANDLE;
     VkSampler m_samplerNearest = VK_NULL_HANDLE;
+    f32 m_maxAnisotropy = 0.0f;
+    u32 m_maxImageDimension = 16384;
 
     struct Entry
     {

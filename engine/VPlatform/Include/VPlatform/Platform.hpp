@@ -72,12 +72,39 @@ struct InputState
     f32   mouseDX = 0.0f, mouseDY = 0.0f;
     f32   wheelDelta = 0.0f; // roda/pinch acumulada no frame (zoom)
 
+    // ---- toque multi-dedo (Android/editor mobile; 5A.5/5B)
+    static constexpr usize kMaxTouches = 8;
+    u8    touchCount = 0;
+    f32   touchX[kMaxTouches] = {};
+    f32   touchY[kMaxTouches] = {};
+    bool  touchDown[kMaxTouches] = {};
+
     void EndFrame() // limpa transições "pressed"
     {
         for (auto& p : keyPressed) p = false;
         for (auto& p : mousePressed) p = false;
         mouseDX = mouseDY = 0.0f;
         wheelDelta = 0.0f;
+    }
+
+    /// Regista/atualiza um dedo (id estável 0..7); move conta como down.
+    void SetTouch(usize finger, f32 x, f32 y, bool down)
+    {
+        if (finger >= kMaxTouches) return;
+        if (down)
+        {
+            if (touchCount <= finger) touchCount = static_cast<u8>(finger + 1);
+            touchX[finger] = x;
+            touchY[finger] = y;
+            touchDown[finger] = true;
+        }
+        else if (finger < touchCount)
+        {
+            touchDown[finger] = false;
+            // comprimir: remover buracos no fim
+            while (touchCount > 0 && !touchDown[touchCount - 1])
+                --touchCount;
+        }
     }
 };
 

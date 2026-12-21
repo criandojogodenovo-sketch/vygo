@@ -127,6 +127,8 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     {
         m_status.script = true;
         m_scripts->BindScene(m_scene.get());
+        // 5A.5: input da plataforma disponível nos scripts (VYGO.Input)
+        m_scripts->BindPlatform(m_platform.get());
         m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 9),
                        "runtime Lua 5.4 pronto (API VYGO instalada)");
 

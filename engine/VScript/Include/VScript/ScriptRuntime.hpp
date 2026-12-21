@@ -16,6 +16,7 @@
 struct lua_State;
 
 namespace vygo::vs { class SceneManager; } // forward (definido em VScene/Scene.hpp)
+namespace vygo::vp { class IPlatform; }
 
 namespace vygo::vscript
 {
@@ -63,6 +64,11 @@ struct ScriptRuntimeDesc
 {
     usize maxScripts = 256;
     u64   maxErrorsBeforeDisable = 3; // circuit breaker por script
+    /// Limite de instruções Lua por callback (0 = sem limite).
+    /// Exceder aborta o callback e desativa o script (5A.5).
+    u32   maxInstructionsPerCall = 40'000'000;
+    /// Tamanho máximo aceitável do código-fonte (bytes).
+    usize maxSourceBytes = 4 * 1024 * 1024;
 };
 
 /// Estatísticas do runtime (diagnóstico).
@@ -139,6 +145,10 @@ public:
     void BindScene(vs::SceneManager* scene) { m_scene = scene; }
     [[nodiscard]] vs::SceneManager* BoundScene() const { return m_scene; }
 
+    /// Liga a plataforma para VYGO.Input (5A.5); nullptr = input vazio.
+    void BindPlatform(vp::IPlatform* platform);
+    [[nodiscard]] vp::IPlatform* BoundPlatform() const { return m_platform; }
+
 private:
     bool CallScriptFunction(int scriptIndex, const char* functionName, f32 arg);
     void InstallVygoApi();
@@ -148,6 +158,7 @@ private:
     std::vector<ScriptInstance> m_scripts;
     ScriptStats  m_stats{};
     vs::SceneManager* m_scene = nullptr;
+    vp::IPlatform* m_platform = nullptr;
 };
 
 /// Injeta o hub de diagnóstico usado pelo runtime (chamar antes de Initialize).

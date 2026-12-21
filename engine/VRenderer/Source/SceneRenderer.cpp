@@ -9,6 +9,8 @@
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AssetPath.hpp"
 
+#include <cstdio>
+
 #include <fstream>
 #include <sstream>
 
@@ -63,6 +65,63 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
         axes.isLine = true;
         axes.color = {1, 1, 1};
         outItems.push_back(axes);
+    }
+
+    // ---- luzes da cena (5A.4): coletar VLight ativos → UBO global
+    if (m_rs != nullptr && m_rs->LightsReady())
+    {
+        RenderSystem::ShaderLight lights[RenderSystem::kMaxShaderLights];
+        u32 nLights = 0;
+        vc::math::Vec3 ambient{0.06f, 0.06f, 0.07f};
+        scene.ForEach([&](vo::VObject* obj)
+        {
+            if (nLights >= RenderSystem::kMaxShaderLights) return;
+            vo::VLight* l = obj->FindComponent<vo::VLight>();
+            if (l == nullptr || !l->enabled || !l->Enabled()) return;
+
+            const vc::math::Mat4 world = obj->WorldMatrix();
+            RenderSystem::ShaderLight& sl = lights[nLights];
+            // Mat4 é m[col][row]: translação em [0][3],[1][3],[2][3]
+            const vc::math::Vec3 worldPos =
+                vc::math::Vec3(world.m[0][3], world.m[1][3], world.m[2][3]);
+
+            switch (l->type)
+            {
+                case 0: // directional: direção dos raios
+                {
+                    // rodar localDirection pela rotação do objeto
+                    const vc::math::Quat q = obj->GetTransform()->rotation;
+                    const vc::math::Vec3 d =
+                        q.Rotate(l->localDirection).Normalized();
+                    sl.posDirType = vc::math::Vec4(d, 0.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, 0.0f);
+                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    break;
+                }
+                case 1: // point
+                    sl.posDirType = vc::math::Vec4(worldPos, 1.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, l->range);
+                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    break;
+                default: // spot
+                {
+                    const vc::math::Quat q = obj->GetTransform()->rotation;
+                    const vc::math::Vec3 d =
+                        q.Rotate(l->localDirection).Normalized();
+                    sl.posDirType = vc::math::Vec4(worldPos, 2.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, l->range);
+                    const f32 outer =
+                        std::cos(vc::math::Radians(l->outerCutoffDeg));
+                    sl.dirCutoff = vc::math::Vec4(d, outer);
+                    break;
+                }
+            }
+            ++nLights;
+        });
+        m_rs->SetLights(lights, nLights, ambient);
     }
 
     // ---- sólidos: VObjects com VMeshRenderer
@@ -175,30 +234,44 @@ int SceneRenderer::EnsureAssetUploaded(const std::string& assetPath)
 
     const va::MeshData& md = model->data.mesh;
 
-    // MeshData (SoA) → MeshPNU (AoS p/ upload)
-    vr::MeshPNU mesh;
+    // MeshData (SoA) → MeshPNUT (AoS p/ upload; tangentes quando há)
     const usize vcount = md.VertexCount();
-    mesh.vertices.reserve(vcount);
     const bool hasN = md.HasNormals();
     const bool hasUV = md.HasUVs();
+    const bool hasT = md.HasTangents();
+    vr::MeshPNUT mesh;
+    mesh.vertices.reserve(vcount);
     for (usize v = 0; v < vcount; ++v)
     {
-        vr::VertexPNU vtx(
-            md.positions[v * 3], md.positions[v * 3 + 1], md.positions[v * 3 + 2],
+        vr::VertexPNUT vtx(
+            md.positions[v * 3], md.positions[v * 3 + 1],
+            md.positions[v * 3 + 2],
             hasN ? md.normals[v * 3] : 0.0f,
             hasN ? md.normals[v * 3 + 1] : 1.0f,
             hasN ? md.normals[v * 3 + 2] : 0.0f,
             hasUV ? md.uvs[v * 2] : 0.5f,
-            hasUV ? md.uvs[v * 2 + 1] : 0.5f);
+            hasUV ? md.uvs[v * 2 + 1] : 0.5f,
+            hasT ? md.tangents[v * 4] : 0.0f,
+            hasT ? md.tangents[v * 4 + 1] : 0.0f,
+            hasT ? md.tangents[v * 4 + 2] : 0.0f,
+            hasT ? md.tangents[v * 4 + 3] : 1.0f);
         mesh.vertices.push_back(vtx);
     }
     mesh.indices = md.indices; // já absolutos (submesh base incluída)
-    // NOTA: índices do MeshData são absolutos no modelo; submesh usa
-    // firstIndex/count no RenderItem. O draw PBR faz offset correto.
 
-    if (!m_rs->IsReady() || !m_rs->PbrReady()) return -1;
-    const int meshId = m_rs->UploadMeshPNU(mesh, "asset:" + assetPath);
-    if (meshId < 0) return -1;
+    if (!m_rs->IsReady() || !m_rs->PbrReady())
+    {
+        std::fprintf(stderr, "[assets] upload de %s: renderer PBR nao pronto\n",
+                     assetPath.c_str());
+        return -1;
+    }
+    const int meshId = m_rs->UploadMeshPNUT(mesh, "asset:" + assetPath);
+    if (meshId < 0)
+    {
+        std::fprintf(stderr, "[assets] upload de %s falhou (mesh PNUT)\n",
+                     assetPath.c_str());
+        return -1;
+    }
     ua.meshId = meshId;
 
     // ---- texturas: cada TextureRef do modelo → TexturePool
@@ -268,7 +341,8 @@ int SceneRenderer::EnsureAssetUploaded(const std::string& assetPath)
                     gm.texMetalRough = tid; break;
                 case va::TextureRef::Slot::Emissive:
                     gm.texEmissive = tid; break;
-                case va::TextureRef::Slot::Occlusion: break; // não usado M4
+                case va::TextureRef::Slot::Occlusion:
+                    gm.texOcclusion = tid; break; // 5A.3
             }
         }
 

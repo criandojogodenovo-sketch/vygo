@@ -25,7 +25,7 @@ cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
 | `assets` | 9 | Importação GLTF/GLB (multi-mesh/material/textura/hierarquia), GLB≡GLTF, inválidos/truncados, cache+reimport, V3D round-trip bit-a-bit, V3D corrompido, **render offscreen REAL de mesh importada com materiais/texturas**, carga repetida (M4) |
 | `scene_serialization` | 10 | Round-trip completo, disco atómico, JSON corrompido, IDs duplicados, pai inexistente, ciclos, componentes desconhecidos, validação, projeto cria/abre/estrutura, projeto inexistente (M3) |
 
-**Total: 59 testes, 7/7 suítes a passar** (Release e ASan).
+**Total: 67 testes, 7/7 suítes** (assets 12, scene_script 14, editor 15) — ver listas por suíte acima.
 
 ## Testes de renderização real (lavapipe)
 

@@ -48,6 +48,7 @@ struct AssetEntry
     AssetState state = AssetState::Failed;
     std::string path;          // relativo ao projeto ("Assets/...")
     std::string sourcePath;    // ficheiro fonte que gerou ("Assets/Imported/x.glb")
+    std::string v3dPath;       // .v3d persistente ("" se load direto)
     u64 sourceMtime = 0;       // mtime do fonte no import (reimport)
     std::shared_ptr<ImportedModel> model;  // kind==Model
     std::string error;         // state==Failed
@@ -85,18 +86,34 @@ public:
 
     // ---------------------------------------------------------- import
 
-    /// Importa um GLTF/GLB (sourcePath relativo ao projeto) para
-    /// Assets/Models/Imported/<stem>.v3d (+ texturas para
-    /// Assets/Textures/). Devolve handle do modelo importado.
-    /// Se já importado E fonte inalterado → serve do cache (mesmo handle).
-    /// Se fonte mudou → reimport (novo conteúdo, mesmo handle).
+    /// Importa um GLTF/GLB (sourcePath relativo ao projeto):
+    /// 1. extrai imagens incorporadas (embedded) para Assets/Textures/
+    ///    (dedupe por hash do conteúdo; nomes estáveis <stem>_<n>.png);
+    /// 2. converte para V3D persistente em Assets/Models/Imported/
+    ///    (<stem>.v3d + .v3db, escrita atómica por ficheiro);
+    /// 3. carrega o V3D gravado (fonte da verdade em disco).
+    /// Reimport se o mtime do fonte mudou. Serve do cache se intacto.
     [[nodiscard]] AssetResult ImportModel(const std::string& sourcePath);
 
     // ------------------------------------------------------------ load
 
-    /// Carrega um .v3d do projeto (sem reimport; o ficheiro é a fonte).
-    /// Serve do cache se já carregado.
+    /// Carrega um .v3d do projeto diretamente (sem fonte GLTF).
+    /// Valida magic/versão/contagens/tamanho; recuperação segura se
+    /// ficheiros incompletos (rejeita com erro específico).
     [[nodiscard]] AssetResult LoadModel(const std::string& v3dPath);
+
+    /// Texturas extraídas na última importação (caminho relativo→arquivo
+    /// em disco). Preenchido por ImportModel; o editor usa para mostrar.
+    [[nodiscard]] const std::vector<std::string>& ExtractedTextures() const
+    {
+        return m_extractedTextures;
+    }
+
+    /// Extrai imagens incorporadas de um GLTF/GLB para dir (relativo).
+    /// Devolve as entradas extraídas (dedupe incluído). Púbico para
+    /// testes.
+    [[nodiscard]] std::vector<std::string> ExtractEmbeddedImages(
+        const std::string& sourcePath, const std::string& targetDir);
 
     // ------------------------------------------------------------ query
 
@@ -105,6 +122,9 @@ public:
 
     /// Procura handle por caminho relativo (kInvalidAsset se ausente).
     [[nodiscard]] AssetHandle Find(const std::string& path) const;
+
+    /// Caminho .v3d persistente de um asset importado ("" se load direto).
+    [[nodiscard]] std::string V3dPathFor(const std::string& assetPath) const;
 
     /// Entradas do cache (browser do editor, relatórios).
     [[nodiscard]] const std::vector<AssetEntry>& Entries() const
@@ -151,9 +171,15 @@ private:
 
     std::vector<AssetEntry> m_entries;
     std::unordered_map<std::string, u32> m_byPath; // path -> index+1
+    std::vector<std::string> m_extractedTextures; // última importação
+    /// mapa uri embedded → ficheiro extraído (dedupe entre importações)
+    std::unordered_map<std::string, std::string> m_embeddedMap;
 
     u32 AllocEntry(const std::string& path);
     [[nodiscard]] bool NeedsReimport(const AssetEntry& e) const;
+    /// reescreve TextureRefs embedded:// do modelo para ficheiros extraídos
+    void RemapEmbeddedRefs(ImportedModel& model,
+                           const std::string& assetDir) const;
 };
 
 } // namespace vygo::va

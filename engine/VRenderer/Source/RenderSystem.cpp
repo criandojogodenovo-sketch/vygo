@@ -104,10 +104,20 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
     if (!CreateRenderPass()) return false;
     if (!CreatePipelines()) return false;
     if (!CreatePbrPipeline())
+    {
         if (g_rsHub)
             g_rsHub->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Renderer, 40),
                             "pipeline PBR indisponivel — assets sem materiais", {},
                             "degradacao: renders PNU ignorados ate reinicio");
+    }
+    else if (!CreateLightsResources())
+    {
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Renderer, 41),
+                            "UBO de luzes indisponivel — PBR sem luzes dinamicas", {},
+                            "degradacao: apenas ambiente constante");
+    }
 
     if (!m_desc.offscreen)
     {
@@ -246,7 +256,7 @@ bool RenderSystem::CreatePipelines()
     vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vi.vertexBindingDescriptionCount = 1;
     vi.pVertexBindingDescriptions = &binding;
-    vi.vertexAttributeDescriptionCount = 3;
+    vi.vertexAttributeDescriptionCount = 4;
     vi.pVertexAttributeDescriptions = attribs;
 
     VkPipelineInputAssemblyStateCreateInfo iaSolid{};
@@ -1084,29 +1094,42 @@ bool RenderSystem::CreatePbrPipeline()
 {
     VkDevice dev = m_ctx->Device();
 
-    // descriptor set layout: UBO + 4 combined image samplers
-    const VkDescriptorSetLayoutBinding bindings[5] = {
+    // set 0 (material): UBO + 5 samplers (occlusion novo em 5A.3)
+    const VkDescriptorSetLayoutBinding bindings[6] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
     };
     VkDescriptorSetLayoutCreateInfo dsl{};
     dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    dsl.bindingCount = 5;
+    dsl.bindingCount = 6;
     dsl.pBindings = bindings;
     if (vkCreateDescriptorSetLayout(dev, &dsl, nullptr, &m_pbrSetLayout) != VK_SUCCESS)
         return false;
 
+    // set 1 (luzes): UBO global (5A.4)
+    const VkDescriptorSetLayoutBinding lightBinding = {
+        0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+        VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo dslLights{};
+    dslLights.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    dslLights.bindingCount = 1;
+    dslLights.pBindings = &lightBinding;
+    if (vkCreateDescriptorSetLayout(dev, &dslLights, nullptr,
+                                    &m_lightsSetLayout) != VK_SUCCESS)
+        return false;
+
     const VkDescriptorPoolSize poolSizes[2] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 160},   // 128 materiais + extras
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 768},
     };
     VkDescriptorPoolCreateInfo dpi{};
     dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    dpi.maxSets = 128;
+    dpi.maxSets = 160;
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(dev, &dpi, nullptr, &m_pbrDescriptorPool) != VK_SUCCESS)
@@ -1127,27 +1150,30 @@ bool RenderSystem::CreatePbrPipeline()
     pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     pushRange.offset = 0;
     pushRange.size = sizeof(PushConstants);
+    const VkDescriptorSetLayout setLayouts[2] = {m_pbrSetLayout,
+                                                m_lightsSetLayout};
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pli.setLayoutCount = 1;
-    pli.pSetLayouts = &m_pbrSetLayout;
+    pli.setLayoutCount = 2;
+    pli.pSetLayouts = setLayouts;
     pli.pushConstantRangeCount = 1;
     pli.pPushConstantRanges = &pushRange;
     if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_pbrLayout) != VK_SUCCESS)
         return false;
 
     const VkVertexInputBindingDescription binding = {
-        0, sizeof(VertexPNU), VK_VERTEX_INPUT_RATE_VERTEX};
-    const VkVertexInputAttributeDescription attribs[3] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNU, x)},
-        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNU, nx)},
-        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VertexPNU, u)},
+        0, sizeof(VertexPNUT), VK_VERTEX_INPUT_RATE_VERTEX};
+    const VkVertexInputAttributeDescription attribs[4] = {
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNUT, x)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNUT, nx)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VertexPNUT, u)},
+        {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(VertexPNUT, tx)},
     };
     VkPipelineVertexInputStateCreateInfo vi{};
     vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vi.vertexBindingDescriptionCount = 1;
     vi.pVertexBindingDescriptions = &binding;
-    vi.vertexAttributeDescriptionCount = 3;
+    vi.vertexAttributeDescriptionCount = 4;
     vi.pVertexAttributeDescriptions = attribs;
 
     VkPipelineInputAssemblyStateCreateInfo ia{};
@@ -1233,7 +1259,7 @@ bool RenderSystem::CreatePbrPipeline()
     return r == VK_SUCCESS;
 }
 
-int RenderSystem::UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& name)
+int RenderSystem::UploadMeshPNUTInternal(const MeshPNUT& mesh, const std::string& name)
 {
     if (mesh.vertices.empty() || mesh.indices.empty()) return -1;
     const u32 vcount = static_cast<u32>(mesh.vertices.size());
@@ -1241,7 +1267,7 @@ int RenderSystem::UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& 
         if (idx >= vcount) return -1;
 
     VkDevice dev = m_ctx->Device();
-    const VkDeviceSize vSize = VkDeviceSize(vcount) * sizeof(VertexPNU);
+    const VkDeviceSize vSize = VkDeviceSize(vcount) * sizeof(VertexPNUT);
     const VkDeviceSize iSize = VkDeviceSize(mesh.indices.size()) * sizeof(u32);
 
     // staging (vértices + índices num buffer só)
@@ -1317,10 +1343,10 @@ int RenderSystem::UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& 
     return id;
 }
 
-int RenderSystem::UploadMeshPNU(const MeshPNU& mesh, const std::string& name)
+int RenderSystem::UploadMeshPNUT(const MeshPNUT& mesh, const std::string& name)
 {
     if (!m_ready) return -1;
-    return UploadMeshPNUInternal(mesh, name);
+    return UploadMeshPNUTInternal(mesh, name);
 }
 
 // ------------------------------------------------------------- materiais
@@ -1342,6 +1368,7 @@ void RenderSystem::WriteMaterialUbo(GpuMaterial& m)
     if (m.texNormal >= 0) flags += 2.0f;
     if (m.texMetalRough >= 0) flags += 4.0f;
     if (m.texEmissive >= 0) flags += 8.0f;
+    if (m.texOcclusion >= 0) flags += 16.0f;
     data.params = vc::math::Vec4(m.metallic, m.roughness, flags, 0);
 
     void* mapped = nullptr;
@@ -1363,6 +1390,7 @@ bool RenderSystem::WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* p
     const GpuTexture& tNorm = (m.texNormal >= 0) ? pool->Get(m.texNormal) : dummy;
     const GpuTexture& tMR    = (m.texMetalRough >= 0) ? pool->Get(m.texMetalRough) : dummy;
     const GpuTexture& tEmis  = (m.texEmissive >= 0) ? pool->Get(m.texEmissive) : dummy;
+    const GpuTexture& tOcc   = (m.texOcclusion >= 0) ? pool->Get(m.texOcclusion) : dummy;
     if (tBase.view == VK_NULL_HANDLE)
         return false; // pool vazio e material pede texturas
 
@@ -1375,8 +1403,10 @@ bool RenderSystem::WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* p
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     const VkDescriptorImageInfo imgEmis{m_pbrSampler, tEmis.view,
                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo imgOcc{m_pbrSampler, tOcc.view,
+                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
 
-    VkWriteDescriptorSet writes[5]{};
+    VkWriteDescriptorSet writes[6]{};
     for (VkWriteDescriptorSet& w : writes)
     {
         w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1398,7 +1428,10 @@ bool RenderSystem::WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* p
     writes[4].dstBinding = 4;
     writes[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     writes[4].pImageInfo = &imgEmis;
-    vkUpdateDescriptorSets(dev, 5, writes, 0, nullptr);
+    writes[5].dstBinding = 5;
+    writes[5].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[5].pImageInfo = &imgOcc;
+    vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
     return true;
 }
 
@@ -1482,6 +1515,7 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
     if (m_pbrPipeline == VK_NULL_HANDLE || textures == nullptr) return;
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrPipeline);
+    BindLights(cmd); // set 1: UBO de luzes
 
     for (const RenderItem& it : items)
     {
@@ -1520,6 +1554,8 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
 
 void RenderSystem::ShutdownPbr()
 {
+    // luzes ANTES: o set vive no pool de descriptors destruído abaixo
+    ShutdownLights();
     VkDevice dev = (m_ctx != nullptr) ? m_ctx->Device() : VK_NULL_HANDLE;
     if (dev == VK_NULL_HANDLE) return;
     for (GpuMaterial& m : m_materials)
@@ -1562,6 +1598,109 @@ bool RenderSystem::UpdateMaterialFactors(int id, vc::math::Vec4 baseColor,
     m.roughness = roughness;
     WriteMaterialUbo(m);
     return true;
+}
+
+
+// ------------------------------------------------------------- luzes 5A.4
+
+bool RenderSystem::CreateLightsResources()
+{
+    VkDevice dev = m_ctx->Device();
+    // UBO: ambient vec4 + 8 luzes * 48B + extra vec4 = 16 + 384 + 16 = 416B
+    if (!CreateBuffer(416, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      &m_lightsUbo, &m_lightsUboMemory))
+        return false;
+
+    VkDescriptorSetAllocateInfo dsi{};
+    dsi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    dsi.descriptorPool = m_pbrDescriptorPool;
+    dsi.descriptorSetCount = 1;
+    dsi.pSetLayouts = &m_lightsSetLayout;
+    if (vkAllocateDescriptorSets(dev, &dsi, &m_lightsSet) != VK_SUCCESS)
+        return false;
+
+    const VkDescriptorBufferInfo info{m_lightsUbo, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = m_lightsSet;
+    w.dstBinding = 0;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    w.pBufferInfo = &info;
+    vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+    return true;
+}
+
+void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
+                             const vc::math::Vec3& ambient)
+{
+    if (m_lightsUbo == VK_NULL_HANDLE) return;
+    if (count > kMaxShaderLights) count = kMaxShaderLights;
+
+    // layout do shader: vec4 ambient; LightData[8] {3 vec4}; vec4 extra
+    struct UboLayout
+    {
+        f32 ambient[4];
+        f32 lightData[kMaxShaderLights][12];
+        f32 extra[4];
+    } data{};
+    data.ambient[0] = ambient.x;
+    data.ambient[1] = ambient.y;
+    data.ambient[2] = ambient.z;
+    data.ambient[3] = static_cast<f32>(count);
+    for (u32 i = 0; i < count; ++i)
+    {
+        f32* l = data.lightData[i];
+        const ShaderLight& src = lights[i];
+        l[0] = src.posDirType.x; l[1] = src.posDirType.y;
+        l[2] = src.posDirType.z; l[3] = src.posDirType.w;
+        l[4] = src.colorRange.x;  l[5] = src.colorRange.y;
+        l[6] = src.colorRange.z;  l[7] = src.colorRange.w;
+        l[8] = src.dirCutoff.x;   l[9] = src.dirCutoff.y;
+        l[10] = src.dirCutoff.z;  l[11] = src.dirCutoff.w;
+    }
+    void* mapped = nullptr;
+    if (vkMapMemory(m_ctx->Device(), m_lightsUboMemory, 0, sizeof(UboLayout),
+                    0, &mapped) != VK_SUCCESS)
+        return;
+    std::memcpy(mapped, &data, sizeof(UboLayout));
+    vkUnmapMemory(m_ctx->Device(), m_lightsUboMemory);
+    m_lightsDirty = true;
+}
+
+void RenderSystem::BindLights(VkCommandBuffer cmd)
+{
+    if (m_lightsSet == VK_NULL_HANDLE) return;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            m_pbrLayout, 1, 1, &m_lightsSet, 0, nullptr);
+}
+
+void RenderSystem::ShutdownLights()
+{
+    VkDevice dev = (m_ctx != nullptr) ? m_ctx->Device() : VK_NULL_HANDLE;
+    if (dev == VK_NULL_HANDLE) return;
+    if (m_lightsSet != VK_NULL_HANDLE)
+    {
+        vkFreeDescriptorSets(dev, m_pbrDescriptorPool, 1, &m_lightsSet);
+        m_lightsSet = VK_NULL_HANDLE;
+    }
+    if (m_lightsUbo != VK_NULL_HANDLE)
+    {
+        vkDestroyBuffer(dev, m_lightsUbo, nullptr);
+        m_lightsUbo = VK_NULL_HANDLE;
+    }
+    if (m_lightsUboMemory != VK_NULL_HANDLE)
+    {
+        vkFreeMemory(dev, m_lightsUboMemory, nullptr);
+        m_lightsUboMemory = VK_NULL_HANDLE;
+    }
+    if (m_lightsSetLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyDescriptorSetLayout(dev, m_lightsSetLayout, nullptr);
+        m_lightsSetLayout = VK_NULL_HANDLE;
+    }
 }
 
 } // namespace vygo::vr

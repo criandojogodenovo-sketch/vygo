@@ -15,6 +15,7 @@ namespace vygo::vs { class SceneManager; }
 namespace vygo::vo { class VObject; }
 namespace vygo::va { class AssetManager; struct ImportedModel; }
 namespace vygo::vr { class SceneRenderer; }
+namespace vygo::vd { class DiagnosticsHub; }
 
 namespace vygo::ved
 {
@@ -60,6 +61,9 @@ public:
         m_sceneRenderer = renderer;
     }
 
+    /// Liga diagnósticos para a consola (5A.6).
+    void BindDiagnostics(vd::DiagnosticsHub* diag) { m_diag = diag; }
+
     /// Callback: o utilizador pediu importação (path relativo ao projeto).
     /// Implementado pela app (mostra file dialog ou importa de pasta).
     using ImportFn = bool (*)(void* user, const std::string& path);
@@ -95,6 +99,8 @@ private:
     void DrawInspector();
     void DrawAddComponentPopup();
     void DrawAssetBrowser();
+    void DrawConsole();
+    void DrawSnapSettings();
     void DrawAssetNodeInHierarchy(vo::VObject* obj, int depth);
     void DrawObjectNode(vo::VObject* obj, int depth);
     void DrawTransformEditor(vo::VObject* obj);
@@ -105,10 +111,13 @@ private:
     vs::SceneManager* m_scene = nullptr;
     va::AssetManager* m_assets = nullptr;
     vr::SceneRenderer* m_sceneRenderer = nullptr;
+    vd::DiagnosticsHub* m_diag = nullptr; // consola (5A.6)
     void* m_importUser = nullptr;
     ImportFn m_importFn = nullptr;
     EditorUIState m_ui{};
     char m_importPath[512] = "Assets/Imported/duas_caixas.glb";
+    char m_consoleFilter[128] = "";
+    int m_consoleMinSeverity = 0; // 0=tudo 1=aviso 2=erro
 };
 
 } // namespace vygo::ved

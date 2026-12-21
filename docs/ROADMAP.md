@@ -101,17 +101,37 @@ no ambiente aplicável. Nada é declarado antecipadamente.
       truncados, cache, V3D round-trip, V3D corrompido, render offscreen
       REAL de mesh importada, carga repetida) — Release e ASan.
 
-## Marco 5 — Assets em disco e materiais dinâmicos
+## Marco 5A — Assets em disco e materiais dinâmicos (CONCLUÍDO 2026-12-21)
 
-- [ ] Importação persistente: gravar .v3d/.v3db no import; LoadModel
-      direto de .v3d no arranque; imagens incorporadas (embedded://)
-      extraídas para Assets/Textures.
-- [ ] Mips/anisotropia; occlusion no shader; tangentes usadas no
-      normal map (TBN real).
-- [ ] Luzes dinâmicas (UBO global); shadows básicas.
-- [ ] Sandboxing de scripts (ambiente por script) + `VYGO.Input.*`.
-- [ ] Editor: undo estrutural (criar/apagar/reparent), snap, consola.
-- [ ] Carregamento assíncrono (fio dedicado + arena de uploads).
+- [x] Importação persistente: ImportModel grava .v3d/.v3db (atómico,
+      colisão -N, reimport reutiliza destino); LoadModel direto de .v3d
+      com validação (magic/versão/contagens/tamanho exato).
+- [x] Imagens incorporadas (embedded) extraídas para Assets/Textures
+      (dedupe FNV-1a por conteúdo, nomes estáveis, atómico) + remap.
+- [x] Mipmaps full-chain (blits), aniso com limite real da GPU
+      (maxSamplerAnisotropy), maxImageDimension2D verificado, occlusion
+      no shader, TBN REAL (tangente importada w=sinal; fallback).
+- [x] Luzes dinâmicas: VLight (directional/point/spot) em VObjects,
+      UBO global set=1 (ambient+8), atenuação (1-d/r)^2, cone suave,
+      direção rodada pelo transform; serializada em .vscene.
+- [x] Sandboxing Lua: env por script (libs+base seguras; io/os/load
+      NUNCA), _G=env, hook de instruções (loops infinitos abortados),
+      circuit breaker; VYGO.Input implementada e documentada.
+- [x] Editor: undo estrutural (Create/Delete/Reparent com snapshots
+      completos; restauração validada), snap (posição/escala), consola
+      com filtros + navegação ficheiro:linha.
+- [x] Assíncrono: AsyncLoader (thread CPU; entrega limitada/frame;
+      cancelamento; falhas com erro específico; sem Vulkan na worker).
+
+## Marco 5B — Android (PENDENTE: plano auditado)
+
+- [ ] Toolchain: NDK r28b + SDK 34 + build-tools 34 extraídos e
+      testados na sandbox (/home/z/android-*); SDL3 tem suporte Android
+      (Android.mk + build-scripts); volk tem vkCreateAndroidSurfaceKHR.
+      Falta: projeto Gradle, backend VPlatform Android, ciclo de vida,
+      editor mobile, SAF, APK. Plano em ADR-0013 (rascunho abaixo).
+- [ ] Shadows (shadow mapping) — reservado (castShadows no VLight).
+- [ ] Assinatura release com credenciais externas.
 
 ## Marco 5 — Android
 

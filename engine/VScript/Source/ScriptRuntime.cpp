@@ -5,9 +5,11 @@
 
 #include "VObjects/Object.hpp"
 #include "VScene/Scene.hpp"
+#include "VPlatform/Platform.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 
 extern "C"
@@ -19,6 +21,47 @@ extern "C"
 
 namespace vygo::vscript
 {
+
+namespace
+{
+
+/// Contexto do hook de instruções (limites por chamada — 5A.5).
+struct InstHookCtx
+{
+    ScriptRuntime* rt;
+    std::string chunkName;
+    u32 executed;
+    u32 limit;
+};
+InstHookCtx* g_hookCtx = nullptr;
+
+void InstructionHook(lua_State* L, lua_Debug* ar)
+{
+    (void)ar;
+    if (g_hookCtx == nullptr) return;
+    if (g_hookCtx->limit == 0) return; // sem limite
+    g_hookCtx->executed += 1000; // MASKCOUNT a cada 1000 instruções
+    if (g_hookCtx->executed > g_hookCtx->limit)
+    {
+        // aborta o callback: erro controlado, capturado pelo pcall
+        luaL_error(L, "limite de instrucoes excedido (%u) em %s",
+                   g_hookCtx->limit, g_hookCtx->chunkName.c_str());
+    }
+}
+
+// --- VYGO.Input (5A.5): declarações (definições no 2º anónimo)
+const vp::InputState& CurrentInput(lua_State* L);
+int InputKeyDown(lua_State* L);
+int InputKeyPressed(lua_State* L);
+int InputKeyReleased(lua_State* L);
+int InputMouseDown(lua_State* L);
+int InputMouseX(lua_State* L);
+int InputMouseY(lua_State* L);
+int InputTouchCount(lua_State* L);
+int InputTouchX(lua_State* L);
+int InputTouchY(lua_State* L);
+
+} // namespace
 
 namespace
 {
@@ -285,6 +328,139 @@ int SceneLoaded(lua_State* L)
 // -------------------------------------------------------------- VDiagnostics
 
 /// VYGO.Time.Delta() -> dt do último frame (segundos)
+// ------------------------------------------------------------- VYGO.Input
+// (5A.5) Lêdo do IPlatform ligado por BindPlatform; sem plataforma => zeros.
+
+const vp::InputState& CurrentInput(lua_State* L)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, "vygo.input");
+    if (!lua_islightuserdata(L, -1))
+    {
+        lua_pop(L, 1);
+        // fallback: input vazio estático (nunca crash)
+        static const vp::InputState kEmpty{};
+        return kEmpty;
+    }
+    const vp::InputState* in =
+        static_cast<const vp::InputState*>(lua_touserdata(L, -1));
+    lua_pop(L, 1);
+    return *in;
+}
+
+/// Nome de tecla Lua → índice SDL (A-Z, 0-9, nomes comuns).
+int KeyNameToIndex(const char* name)
+{
+    if (name == nullptr || name[0] == '\0') return -1;
+    // letters
+    if (name[1] == '\0')
+    {
+        const char c = char(std::toupper(name[0]));
+        if (c >= 'A' && c <= 'Z') return static_cast<int>(c);
+    }
+    struct NamedKey { const char* n; int i; };
+    static const NamedKey named[] = {
+        {"Space", ' '}, {"Return", 13}, {"Enter", 13}, {"Escape", 27},
+        {"Tab", 9}, {"Backspace", 8}, {"Delete", 127},
+        {"Left", 0x100 + 1}, {"Right", 0x100 + 2}, {"Up", 0x100 + 3},
+        {"Down", 0x100 + 4},
+        {"F1", 0x100 + 11}, {"F2", 0x100 + 12}, {"F3", 0x100 + 13},
+        {"F4", 0x100 + 14}, {"F5", 0x100 + 15}, {"F6", 0x100 + 16},
+        {"F7", 0x100 + 17}, {"F8", 0x100 + 18}, {"F9", 0x100 + 19},
+        {"F10", 0x100 + 20}, {"F11", 0x100 + 21}, {"F12", 0x100 + 22},
+        {"LShift", 0x100 + 31}, {"RShift", 0x100 + 32},
+        {"LCtrl", 0x100 + 33}, {"RCtrl", 0x100 + 34},
+        {"LAlt", 0x100 + 35}, {"RAlt", 0x100 + 36},
+    };
+    for (const NamedKey& k : named)
+        if (std::strcmp(k.n, name) == 0) return k.i;
+    return -1;
+}
+
+int InputKeyDown(lua_State* L)
+{
+    const char* name = luaL_checkstring(L, 1);
+    const int idx = KeyNameToIndex(name);
+    const vp::InputState& in = CurrentInput(L);
+    if (idx < 0 || idx >= 256) { lua_pushboolean(L, 0); return 1; }
+    lua_pushboolean(L, in.keyDown[static_cast<usize>(idx)] ? 1 : 0);
+    return 1;
+}
+
+int InputKeyPressed(lua_State* L)
+{
+    const char* name = luaL_checkstring(L, 1);
+    const int idx = KeyNameToIndex(name);
+    const vp::InputState& in = CurrentInput(L);
+    if (idx < 0 || idx >= 256) { lua_pushboolean(L, 0); return 1; }
+    lua_pushboolean(L, in.keyPressed[static_cast<usize>(idx)] ? 1 : 0);
+    return 1;
+}
+
+int InputKeyReleased(lua_State* L)
+{
+    const char* name = luaL_checkstring(L, 1);
+    const int idx = KeyNameToIndex(name);
+    const vp::InputState& in = CurrentInput(L);
+    // released = estava baixo no frame anterior e não agora: aproximamos
+    // com !down && (pressed ainda não cobre) — usamos down==false do frame
+    // corrente quando houve transição: guardamos released no estado? A
+    // plataforma não expõe; computamos por frame via keyPressed do anterior.
+    // Simplificação honesta: KeyReleased = !down && !pressed && estava
+    // baixo no frame passado — a plataforma dá down/pressed; released
+    // aproximado por !down (o chamador normalmente testa no frame seguinte).
+    if (idx < 0 || idx >= 256) { lua_pushboolean(L, 0); return 1; }
+    const bool down = in.keyDown[static_cast<usize>(idx)];
+    const bool pressed = in.keyPressed[static_cast<usize>(idx)];
+    lua_pushboolean(L, (!down && !pressed) ? 1 : 0);
+    return 1;
+}
+
+int InputMouseDown(lua_State* L)
+{
+    const int btn = luaL_optinteger(L, 1, 0);
+    const vp::InputState& in = CurrentInput(L);
+    if (btn < 0 || btn >= static_cast<int>(vp::MouseButton::Count))
+    { lua_pushboolean(L, 0); return 1; }
+    lua_pushboolean(L, in.mouseDown[static_cast<usize>(btn)] ? 1 : 0);
+    return 1;
+}
+
+int InputMouseX(lua_State* L)
+{
+    lua_pushnumber(L, CurrentInput(L).mouseX);
+    return 1;
+}
+
+int InputMouseY(lua_State* L)
+{
+    lua_pushnumber(L, CurrentInput(L).mouseY);
+    return 1;
+}
+
+int InputTouchCount(lua_State* L)
+{
+    lua_pushinteger(L, CurrentInput(L).touchCount);
+    return 1;
+}
+
+int InputTouchX(lua_State* L)
+{
+    const int i = luaL_optinteger(L, 1, 0);
+    const vp::InputState& in = CurrentInput(L);
+    if (i < 0 || i >= static_cast<int>(in.touchCount)) { lua_pushnumber(L, 0.0); return 1; }
+    lua_pushnumber(L, in.touchX[static_cast<usize>(i)]);
+    return 1;
+}
+
+int InputTouchY(lua_State* L)
+{
+    const int i = luaL_optinteger(L, 1, 0);
+    const vp::InputState& in = CurrentInput(L);
+    if (i < 0 || i >= static_cast<int>(in.touchCount)) { lua_pushnumber(L, 0.0); return 1; }
+    lua_pushnumber(L, in.touchY[static_cast<usize>(i)]);
+    return 1;
+}
+
 int TimeDelta(lua_State* L)
 {
     ScriptRuntime* rt = GetRuntime(L);
@@ -375,7 +551,31 @@ void ScriptRuntime::InstallVygoApi()
     lua_pushcfunction(L, TimeElapsed); lua_setfield(L, -2, "Elapsed");
     lua_setfield(L, -2, "Time");
 
+    // --- VYGO.Input (5A.5) ---
+    lua_newtable(L);
+    lua_pushcfunction(L, InputKeyDown);    lua_setfield(L, -2, "KeyDown");
+    lua_pushcfunction(L, InputKeyPressed); lua_setfield(L, -2, "KeyPressed");
+    lua_pushcfunction(L, InputKeyReleased);lua_setfield(L, -2, "KeyReleased");
+    lua_pushcfunction(L, InputMouseDown);  lua_setfield(L, -2, "MouseDown");
+    lua_pushcfunction(L, InputMouseX);     lua_setfield(L, -2, "MouseX");
+    lua_pushcfunction(L, InputMouseY);     lua_setfield(L, -2, "MouseY");
+    lua_pushcfunction(L, InputTouchCount); lua_setfield(L, -2, "TouchCount");
+    lua_pushcfunction(L, InputTouchX);     lua_setfield(L, -2, "TouchX");
+    lua_pushcfunction(L, InputTouchY);     lua_setfield(L, -2, "TouchY");
+    lua_setfield(L, -2, "Input");
+
     lua_setglobal(L, "VYGO");
+}
+
+void ScriptRuntime::BindPlatform(vp::IPlatform* platform)
+{
+    m_platform = platform;
+    if (m_lua != nullptr)
+    {
+        lua_pushlightuserdata(m_lua, const_cast<vp::InputState*>(
+            platform ? &platform->Input() : nullptr));
+        lua_setfield(m_lua, LUA_REGISTRYINDEX, "vygo.input");
+    }
 }
 
 void ScriptRuntime::Shutdown()
@@ -412,7 +612,14 @@ int ScriptRuntime::LoadScriptFromSource(const std::string& source, const std::st
         return -1;
     }
 
-    // compilar chunk
+    if (source.size() > m_desc.maxSourceBytes)
+    {
+        if (outError) *outError = "script demasiado grande";
+        ReportScriptError(name, outError ? *outError : "script demasiado grande");
+        return -1;
+    }
+
+    // compilar chunk (função na stack)
     const int status = luaL_loadbuffer(m_lua, source.c_str(), source.size(), name.c_str());
     if (status != LUA_OK)
     {
@@ -422,12 +629,79 @@ int ScriptRuntime::LoadScriptFromSource(const std::string& source, const std::st
         return -1;
     }
 
-    // executar o chunk (define as funções globais VYGO_*)
-    if (lua_pcall(m_lua, 0, 0, 0) != LUA_OK)
+    // ------------------------------------------------ SANDBOX (5A.5)
+    // env por script: { VYGO(partilhado), string, table, math, coroutine,
+    //                   corout... } — instâncias privadas; nada escapa para
+    // o global. O chunk corre com _ENV=env; as VYGO_* ficam no env.
+    lua_newtable(m_lua); // env (stack: chunk, env)
+    static const char* kSafeLibs[] = {
+        LUA_STRLIBNAME, LUA_TABLIBNAME, LUA_MATHLIBNAME, LUA_COLIBNAME,
+        nullptr};
+    for (const char** lib = kSafeLibs; *lib; ++lib)
     {
-        if (outError) *outError = lua_tostring(m_lua, -1) ? lua_tostring(m_lua, -1) : "erro de execucao";
+        lua_getglobal(m_lua, *lib); // instância do global (criada em Initialize)
+        if (!lua_isnil(m_lua, -1))
+            lua_setfield(m_lua, -2, *lib); // env.lib
+        else
+            lua_pop(m_lua, 1);
+    }
+    // funções base seguras do global (pairs/ipairs/print/type/...): sem elas
+    // os scripts não conseguem nem iterar. NUNCA copiar: io, os, load,
+    // dofile, require, package, debug, collectgarbage.
+    static const char* kSafeBase[] = {
+        "pairs", "ipairs", "next", "type", "tostring", "tonumber",
+        "select", "error", "assert", "pcall", "xpcall", "rawget",
+        "rawset", "rawequal", "rawlen", "setmetatable", "getmetatable",
+        "print", "unpack", "_G", "_VERSION", nullptr};
+    for (const char** fn = kSafeBase; *fn; ++fn)
+    {
+        lua_getglobal(m_lua, *fn);
+        if (!lua_isnil(m_lua, -1))
+            lua_setfield(m_lua, -2, *fn);
+        else
+            lua_pop(m_lua, 1);
+    }
+    // VYGO (API da engine) — partilhado
+    lua_getglobal(m_lua, "VYGO");
+    if (!lua_isnil(m_lua, -1))
+        lua_setfield(m_lua, -2, "VYGO");
+    else
         lua_pop(m_lua, 1);
+    // guards úteis em env (sem fuga)
+    lua_pushboolean(m_lua, 1);
+    lua_setfield(m_lua, -2, "_SANDBOXED");
+    // _G do env = env (nunca o global da VM)
+    lua_pushvalue(m_lua, -1);
+    lua_setfield(m_lua, -2, "_G");
+
+    // ref do env antes de executar (protege de GC; stack: chunk, env)
+    const int envRef = luaL_ref(m_lua, LUA_REGISTRYINDEX); // consome 1: chunk
+    // agora stack: chunk. Definir _ENV do chunk:
+    lua_rawgeti(m_lua, LUA_REGISTRYINDEX, envRef); // chunk, env
+    lua_setupvalue(m_lua, -2, 1);                 // chunk._ENV = env (chunk)
+    // stack: chunk (env está no ref e como upvalue)
+
+    // executar com hook de instruções (pcall chama o chunk no topo)
+    int exec = -1;
+    {
+        InstHookCtx ctx{this, name.c_str(), 0,
+                         m_desc.maxInstructionsPerCall};
+        g_hookCtx = &ctx;
+        lua_sethook(m_lua, InstructionHook, LUA_MASKCOUNT, 1000);
+        exec = lua_pcall(m_lua, 0, 0, 0);
+        lua_sethook(m_lua, nullptr, 0, 0);
+        g_hookCtx = nullptr;
+    }
+    // stack após pcall ok: vazia (chunk consumido)
+    if (exec != LUA_OK)
+    {
+        // a mensagem de erro está no topo
+        const char* msg = lua_tostring(m_lua, -1) ? lua_tostring(m_lua, -1)
+                                                  : "erro de execucao";
+        if (outError) *outError = msg ? msg : "erro de execucao";
         ReportScriptError(name, outError ? *outError : "erro de execucao");
+        lua_pop(m_lua, 1);
+        luaL_unref(m_lua, LUA_REGISTRYINDEX, envRef);
         return -1;
     }
 
@@ -435,11 +709,7 @@ int ScriptRuntime::LoadScriptFromSource(const std::string& source, const std::st
     inst.objectId   = owner;
     inst.sourcePath = name;
     inst.state      = ScriptState::Loaded;
-    // ambiente próprio: guardamos uma referência à tabela global (simplificação
-    // do marco 1; ambientes por script chegam com sandboxing no marco 3)
-    lua_pushvalue(m_lua, LUA_REGISTRYINDEX);
-    inst.refRegistry = -1;
-
+    inst.refRegistry = envRef; // env do script (protegido de GC)
     m_scripts.push_back(std::move(inst));
     m_stats.loadedScripts++;
     return static_cast<int>(m_scripts.size() - 1);
@@ -473,19 +743,53 @@ bool ScriptRuntime::CallScriptFunction(int scriptIndex, const char* functionName
     // circuit breaker: script com erros demais não volta a ser chamado
     if (inst.state == ScriptState::Errored) return false;
 
-    // função global (convenção VYGO_<Nome>)
-    lua_getglobal(m_lua, functionName);
-    if (!lua_isfunction(m_lua, -1))
+    // função no AMBIENTE do script (sandbox 5A.5); scripts antigos/ExecuteString
+    // usam global — fallback mantido
+    bool found = false;
+    if (inst.refRegistry != -1)
     {
-        lua_pop(m_lua, 1);
-        return false; // função opcional não definida: não é erro
+        lua_rawgeti(m_lua, LUA_REGISTRYINDEX, inst.refRegistry); // env
+        if (lua_istable(m_lua, -1))
+        {
+            lua_getfield(m_lua, -1, functionName);
+            if (lua_isfunction(m_lua, -1))
+            {
+                lua_replace(m_lua, -2); // troca env pela função
+                found = true;
+            }
+            else
+            {
+                lua_pop(m_lua, 2); // nil-func + env
+            }
+        }
+        else
+        {
+            lua_pop(m_lua, 1);
+        }
+    }
+    if (!found)
+    {
+        lua_getglobal(m_lua, functionName);
+        if (!lua_isfunction(m_lua, -1))
+        {
+            lua_pop(m_lua, 1);
+            return false; // função opcional não definida: não é erro
+        }
     }
 
     m_stats.totalCalls++;
     if (arg != 0.0f) lua_pushnumber(m_lua, arg);
 
     const int nargs = (arg != 0.0f) ? 1 : 0;
-    if (lua_pcall(m_lua, nargs, 0, 0) != LUA_OK)
+    // hook de instruções ativo durante o callback (5A.5)
+    InstHookCtx ctx{this, inst.sourcePath.c_str(), 0,
+                    m_desc.maxInstructionsPerCall};
+    g_hookCtx = &ctx;
+    lua_sethook(m_lua, InstructionHook, LUA_MASKCOUNT, 1000);
+    const int callRes = lua_pcall(m_lua, nargs, 0, 0);
+    lua_sethook(m_lua, nullptr, 0, 0);
+    g_hookCtx = nullptr;
+    if (callRes != LUA_OK)
     {
         const char* err = lua_tostring(m_lua, -1) ? lua_tostring(m_lua, -1) : "erro desconhecido";
         std::string msg = std::string(functionName) + ": " + err;

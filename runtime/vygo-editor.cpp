@@ -162,8 +162,15 @@ void EditorFrameHook(void*)
             if (ImGui::IsKeyPressed(ImGuiKey_W)) g_app.editor.SetTool(ved::Tool::Move);
             if (ImGui::IsKeyPressed(ImGuiKey_E)) g_app.editor.SetTool(ved::Tool::Rotate);
             if (ImGui::IsKeyPressed(ImGuiKey_R)) g_app.editor.SetTool(ved::Tool::Scale);
-            if (ImGui::IsKeyPressed(ImGuiKey_Z) && io.KeyCtrl) g_app.editor.Undo();
-            if (ImGui::IsKeyPressed(ImGuiKey_Y) && io.KeyCtrl) g_app.editor.Redo();
+            if (ImGui::IsKeyPressed(ImGuiKey_Z) && io.KeyCtrl)
+            {
+                // undo estrutural primeiro; transformações como fallback
+                if (g_app.editor.UndoStruct() == 0) g_app.editor.Undo();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Y) && io.KeyCtrl)
+            {
+                if (g_app.editor.RedoStruct() == 0) g_app.editor.Redo();
+            }
             if (ImGui::IsKeyPressed(ImGuiKey_G))
                 g_app.editor.SetSpace(st.space == ved::GizmoSpace::Global
                                           ? ved::GizmoSpace::Local
@@ -319,6 +326,7 @@ int main(int argc, char** argv)
         sr->textures.Initialize(rs);
         g_app.ui.BindAssets(&g_app.assets, sr);
         g_app.ui.SetImportCallback(nullptr, EditorImportCallback);
+        g_app.ui.BindDiagnostics(&runtime.Diag());
     }
 
     // cópia da fixture de demonstração para o projeto (1ª execução)
@@ -405,6 +413,20 @@ int main(int argc, char** argv)
             {
                 cam->AddComponent<vo::VCamera>();
                 runtime.Scene().SetActiveCamera(camId);
+            }
+
+            // 5A.4: luz solar direcional na cena de arranque (PBR dinâmico)
+            const vc::ObjectId sunId =
+                runtime.Scene().CreateObject("Sun");
+            if (vo::VObject* sun = runtime.Scene().Find(sunId))
+            {
+                auto* l = sun->AddComponent<vo::VLight>();
+                if (l != nullptr)
+                {
+                    l->type = 0; // directional
+                    l->intensity = 1.1f;
+                    l->localDirection = {0.45f, -0.8f, -0.4f};
+                }
             }
             g_app.editor.Select(cubeId);
         }

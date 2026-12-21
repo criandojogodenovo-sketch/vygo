@@ -34,6 +34,7 @@ set(VYGO_ENGINE_SOURCES
     VAssets/Source/GltfImporter.cpp
     VAssets/Source/AssetManager.cpp
     VAssets/Source/V3dFormat.cpp
+    VAssets/Source/AsyncLoader.cpp
     # VRenderer M4: pool de texturas
     VRenderer/Source/TexturePool.cpp
     # VEditor (Marco 3) — core independente de UI

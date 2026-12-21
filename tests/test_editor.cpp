@@ -338,6 +338,107 @@ VTEST(editor_componentes_unicidade)
     VTEST_CHECK(obj->GetTransform() != nullptr);
 }
 
+
+// ------------------------------------------ undo estrutural + snap (5A.6)
+
+VTEST(editor_undo_estrutural)
+{
+    ved::Editor ed;
+    vs::SceneManager scene("T");
+    ed.BindScene(&scene);
+
+    // criar rastreado
+    const vc::ObjectId id = ed.CreateObjectTracked("Caixa");
+    VTEST_CHECK(id != vc::kInvalidObjectId);
+    VTEST_CHECK(ed.CanUndo());
+    VTEST_CHECK_EQ(scene.ObjectCount(), 1u);
+
+    // undo (criar) → apaga
+    VTEST_CHECK(ed.UndoStruct() == 1);
+    VTEST_CHECK_EQ(scene.ObjectCount(), 0u);
+    VTEST_CHECK(ed.CanRedo());
+
+    // redo (criar) → recria com estado
+    VTEST_CHECK(ed.RedoStruct() == 1);
+    VTEST_CHECK_EQ(scene.ObjectCount(), 1u);
+    vo::VObject* first = nullptr;
+    scene.ForEach([&](vo::VObject* c) { if (!first) first = c; });
+    if (first) VTEST_CHECK(first->Name() == "Caixa");
+}
+
+VTEST(editor_undo_delete_restaura)
+{
+    ved::Editor ed;
+    vs::SceneManager scene("T");
+    ed.BindScene(&scene);
+
+    const vc::ObjectId id = ed.CreateObjectTracked("Luz");
+    if (vo::VObject* o = scene.Find(id))
+    {
+        o->GetTransform()->position = {1.5f, 2.0f, -3.0f};
+        if (auto* l = o->AddComponent<vo::VLight>())
+        { l->type = 2; l->intensity = 2.5f; l->range = 15.0f; }
+    }
+    ed.Select(id);
+
+    // apagar rastreado
+    VTEST_CHECK(ed.DeleteSelectedTracked() == ved::EditorResult::Ok);
+    VTEST_CHECK_EQ(scene.ObjectCount(), 0u);
+
+    // undo do apagar → recria com TRS + VLight
+    VTEST_CHECK(ed.UndoStruct() == 1);
+    VTEST_CHECK_EQ(scene.ObjectCount(), 1u);
+    vo::VObject* o2 = nullptr;
+    scene.ForEach([&](vo::VObject* c) { o2 = c; });
+    VTEST_CHECK(o2 != nullptr);
+    if (o2 != nullptr)
+    {
+        const auto& p = o2->GetTransform()->position;
+        VTEST_CHECK(p.x > 1.4f && p.x < 1.6f);
+        VTEST_CHECK(p.y > 1.9f && p.y < 2.1f);
+        auto* l = o2->FindComponent<vo::VLight>();
+        VTEST_CHECK(l != nullptr);
+        if (l != nullptr)
+        {
+            VTEST_CHECK(l->type == 2);
+            VTEST_CHECK(l->intensity > 2.4f && l->intensity < 2.6f);
+            VTEST_CHECK(l->range > 14.9f && l->range < 15.1f);
+        }
+    }
+}
+
+VTEST(editor_undo_reparent)
+{
+    ved::Editor ed;
+    vs::SceneManager scene("T");
+    ed.BindScene(&scene);
+
+    const vc::ObjectId a = ed.CreateObjectTracked("A");
+    const vc::ObjectId b = ed.CreateObjectTracked("B");
+    ed.Select(b);
+    VTEST_CHECK(ed.ReparentSelectedTracked(a) == ved::EditorResult::Ok);
+
+    // undo reparent → B volta a raiz
+    VTEST_CHECK(ed.UndoStruct() == 1);
+    if (vo::VObject* bo = scene.Find(b))
+        VTEST_CHECK(bo->Parent() == nullptr);
+    // redo
+    VTEST_CHECK(ed.RedoStruct() == 1);
+    if (vo::VObject* bo2 = scene.Find(b))
+    {
+        VTEST_CHECK(bo2->Parent() != nullptr);
+        if (bo2->Parent()) VTEST_CHECK(bo2->Parent()->Id() == a);
+    }
+}
+
+VTEST(editor_snap_valores)
+{
+    VTEST_CHECK_EQ(ved::Editor::SnapValue(1.27f, 0.5f), 1.5f);
+    VTEST_CHECK_EQ(ved::Editor::SnapValue(1.24f, 0.5f), 1.0f);
+    VTEST_CHECK_EQ(ved::Editor::SnapValue(3.7f, 0.25f), 3.75f);
+    VTEST_CHECK_EQ(ved::Editor::SnapValue(2.0f, 0.0f), 2.0f); // step 0: off
+}
+
 int main()
 {
     return vtest::RunAll("Editor");

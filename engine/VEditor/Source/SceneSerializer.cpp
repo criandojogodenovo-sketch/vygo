@@ -136,6 +136,25 @@ SerializeError SaveInternal(vs::SceneManager& scene, json* out,
             comps.push_back(CameraToJson(*c));
             ++compCount;
         }
+        if (auto* l = obj->FindComponent<vygo::vo::VLight>())
+        {
+            json lj;
+            lj["type"] = "VLight";
+            lj["lightType"] = l->type; // 0 dir / 1 point / 2 spot
+            lj["color"] = {l->color.x, l->color.y, l->color.z};
+            lj["intensity"] = l->intensity;
+            lj["range"] = l->range;
+            if (l->type == 2)
+            {
+                lj["innerCutoff"] = l->innerCutoffDeg;
+                lj["outerCutoff"] = l->outerCutoffDeg;
+            }
+            lj["direction"] = {l->localDirection.x, l->localDirection.y,
+                               l->localDirection.z};
+            lj["enabled"] = l->enabled;
+            comps.push_back(std::move(lj));
+            ++compCount;
+        }
         o["components"] = comps;
         objects.push_back(o);
     });
@@ -255,6 +274,32 @@ SerializeError LoadInternal(vs::SceneManager& scene, const json& j,
                                     c["scale"][1].get<f32>(),
                                     c["scale"][2].get<f32>()};
                     ++compCount;
+                }
+                else if (type == "VLight")
+                {
+                    auto* l = obj->AddComponent<vygo::vo::VLight>();
+                    if (l != nullptr)
+                    {
+                        if (c.contains("lightType"))
+                            l->type = c["lightType"].get<u8>();
+                        if (c.contains("color") && c["color"].is_array()
+                            && c["color"].size() == 3)
+                            l->color = {c["color"][0].get<f32>(),
+                                        c["color"][1].get<f32>(),
+                                        c["color"][2].get<f32>()};
+                        l->intensity = c.value("intensity", 1.0f);
+                        l->range = c.value("range", 10.0f);
+                        l->innerCutoffDeg = c.value("innerCutoff", 25.0f);
+                        l->outerCutoffDeg = c.value("outerCutoff", 35.0f);
+                        if (c.contains("direction") && c["direction"].is_array()
+                            && c["direction"].size() == 3)
+                            l->localDirection = {c["direction"][0].get<f32>(),
+                                                 c["direction"][1].get<f32>(),
+                                                 c["direction"][2].get<f32>()};
+                        if (c.contains("enabled"))
+                            l->enabled = c["enabled"].get<bool>();
+                        ++compCount;
+                    }
                 }
                 else if (type == "VMeshRenderer")
                 {

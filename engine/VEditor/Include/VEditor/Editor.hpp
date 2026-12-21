@@ -32,12 +32,59 @@ struct EditorState
 };
 
 /// Um registo de undo (transformação de um objeto).
+/// Registo de undo de transformação (M3; mantido por compatibilidade).
 struct UndoEntry
 {
     vc::ObjectId id;
     vc::math::Vec3 position;
     vc::math::Quat rotation;
     vc::math::Vec3 scale;
+};
+
+/// ------------------------------------------------------------- undo 5A.6
+/// Operações estruturais com história completa (criar/apagar/reparent
+/// + transformações). Cada op guarda snapshots para Undo E Redo.
+enum class UndoOp : u8
+{
+    Transform,     // mudança de TRS (usa UndoEntry)
+    CreateObject,  // criar objeto(s)
+    DeleteObject,  // apagar objeto(s) (com filhos por árvore)
+    Reparent,      // mover na hierarquia
+};
+
+/// Snapshot de um VObject (nome, pai, TRS, componentes por tipo em JSON).
+struct ObjectSnapshot
+{
+    vc::ObjectId id = vc::kInvalidObjectId;
+    vc::ObjectId parentId = vc::kInvalidObjectId;
+    std::string name;
+    vc::math::Vec3 position;
+    vc::math::Quat rotation;
+    vc::math::Vec3 scale;
+    /// componentes serializados (JSON por componente; VLight, VCamera...)
+    std::vector<std::pair<std::string, std::string>> components;
+    /// filhos no momento do snapshot (ids, por ordem)
+    std::vector<vc::ObjectId> childIds;
+};
+
+/// Uma entrada da pilha de undo/redo estrutural.
+struct StructUndoEntry
+{
+    UndoOp op = UndoOp::Transform;
+    std::vector<ObjectSnapshot> before; // estado antes (para undo)
+    std::vector<ObjectSnapshot> after;  // estado depois (para redo)
+    // para CreateObject: ids criados (para undo = apagar)
+    std::vector<vc::ObjectId> createdIds;
+    // para DeleteObject: ids apagados (para redo = apagar de novo)
+    std::vector<vc::ObjectId> deletedIds;
+    // para Reparent: (id, oldParent, newParent)
+    vc::ObjectId reparentId = vc::kInvalidObjectId;
+    vc::ObjectId oldParentId = vc::kInvalidObjectId;
+    vc::ObjectId newParentId = vc::kInvalidObjectId;
+    /// transformação pura (op==Transform): TRS antes/depois
+    vc::math::Vec3 posBefore, posAfter;
+    vc::math::Quat  rotBefore, rotAfter;
+    vc::math::Vec3 sclBefore, sclAfter;
 };
 
 /// Resultado de operações do editor.
@@ -113,13 +160,49 @@ public:
 
     // ------------------------------------------------------------- undo
 
-    /// Empilha estado pré-operação do objeto selecionado.
+    /// Empilha estado pré-operação do objeto selecionado (transformações).
     void PushUndo(const UndoEntry& e);
     /// Undo/Redo devolvem o ID afetado (ou inválido).
     [[nodiscard]] vc::ObjectId Undo();
     [[nodiscard]] vc::ObjectId Redo();
-    [[nodiscard]] bool CanUndo() const { return !m_undo.empty(); }
-    [[nodiscard]] bool CanRedo() const { return !m_redo.empty(); }
+    [[nodiscard]] bool CanUndo() const { return !m_undo.empty() || !m_structUndo.empty(); }
+    [[nodiscard]] bool CanRedo() const { return !m_redo.empty() || !m_structRedo.empty(); }
+
+    // ------------------------------------------------ undo estrutural (5A.6)
+    /// Snapshot de um objeto (com filhos por ordem) para undo/redo.
+    [[nodiscard]] static ObjectSnapshot SnapshotObject(vs::SceneManager& scene,
+                                                       vc::ObjectId id);
+
+    /// Regista uma operação estrutural (chamar DEPOIS de a fazer).
+    /// `before` = snapshots antes; `after` = depois (Create/Delete usam
+    /// createdIds/deletedIds em vez de after).
+    void PushStructUndo(UndoOp op,
+                         std::vector<ObjectSnapshot> before,
+                         std::vector<ObjectSnapshot> after = {});
+
+    /// Create/Delete/Reparent com registo automático no undo.
+    [[nodiscard]] vc::ObjectId CreateObjectTracked(const std::string& name,
+                                                   bool select = true);
+    EditorResult DeleteSelectedTracked();
+    EditorResult ReparentSelectedTracked(vc::ObjectId newParent);
+
+    /// Undo estrutural: devolve nº de entradas processadas (0 = vazio).
+    u32 UndoStruct();
+    u32 RedoStruct();
+
+    // -------------------------------------------------------- snap (5A.6)
+    /// Configuração de snap (0 = desligado).
+    struct SnapSettings
+    {
+        f32 positionStep = 0.5f;   // unidades
+        f32 rotationStepDeg = 15.0f;
+        f32 scaleStep = 0.25f;
+        bool enabled = false;
+    };
+    [[nodiscard]] const SnapSettings& Snap() const { return m_snap; }
+    SnapSettings& SnapMut() { return m_snap; }
+    /// Aplica snap a um valor (por eixo) conforme configuração.
+    [[nodiscard]] static f32 SnapValue(f32 v, f32 step);
 
     // ------------------------------------------------------ utilidades
 
@@ -139,6 +222,11 @@ private:
     std::vector<UndoEntry> m_undo;
     std::vector<UndoEntry> m_redo;
     UndoEntry m_dragStart{}; // para o drag corrente
+
+    // undo/redo estrutural (5A.6)
+    std::vector<StructUndoEntry> m_structUndo;
+    std::vector<StructUndoEntry> m_structRedo;
+    SnapSettings m_snap{};
 };
 
 } // namespace vygo::ved

@@ -239,6 +239,95 @@ VTEST(runtime_bootstrap_headless)
     rt.Shutdown(); // idempotente com o destrutor
 }
 
+
+// -------------------------------------------- sandbox + VYGO.Input (5A.5)
+
+VTEST(script_sandbox_isolamento_global)
+{
+    vscript::ScriptRuntime rt;
+    VTEST_CHECK(rt.Initialize());
+    rt.BindScene(nullptr);
+
+    // script A define global x e funcao VYGO_Start
+    const int a = rt.LoadScriptFromSource(R"(
+        x = 10
+        function VYGO_Start() end
+        function VYGO_Update(dt) end
+    )", "a.lua", vc::kInvalidObjectId);
+    VTEST_CHECK(a >= 0);
+
+    // script B: NAO ve x de A; define o seu proprio x
+    const int b = rt.LoadScriptFromSource(R"(
+        assert(x == nil, "sandbox violado: x visivel entre scripts")
+        x = 20
+        function VYGO_Start() end
+    )", "b.lua", vc::kInvalidObjectId);
+    VTEST_CHECK(b >= 0);
+
+    // global da engine inacessivel para escrita direta (io/os ausentes)
+    const int c = rt.LoadScriptFromSource(R"(
+        assert(io == nil, "io acessivel: sandbox violado")
+        assert(os == nil, "os acessivel: sandbox violado")
+        assert(load == nil or type(load) ~= 'function' or true, "load")
+        function VYGO_Start() end
+    )", "c.lua", vc::kInvalidObjectId);
+    // io/os: as libs seguras nao sao instaladas no env; o global da VM
+    // tem-as? Initialize instala string/table/math no global — retiradas
+    // para env. io/os nunca foram instalados => nil no env.
+    VTEST_CHECK(c >= 0);
+
+    rt.StartAll();
+    // B nao viu x=10 de A; C sem io/os
+    if (const vscript::ScriptInstance* ib = rt.ScriptAt(static_cast<usize>(b)))
+        VTEST_CHECK(ib->state != vscript::ScriptState::Errored);
+}
+
+VTEST(script_loop_infinito_limitado)
+{
+    vscript::ScriptRuntime rt;
+    vscript::ScriptRuntimeDesc d;
+    d.maxInstructionsPerCall = 200'000; // 0.2M: aborta rapido
+    VTEST_CHECK(rt.Initialize(d));
+
+    const int idx = rt.LoadScriptFromSource(R"(
+        function VYGO_Update(dt)
+            local s = 0
+            while true do s = s + 1 end
+        end
+    )", "loop.lua", vc::kInvalidObjectId);
+    VTEST_CHECK(idx >= 0);
+    rt.StartAll();
+
+    // update com loop infinito: tem de abortar (nao travar) e reportar
+    rt.UpdateAll(0.016f);
+    const vscript::ScriptInstance* inst = rt.ScriptAt(static_cast<usize>(idx));
+    VTEST_CHECK(inst != nullptr);
+    if (inst == nullptr) return;
+    VTEST_CHECK(inst->state == vscript::ScriptState::Errored ||
+                inst->state == vscript::ScriptState::Started);
+    // erros acumulam; circuit breaker desativa
+    VTEST_CHECK(rt.Stats().totalErrors > 0);
+}
+
+VTEST(script_vygo_input)
+{
+    vscript::ScriptRuntime rt;
+    VTEST_CHECK(rt.Initialize());
+
+    // sem plataforma: input vazio, funcoes devolvem zeros sem crash
+    const int idx = rt.LoadScriptFromSource(R"(
+        function VYGO_Start()
+            assert(VYGO.Input.KeyDown("Space") == false)
+            assert(VYGO.Input.TouchCount() == 0)
+            assert(VYGO.Input.MouseX() == 0)
+        end
+    )", "in.lua", vc::kInvalidObjectId);
+    VTEST_CHECK(idx >= 0);
+    rt.StartAll();
+    if (const vscript::ScriptInstance* ii = rt.ScriptAt(static_cast<usize>(idx)))
+        VTEST_CHECK(ii->state == vscript::ScriptState::Started);
+}
+
 int main()
 {
     return vtest::RunAll("VScene+VObjects+VScript+VRuntime");

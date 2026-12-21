@@ -117,9 +117,9 @@ public:
     void DestroyMesh(int meshId);
 
     // ------------------------------------------------------- PBR (M4)
-    /// Upload de mesh PBR (VertexPNU). ID partilha o espaço do UploadMesh.
-    [[nodiscard]] int UploadMeshPNU(const MeshPNU& mesh,
-                                     const std::string& name);
+    /// Upload de mesh PBR com tangentes (VertexPNUT — preferido 5A.3).
+    [[nodiscard]] int UploadMeshPNUT(const MeshPNUT& mesh,
+                                      const std::string& name);
 
     /// Material PBR: fatores + texturas por índice num TexturePool externo.
     /// O RenderSystem não é dono das texturas — recebe as views no bind
@@ -134,6 +134,7 @@ public:
         i32 texNormal = -1;
         i32 texMetalRough = -1;
         i32 texEmissive = -1;
+        i32 texOcclusion = -1;
         bool doubleSided = false;
 
         // preenchido pelo RenderSystem
@@ -162,6 +163,24 @@ public:
 
     /// Invalida material (liberta UBO; set devolvido ao pool).
     void DestroyMaterial(int id);
+
+    // -------------------------------------------------- luzes (5A.4)
+    /// Uma luz para o UBO global (layout tem de casar com o shader).
+    struct ShaderLight
+    {
+        vc::math::Vec4 posDirType;   // xyz pos/dir; w tipo (0 dir,1 point,2 spot)
+        vc::math::Vec4 colorRange;   // rgb cor*intensidade; a alcance
+        vc::math::Vec4 dirCutoff;    // xyz direção spot; w cos(cutoff ext.)
+    };
+
+    /// Coleta luzes da cena e escreve o UBO global (set=1 do pipeline PBR).
+    /// Máximo 8 luzes (kMaxShaderLights); extra são ignoradas com aviso.
+    void SetLights(const ShaderLight* lights, u32 count,
+                   const vc::math::Vec3& ambient);
+
+    inline static constexpr u32 kMaxShaderLights = 8;
+
+    [[nodiscard]] bool LightsReady() const { return m_lightsUbo != VK_NULL_HANDLE; }
 
     [[nodiscard]] bool PbrReady() const { return m_pbrPipeline != VK_NULL_HANDLE; }
 
@@ -300,7 +319,7 @@ private:
 
     // ------------------------------------------------------- PBR (M4)
     bool CreatePbrPipeline();
-    int  UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& name);
+    int  UploadMeshPNUTInternal(const MeshPNUT& mesh, const std::string& name);
     void WriteMaterialUbo(GpuMaterial& m);
     bool WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* pool);
     void DrawPbrItems(VkCommandBuffer cmd, const std::vector<RenderItem>& items,
@@ -310,6 +329,7 @@ private:
     VkPipelineLayout m_pbrLayout = VK_NULL_HANDLE;
     VkPipeline       m_pbrPipeline = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_pbrSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_lightsSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool      m_pbrDescriptorPool = VK_NULL_HANDLE;
     VkSampler             m_pbrSampler = VK_NULL_HANDLE;
 
@@ -321,6 +341,16 @@ private:
 
     // pool de texturas ativo no frame (para o draw PBR)
     const TexturePool* m_frameTextures = nullptr;
+
+    // -------------------------------------------------- luzes (5A.4)
+    bool CreateLightsResources(); // layout+pool+ubo+set (uma vez)
+    void ShutdownLights();
+    void BindLights(VkCommandBuffer cmd); // set 1 antes do primeiro draw PBR
+
+    VkBuffer       m_lightsUbo = VK_NULL_HANDLE;
+    VkDeviceMemory m_lightsUboMemory = VK_NULL_HANDLE;
+    VkDescriptorSet m_lightsSet = VK_NULL_HANDLE;
+    bool m_lightsDirty = false;
 
     friend class TexturePool;
 };

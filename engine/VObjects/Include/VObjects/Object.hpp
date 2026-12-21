@@ -26,6 +26,7 @@ enum class ComponentKind : u8
     Transform,
     Camera,
     MeshRenderer,
+    Light,
     Script,
     Custom = 32
 };
@@ -101,6 +102,25 @@ struct VMeshRenderer : public VComponent
     const char* KindName() const override { return "VMeshRenderer"; }
 
     [[nodiscard]] bool IsRenderable() const { return !meshName.empty(); }
+};
+
+/// Luz dinâmica (5A.4). type: 0=directional, 1=point, 2=spot.
+struct VLight : public VComponent
+{
+    u8 type = 0;                 // 0 dir / 1 point / 2 spot
+    vc::math::Vec3 color{1.0f, 0.96f, 0.9f};
+    f32 intensity = 1.0f;        // multiplicador (1 = padrão)
+    f32 range = 10.0f;           // point/spot: alcance em unidades
+    f32 innerCutoffDeg = 25.0f;  // spot: cone interno
+    f32 outerCutoffDeg = 35.0f;  // spot: cone externo (fade)
+    /// direção LOCAL do feixe (spot) / raios (directional, aponta na
+    /// direção da luz); é rodada pelo transform do objeto no frame.
+    vc::math::Vec3 localDirection{0.0f, -1.0f, 0.5f};
+    bool castShadows = false;    // reservado (shadow mapping: 5A.4+)
+    bool enabled = true;
+
+    ComponentKind Kind() const override { return ComponentKind::Light; }
+    const char* KindName() const override { return "VLight"; }
 };
 
 // ------------------------------------------------------------------- VObject
