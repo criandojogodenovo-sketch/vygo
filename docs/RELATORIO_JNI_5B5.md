@@ -251,9 +251,19 @@ Critérios de sucesso (secção 6 do pedido):
 
 ## 10. Referências de execução
 
-- Correção: commit `0eaa0a5` (pushed em `main`).
-- CI Android: https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50870328859
-- CI Diagnóstico: https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50870328798
-- CI build (falha pré-existente, fora de escopo): https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50870328766
-- Suite offline do run: `5B5-CI-diagnostic/20261221T183529_offline/`
-  (`verdict.json`: `STATIC_ONLY`; `apk_gate.json`: `GATE_PASS`).
+- Correção de código: commit `0eaa0a5`; documentação: commit `83e54b5`
+  (ambos pushed em `main`).
+- CI Android no commit da correção: run `50870328859` — success.
+- CI Diagnóstico no commit da correção: run `50870328798` — success.
+- CI Android em HEAD `83e54b5`: run `50872563179` — success
+  (https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50872563179).
+- CI Diagnóstico em HEAD `83e54b5`: run `50872563080` — success
+  (https://github.com/criandojogodenovo-sketch/vygo/actions/runs/50872563080);
+  gate `GATE_PASS`, veredicto `STATIC_ONLY`, 13 testes de runtime SKIPPED
+  honestamente (sem device/KVM).
+- CI build (falha pré-existente, fora de escopo): runs `50870328766` e
+  `50872563337` — `scene_script` SEGFAULT (Linux) e `Testes` (Windows assets);
+  não relacionados com a ponte JNI.
+- Suite offline do HEAD: `5B5-evidence/head_offline/`
+  (`verdict.json`: `STATIC_ONLY`; `apk_gate.json`: `GATE_PASS`;
+  SHA256 do APK do artefacto CI `31138c62e55f...`; 16 620 211 bytes).
