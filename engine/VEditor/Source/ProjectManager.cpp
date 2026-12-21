@@ -11,6 +11,13 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#if defined(_WIN32)
+#include <direct.h> // _mkdir
+#define VYGO_MKDIR(p) ::_mkdir(p)
+#else
+#define VYGO_MKDIR(p) ::mkdir(p, 0755)
+#endif
+
 namespace vygo::ved
 {
 
@@ -24,12 +31,17 @@ const char* kManifestName = "project.vygo";
 bool DirExists(const std::string& p)
 {
     struct stat st{};
-    return ::stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    if (::stat(p.c_str(), &st) != 0) return false;
+#if defined(_WIN32)
+    return (st.st_mode & _S_IFDIR) != 0;
+#else
+    return S_ISDIR(st.st_mode);
+#endif
 }
 
 bool MakeDir(const std::string& p)
 {
-    return ::mkdir(p.c_str(), 0755) == 0 || DirExists(p);
+    return VYGO_MKDIR(p.c_str()) == 0 || DirExists(p);
 }
 
 bool MakeDirs(const std::string& p) // cria caminho completo

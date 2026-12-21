@@ -48,7 +48,7 @@ int DiagLog(lua_State* L)
         g_hub->Report(static_cast<vd::Severity>(code & 0xFF) == vd::Severity::Error
                           ? vd::Severity::Error
                           : vd::Severity::Info,
-                      VYGO_DIAG_CODE(Game, code ? static_cast<u16>(code) : 0),
+                      VYGO_DIAG_CODE(Game, static_cast<u16>(code ? code : 0)),
                       msg);
     return 0;
 }
