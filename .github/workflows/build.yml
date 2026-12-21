@@ -26,7 +26,7 @@ jobs:
       - name: Testes (CTest — inclui render offscreen com lavapipe)
         run: cd build && ctest --output-on-failure
 
-      - name: Validar Vulkan completo (bootstrap: device tem de estar OK)
+      - name: "Validar Vulkan completo (bootstrap: device tem de estar OK)"
         run: |
           ./build/runtime/vygo-bootstrap --status --no-color | tee status.txt
           grep -q "vulkan disp: OK" status.txt || { echo "ERRO: dispositivo Vulkan nao detetado"; exit 1; }
