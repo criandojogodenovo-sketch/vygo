@@ -23,8 +23,6 @@ struct AndroidLifecycle
 };
 
 /// Helpers de ciclo de vida Android (chamados pela bridge java).
-/// PARCIAL: a integração JNI está pendente; a API está pronta e
-/// testável (unit) para o runtime.
 class AndroidBridge
 {
 public:
@@ -35,5 +33,10 @@ public:
     /// True quando a compilação é para Android (__ANDROID__).
     [[nodiscard]] static bool OnAndroidBuild();
 };
+
+// ---- bridge JNI (implementação em runtime/android; no desktop,
+//      devolvem valores vazios e não são chamadas)
+[[nodiscard]] std::string AndroidFilesDir();      // getExternalFilesDir
+[[nodiscard]] std::string AndroidSavedTree();     // árvore SAF (URI)
 
 } // namespace vygo::vp

@@ -4,6 +4,7 @@
 // existente — nenhum renderer paralelo.
 
 #include "VRuntime/Runtime.hpp"
+#include "VPlatform/PlatformAndroid.hpp"
 #include "VEditor/Editor.hpp"
 #include "VEditor/EditorUI.hpp"
 #include "VEditor/SceneSerializer.hpp"
@@ -18,6 +19,10 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 #include <SDL3/SDL.h>
+#if defined(VYGO_ANDROID)
+// Android: SDL_main.h incluído no fim (transforma o main() abaixo em
+// SDL_main exportado chamado pela SDLActivity via JNI)
+#endif
 #endif
 
 #include <cstdio>
@@ -236,37 +241,14 @@ bool SaveScreenshot(const std::string& path)
 
 // --------------------------------------------------------------------- main
 
-int main(int argc, char** argv)
-{
 #if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
 
-    std::string projectDir;
-    std::string screenshotOut;
-    int frames = -1;
-    bool noUI = false;
-
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--project") == 0 && i + 1 < argc)
-            projectDir = argv[++i];
-        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
-            frames = std::atoi(argv[++i]);
-        else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc)
-            screenshotOut = argv[++i];
-        else if (std::strcmp(argv[i], "--no-ui") == 0)
-            noUI = true;
-        else if (std::strcmp(argv[i], "--help") == 0)
-        {
-            std::printf("VYGO Editor 3D\n"
-                        "  --project DIR   abre projeto (cria se ausente)\n"
-                        "  --frames N      encerra apos N frames (CI)\n"
-                        "  --screenshot F  grava screenshot PPM apos estabilizar\n"
-                        "controlos: Q/W/E/R ferramentas | G local/global | "
-                        "Ctrl+Z/Y undo/redo | clique = selecionar | "
-                        "arrastar esq = orbitar | roda = zoom\n");
-            return 0;
-        }
-    }
+/// Corpo partilhado desktop/Android (5B). Devolve exit code.
+static int VygoEditorRun(const std::string& projectArg, int frames,
+                         const char* screenshotOutArg, bool noUI)
+{
+    std::string projectDir = projectArg;
+    std::string screenshotOut = screenshotOutArg ? screenshotOutArg : "";
 
     // ---- runtime (janela + Vulkan + cena + câmara)
     vrt::RuntimeDesc desc;
@@ -505,11 +487,53 @@ int main(int argc, char** argv)
     runtime.Shutdown();
     std::printf("VYGO Editor terminado (%d)\n", exitCode);
     return exitCode;
-
-#else
-    std::fprintf(stderr,
-        "VYGO Editor requer SDL3 + VYGO_WITH_EDITOR (build com editor)\n");
-    (void)argc; (void)argv;
-    return 1;
-#endif
 }
+
+// ------------------------------------------------------------------ entry
+// desktop: main(); Android: SDL_main() — ambos usam VygoEditorRun().
+
+#ifndef VYGO_ANDROID
+int main(int argc, char** argv)
+{
+    std::string projectDir;
+    std::string screenshotOut;
+    int frames = -1;
+    bool noUI = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--project") == 0 && i + 1 < argc)
+            projectDir = argv[++i];
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+            frames = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc)
+            screenshotOut = argv[++i];
+        else if (std::strcmp(argv[i], "--no-ui") == 0)
+            noUI = true;
+    }
+    return VygoEditorRun(projectDir, frames,
+                         screenshotOut.empty() ? nullptr : screenshotOut.c_str(),
+                         noUI);
+}
+
+#else // ANDROID (5B): entry pela SDLActivity; raiz gravável via JNI
+
+int main(int argc, char** argv)
+{
+    (void)argc; (void)argv;
+    const std::string filesDir = vygo::vp::AndroidFilesDir();
+    const std::string projectDir = filesDir + "/MeuProjeto";
+    return VygoEditorRun(projectDir, /*frames*/ 0,
+                         /*screenshot*/ nullptr, /*noUI*/ false);
+}
+
+#include <SDL3/SDL_main.h> // gera SDL_main exportado a partir do main
+#endif // !VYGO_ANDROID
+
+#else // !WITH_EDITOR
+static int VygoEditorRun(const std::string&, int, const char*, bool)
+{
+    std::fprintf(stderr, "VYGO Editor requer VYGO_WITH_EDITOR\n");
+    return 1;
+}
+int main() { return VygoEditorRun("", 0, nullptr, false); }
+#endif // VYGO_PLATFORM_SDL3 && VYGO_WITH_EDITOR

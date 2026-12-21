@@ -224,6 +224,41 @@ public:
                     m_input.wheelDelta += e.wheel.y;
                     break;
 
+                // ---- toque (5B): dedos → InputState (VYGO.Input + editor)
+                case SDL_EVENT_FINGER_DOWN:
+                case SDL_EVENT_FINGER_MOTION:
+                {
+                    const usize finger = static_cast<usize>(e.tfinger.fingerID);
+                    // tfinger x,y são normalizados [0..1] no touch;
+                    // converter para pixels da janela
+                    int w = 0, h = 0;
+                    if (m_window != nullptr)
+                        SDL_GetWindowSize(m_window, &w, &h);
+                    const f32 px = e.tfinger.x * f32(w);
+                    const f32 py = e.tfinger.y * f32(h);
+                    m_input.SetTouch(finger, px, py, true);
+                    // 1º dedo = esquerdo do rato (gizmos/seleção usam isto)
+                    if (finger == 0)
+                    {
+                        m_input.mouseX = px;
+                        m_input.mouseY = py;
+                        m_input.mouseDown[static_cast<usize>(MouseButton::Left)] = true;
+                        m_input.mousePressed[static_cast<usize>(MouseButton::Left)] =
+                            (e.type == SDL_EVENT_FINGER_DOWN);
+                    }
+                    break;
+                }
+
+                case SDL_EVENT_FINGER_UP:
+                {
+                    const usize finger = static_cast<usize>(e.tfinger.fingerID);
+                    m_input.SetTouch(finger, m_input.touchX[finger],
+                                     m_input.touchY[finger], false);
+                    if (finger == 0)
+                        m_input.mouseDown[static_cast<usize>(MouseButton::Left)] = false;
+                    break;
+                }
+
                 default: break;
             }
         }

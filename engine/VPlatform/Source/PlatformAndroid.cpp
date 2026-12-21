@@ -21,4 +21,12 @@ bool AndroidBridge::OnAndroidBuild()
 #endif
 }
 
+// desktop: stubs vazios (as versões reais em runtime/android/vygo_android_jni.cpp
+// só existem em builds Android; para evitar múltiplos definições, os símbolos
+// do JNI ficam no executável do editor)
+#if !defined(__ANDROID__)
+std::string AndroidFilesDir() { return {}; }
+std::string AndroidSavedTree() { return {}; }
+#endif
+
 } // namespace vygo::vp
