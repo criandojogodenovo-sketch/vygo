@@ -8,31 +8,37 @@ on:
 
 jobs:
   linux:
-    name: Linux (gcc, Vulkan lavapipe)
+    name: Linux (gcc, Vulkan lavapipe + viewport)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar ferramentas + ICD Vulkan de software (lavapipe)
+      - name: Instalar ferramentas + Vulkan de software (lavapipe) + xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake mesa-vulkan-drivers vulkan-tools
+          sudo apt-get install -y build-essential cmake mesa-vulkan-drivers vulkan-tools xvfb libx11-dev
 
       - name: Configurar e compilar (Release)
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
 
-      - name: Testes (CTest)
+      - name: Testes (CTest — inclui render offscreen com lavapipe)
         run: cd build && ctest --output-on-failure
 
-      - name: Bootstrap headless (120 frames, script real)
-        run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua
-
-      - name: Verificar inicializacao Vulkan na CI (lavapipe)
+      - name: Validar Vulkan completo (bootstrap: device tem de estar OK)
         run: |
           ./build/runtime/vygo-bootstrap --status --no-color | tee status.txt
-          grep -q "vulkan disp: OK" status.txt || { echo "ERRO: dispositivo Vulkan nao detetado na CI"; exit 1; }
+          grep -q "vulkan disp: OK" status.txt || { echo "ERRO: dispositivo Vulkan nao detetado"; exit 1; }
+
+      - name: Viewport com janela real (xvfb + lavapipe, 60 frames)
+        run: |
+          xvfb-run -a ./build/runtime/vygo-viewport --frames 60 --no-color | tee viewport.log
+          grep -q "render system pronto" viewport.log || { echo "ERRO: viewport nao inicializou"; exit 1; }
+          grep -q "0 erros" viewport.log || { echo "ERRO: erros no diagnostico do viewport"; exit 1; }
+
+      - name: Bootstrap headless com script Lua
+        run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua --no-color
 
   linux-asan:
     name: Linux (clang, ASan+UBSan)
@@ -40,10 +46,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Instalar ferramentas
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang libx11-dev mesa-vulkan-drivers
       - name: Compilar e testar com sanitizers
         run: |
-          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
+                 -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           cmake --build build-asan -j"$(nproc)"
           cd build-asan && ctest --output-on-failure
 
@@ -59,4 +68,4 @@ jobs:
       - name: Testes
         run: cd build && ctest -C Release --output-on-failure
       - name: Bootstrap headless
-        run: ./build/runtime/Release/vygo-bootstrap.exe --frames 60 --script scripts/main.lua
+        run: ./build/runtime/Release/vygo-bootstrap.exe --frames 60 --script scripts/main.lua --no-color

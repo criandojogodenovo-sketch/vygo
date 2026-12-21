@@ -38,6 +38,8 @@ struct RendererDesc
     u32 engineVersion = VK_MAKE_VERSION(0, 1, 0);
     bool enableValidation = true;  // usa camadas se disponíveis (não falha sem elas)
     bool requireDiscreteGPU = false; // preferir, não exigir
+    /// Extensões de instância extra (ex.: superfície pedida pela plataforma).
+    std::vector<const char*> requiredInstanceExtensions;
 };
 
 /// Informação do dispositivo físico escolhido (para diagnóstico/editor).

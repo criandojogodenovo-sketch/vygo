@@ -70,12 +70,14 @@ struct InputState
     bool  mousePressed[static_cast<usize>(MouseButton::Count)] = {};
     f32   mouseX = 0.0f, mouseY = 0.0f;
     f32   mouseDX = 0.0f, mouseDY = 0.0f;
+    f32   wheelDelta = 0.0f; // roda/pinch acumulada no frame (zoom)
 
     void EndFrame() // limpa transições "pressed"
     {
         for (auto& p : keyPressed) p = false;
         for (auto& p : mousePressed) p = false;
         mouseDX = mouseDY = 0.0f;
+        wheelDelta = 0.0f;
     }
 };
 

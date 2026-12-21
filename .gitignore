@@ -26,3 +26,5 @@ Thumbs.db
 # python (ferramentas)
 __pycache__/
 Testing/
+core
+*.core

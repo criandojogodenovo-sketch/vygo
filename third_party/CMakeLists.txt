@@ -49,11 +49,51 @@ target_include_directories(volk PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/volk
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan-headers/include
 )
-target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR=0) # placeholder; plataformas definem as suas
+# plataformas Vulkan: só os backends de superfície realmente usados (via SDL3)
+if(WIN32)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+elseif(ANDROID)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+elseif(APPLE)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_METAL_EXT)
+elseif(UNIX)
+    target_compile_definitions(volk PUBLIC
+        VK_USE_PLATFORM_XLIB_KHR VK_USE_PLATFORM_WAYLAND_KHR)
+endif()
 if(MSVC)
     target_compile_options(volk PRIVATE /W0)
 else()
     target_compile_options(volk PRIVATE -w)
+endif()
+
+# ------------------------------------------------------------- SDL3 (Zlib)
+# Opção 1 (default): usar SDL3 vendorizada em third_party/sdl3 se existir
+# (CI e dev clonam-na; ver docs/BUILD_INSTRUCTIONS.md).
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sdl3/CMakeLists.txt)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_VULKAN ON CACHE BOOL "" FORCE)
+    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+    set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+    set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+    set(SDL_JOYSTICK OFF CACHE BOOL "" FORCE)
+    set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+    set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
+    set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+    set(SDL_POWER OFF CACHE BOOL "" FORCE)
+    set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    add_subdirectory(sdl3 EXCLUDE_FROM_ALL)
+    # SDL3::* são ALIAS no 3.2.20 — alias direto ao alvo concreto SDL3-static
+    add_library(VYGO::SDL3 ALIAS SDL3-static)
+    set(VYGO_SDL3_AVAILABLE ON PARENT_SCOPE)
+    message(STATUS "VYGO: SDL3 vendorizada em third_party/sdl3")
+else()
+    message(STATUS "VYGO: SDL3 ausente — build headless (backend SDL3 desativado)")
+    set(VYGO_SDL3_AVAILABLE OFF PARENT_SCOPE)
 endif()
 
 # Vulkan-Headers — header-only; interface para include path

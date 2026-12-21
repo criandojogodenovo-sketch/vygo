@@ -230,10 +230,10 @@ VTEST(runtime_bootstrap_headless)
 
     vrt::Runtime rt;
     VTEST_CHECK(rt.Initialize(desc));
-    VTEST_CHECK(rt.Status().platform);
-    VTEST_CHECK(rt.Status().diagnostics);
-    VTEST_CHECK(rt.Status().scene);
-    VTEST_CHECK(rt.Status().script);
+    VTEST_CHECK(rt.SubsystemState().platform);
+    VTEST_CHECK(rt.SubsystemState().diagnostics);
+    VTEST_CHECK(rt.SubsystemState().scene);
+    VTEST_CHECK(rt.SubsystemState().script);
     // renderer: depende do ambiente (sem ICD aqui) — só verificar honestidade
     VTEST_CHECK_EQ(rt.Run(), 0);
     rt.Shutdown(); // idempotente com o destrutor

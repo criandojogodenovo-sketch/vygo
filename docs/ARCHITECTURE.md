@@ -60,28 +60,43 @@ Sistema de diagnóstico próprio — deliberadamente **não** é um log genéric
   carimbar registos com o momento exato da ocorrência.
 
 ### VPlatform (`vygo::vp`)
-Abstração de plataforma. Marco 1: **backend Headless** (CI/testes/servidor),
-com a interface completa desenhada para os backends de janela:
+Abstração de plataforma com dois backends (Marco 2):
 - `IPlatform`: `Initialize/PumpEvents/Shutdown`, `Lifecycle()` (Running/
   Paused/Stopped/Terminated — alinhado com o ciclo Android), `Input()`,
   `NativeWindow()`, `TimeNow()`.
-- `InputState`: teclado (256 códigos lógicos), rato (3 botões + deltas),
-  transições "pressed" limpas por frame.
-- A escolha SDL3 para desktop com janela está registada no ADR-0002;
-  integração no Marco 2.
+- `InputState`: teclado (256 códigos lógicos), rato (3 botões + deltas +
+  roda), transições "pressed" limpas por frame.
+- **Backend SDL3** (Marco 2): janela, eventos, resize, input com mapa de
+  teclas próprio (VKey), criação de `VkSurfaceKHR` via `ISDL3Surface`
+  (ADR-0005). Todo o SDL confinado a `PlatformSDL3.cpp`.
+- **Backend Headless**: CI/testes/servidor.
+- Android (ANativeActivity) planeado no Marco 4; a interface já cobre o
+  necessário (lifecycle + surface).
 
 ### VRenderer (`vygo::vr`)
 Inicialização Vulkan progressiva e honesta (estados explícitos):
 `Uninitialized → LoaderReady → InstanceReady → DeviceReady → SurfaceReady`.
 - Loader via **volk** (dlopen do `libvulkan.so.1` / `vulkan-1.dll`).
 - Instância com camadas de validação **se disponíveis** (sem falhar sem elas)
-  e `VK_EXT_debug_utils` com callback para o VDiagnostics.
+  e `VK_EXT_debug_utils` com callback para o VDiagnostics; extensões de
+  superfície pedidas pela plataforma são validadas e juntadas.
 - Enumeração e pontuação de dispositivos físicos (discreta > integrada;
   memória local como desempate); família de fila gráfica obrigatória.
-- Dispositivo lógico + fila gráfica; `volkLoadDevice` para os entrypoints.
+- Dispositivo lógico + filas (gráfica + apresentação) com `VK_KHR_swapchain`
+  verificada; `volkLoadDevice` para os entrypoints.
 - `InitTrace` expõe exatamente o que aconteceu (extensões, camadas,
   dispositivos, notas) — sem fingir GPU onde não há.
-- Swapchain/superfície: **planeado no Marco 2** (exige plataforma com janela).
+- **Marco 2 — RenderSystem**: swapchain completa (formato/caps/modos,
+  FIFO/MAILBOX, depth D32→D24, framebuffers, recriação em resize), render
+  pass, 2 pipelines (sólido + linhas, ADR-0006), vertex/index buffers,
+  push constants (model+viewProj), **2 frames in flight** com
+  fences/semáforos, apresentação; **modo offscreen** com readback para
+  testes/screenshot sem display. Detalhe técnico completo em
+  [RENDERER.md](RENDERER.md).
+- **SceneRenderer**: ponte cena→render — percorre VObjects
+  (VTransform/VMeshRenderer) e emite `RenderItem`s; grelha/eixos/gizmos
+  são linhas overlay (sem depth). GizmoLayer pronta para os gizmos do
+  editor (Marco 6+).
 
 ### VScene (`vygo::vs`) e VObjects (`vygo::vo`)
 - `SceneManager`: criação/destruição (subárvore completa), `Find` por handle
@@ -115,30 +130,36 @@ vida → tempo → scripts → render → input), encerra na ordem inversa.
 ## Fluxo de um frame
 
 1. `StampDiagnostics` — carimba tempo/frame nos próximos registos.
-2. `PumpEvents` — SO: janela/input/pedido de quit.
+2. `PumpEvents` — SO: janela/input/pedido de quit/resize.
 3. Lifecycle — Android `Paused/Stopped` suspende a simulação.
 4. `Clock::Tick` — delta limitado.
-5. `ScriptRuntime::UpdateAll(dt)` — `VYGO_Update` em scripts ativos.
-6. (Marco 2) `RenderFrame` — command buffers + present.
-7. `InputState::EndFrame` — limpa transições.
+5. `PumpCameraInput` + `CameraController::Update` — órbita/pan/zoom/WASD.
+6. `ScriptRuntime::UpdateAll(dt)` — `VYGO_Update` em scripts ativos.
+7. `RenderOneFrame` — `SceneRenderer::CollectFrame` (VObjects→itens) +
+   `RenderSystem::RenderFrame` (record + submit + present; resize
+   detetado → swapchain recriada).
+8. `InputState::EndFrame` — limpa transições.
 
 ## Regras de qualidade
 
 - **RAII** em todos os recursos Vulkan (destruição na ordem inversa;
-  `vkDeviceWaitIdle` antes de destruir o device).
+  `vkDeviceWaitIdle` antes de destruir; shutdown idempotente).
 - **Ownership**: `unique_ptr` para subsistemas do Runtime; move-only nos
   contextos; `VYGO_NON_COPYABLE` onde copiar não faz sentido.
 - **IDs estáveis**: todo o acesso a objetos passa por `ObjectId` validado
   (geração); nenhum ponteiro cru atravessa a fronteira C++/Lua.
+- **Sync GPU/CPU**: 2 frames in flight; fences por frame; semáforos
+  acquire/present; nada é destruído sem `vkDeviceWaitIdle`.
 - **Degradação controlada**: script/asset/renderer falham → diagnóstico +
   continuação; plataforma falha → encerramento.
-- **Testes**: suítes VCore e integração (cena+Lua+runtime) em CTest, com
-  ASan+UBSan no build de desenvolvimento.
+- **Testes**: 4 suítes CTest (core, cena+Lua, renderer, render offscreen
+  com validação de pixels), com ASan+UBSan no build de desenvolvimento.
 
 ## O que NÃO existe ainda (honestidade da documentação)
 
-- Janela/superfície/swapchain (Marco 2, com backend SDL3 e Android).
-- Renderização de geometria (pipeline gráfico, meshes, materiais).
-- Física, animação, áudio, partículas, assets GLTF, editor, VUI.
+- Materiais UBOs/descriptor sets, texturas, meshes externas/GLTF (Marco 3).
+- Física, animação, áudio, partículas, editor, VUI.
 - Sandboxing por script (ambientes Lua isolados) — planeado no Marco 3.
-- Build Android (NDK toolchain configurado, integração no Marco 4).
+- Build Android (NDK + ANativeActivity) — Marco 4; não declarado funcional.
+- Interação de gizmos (picking/drag) — a camada de desenho existe; a
+  interação chega com o editor (Marco 6+).

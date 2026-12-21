@@ -36,7 +36,7 @@ public:
         m_slots.reserve(initialCapacity);
     }
 
-    ~ObjectPool() { DestroyAll(); }
+    ~ObjectPool() { DestroyAllSlots(); }
 
     VYGO_NON_COPYABLE(ObjectPool);
     VYGO_MOVABLE(ObjectPool);
@@ -117,7 +117,8 @@ public:
         return ids;
     }
 
-    void DestroyAll()
+    // Nome evita "DestroyAll": colide com #define DestroyAll do X11/X.h
+    void DestroyAllSlots()
     {
         for (auto& slot : m_slots)
         {

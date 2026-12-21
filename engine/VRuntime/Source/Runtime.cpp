@@ -7,13 +7,39 @@
 #include <algorithm>
 #include <cstdio>
 
+#if defined(VYGO_PLATFORM_SDL3)
+#include "VPlatform/PlatformSDL3.hpp"
+#endif
+
 namespace vygo::vrt
 {
 
 namespace
 {
 constexpr u16 kDiagCodeBase = 100; // códigos VRT-1xx
-}
+
+/// Adaptador: expõe o backend SDL3 como IPlatformSurface para o RenderSystem,
+/// mantendo a VPlatform sem tipos Vulkan.
+class SDL3SurfaceAdapter final : public vr::IPlatformSurface
+{
+public:
+    explicit SDL3SurfaceAdapter(vp::ISDL3Surface* sdl) : m_sdl(sdl) {}
+
+    [[nodiscard]] std::vector<const char*> VulkanInstanceExtensions() const override
+    {
+        return m_sdl ? m_sdl->VulkanInstanceExtensions() : std::vector<const char*>{};
+    }
+
+    bool CreateVulkanSurface(VkInstance instance, VkSurfaceKHR* outSurface) const override
+    {
+        return m_sdl && m_sdl->CreateVulkanSurface(instance, outSurface);
+    }
+
+private:
+    vp::ISDL3Surface* m_sdl;
+};
+
+} // namespace
 
 bool Runtime::Initialize(const RuntimeDesc& desc)
 {
@@ -40,10 +66,25 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
 
     // ---- 3. renderer Vulkan ------------------------------------------------
     vr::SetDiagnostics(m_diag.get());
+    vr::SetSwapchainDiagnostics(m_diag.get());
+    vr::SetRenderSystemDiagnostics(m_diag.get());
+
+    // superfície (se o backend a disponibilizar) — necessária ANTES da instância
+    // para pedir as extensões certas
+    vp::ISDL3Surface* sdlSurface = vp::AsSDL3Surface(m_platform.get());
+
     const vr::RendererState rs = [&]()
     {
         m_renderer = std::make_unique<vr::RendererContext>();
-        return m_renderer->Initialize(desc.renderer);
+        vr::RendererDesc rdesc = desc.renderer;
+        if (sdlSurface != nullptr && m_platform->HasWindow())
+        {
+            // juntar as extensões de superfície pedidas pela plataforma
+            const std::vector<const char*> sdlExts = sdlSurface->VulkanInstanceExtensions();
+            rdesc.requiredInstanceExtensions.insert(
+                rdesc.requiredInstanceExtensions.end(), sdlExts.begin(), sdlExts.end());
+        }
+        return m_renderer->Initialize(rdesc);
     }();
 
     if (rs == vr::RendererState::DeviceReady || rs == vr::RendererState::SurfaceReady)
@@ -109,6 +150,37 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     }
 
     m_events.Publish({vc::EventType::EngineStarted});
+
+    // ---- 6. render system (Marco 2) ----------------------------------------
+    if (m_status.rendererDevice)
+    {
+        m_renderSystem = std::make_unique<vr::RenderSystem>();
+
+        vr::RenderSystemDesc rsDesc;
+        rsDesc.vsync = desc.platform.vsync;
+
+        vp::NativeWindowHandle native = m_platform->NativeWindow();
+        const u32 w = (native.valid && native.width > 0) ? native.width : desc.platform.windowWidth;
+        const u32 h = (native.valid && native.height > 0) ? native.height : desc.platform.windowHeight;
+
+        auto adapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
+        if (m_renderSystem->Initialize(m_renderer.get(), adapter.get(), w, h, rsDesc))
+        {
+            m_sceneRenderer = std::make_unique<vr::SceneRenderer>();
+            m_sceneRenderer->Initialize(m_renderSystem.get());
+            m_editorCamera.PresetEditor();
+            m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 13),
+                           "render system pronto (viewport ativo)",
+                           {}, std::to_string(w) + "x" + std::to_string(h));
+        }
+        else
+        {
+            m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 14),
+                           "render system falhou (sem superficie?) — engine corre headless");
+            m_renderSystem.reset();
+        }
+    }
+
     m_initialized = true;
     return true;
 }
@@ -170,14 +242,21 @@ int Runtime::Run()
         // 3. tempo
         m_clock.Tick();
 
-        // 4. scripts: VYGO_Update(dt)
+        // 4. câmara do editor (input deste frame)
+        if (m_renderSystem) PumpCameraInput();
+
+        // 5. scripts: VYGO_Update(dt)
         if (m_status.script && lc == vp::AppLifecycle::Running)
             m_scripts->UpdateAll(m_clock.Frame().delta);
 
-        // 5. (marco 2) render frame
-        // if (m_status.rendererDevice) RenderFrame();
+        // 6. render frame
+        if (m_renderSystem && m_sceneRenderer &&
+            lc != vp::AppLifecycle::Stopped)
+        {
+            RenderOneFrame();
+        }
 
-        // 6. fim de frame (limpa transições de input)
+        // 7. fim de frame (limpa transições de input)
         frame++;
         if (m_desc.maxFrames > 0 && frame >= m_desc.maxFrames) running = false;
     }
@@ -193,7 +272,9 @@ void Runtime::Shutdown()
 
     m_events.Publish({vc::EventType::EngineShutdown});
 
-    // ordem inversa: scripts → cena → renderer → plataforma → diagnóstico
+    // ordem inversa: render → scripts → cena → renderer → plataforma → diagnóstico
+    if (m_renderSystem) { m_renderSystem->Shutdown(); m_renderSystem.reset(); }
+    m_sceneRenderer.reset();
     if (m_scripts) { m_scripts->Shutdown(); m_scripts.reset(); }
     if (m_scene)   { m_scene->Clear(); m_scene.reset(); }
     if (m_renderer){ m_renderer->Shutdown(); m_renderer.reset(); }
@@ -206,6 +287,58 @@ void Runtime::Shutdown()
     }
     m_diag.reset();
     m_initialized = false;
+}
+
+void Runtime::PumpCameraInput()
+{
+    const vp::InputState& in = m_platform->Input();
+    vo::CameraInput ci;
+
+    // órbita: botão esquerdo; pan: botão direito/meio ou shift+esquerdo
+    const bool left   = in.mouseDown[static_cast<usize>(vp::MouseButton::Left)];
+    const bool right  = in.mouseDown[static_cast<usize>(vp::MouseButton::Right)];
+    const bool middle = in.mouseDown[static_cast<usize>(vp::MouseButton::Middle)];
+    const bool shift  = in.keyDown[60 /*VKey::LShift*/];
+
+    if (left && !shift)      { ci.orbitDX = in.mouseDX; ci.orbitDY = in.mouseDY; }
+    else if (right || middle || (left && shift))
+                             { ci.panDX = in.mouseDX;    ci.panDY = in.mouseDY; }
+
+    // zoom: roda do rato (pinch em toque chega com o backend Android)
+    ci.zoomDelta = in.wheelDelta;
+
+    // movimento livre WASD + QE (códigos lógicos VKey do backend SDL3:
+    // A=4..Z=29 por ordem alfabética)
+    ci.freeForward = in.keyDown[26 /*W*/];
+    ci.freeBack    = in.keyDown[22 /*S*/];
+    ci.freeLeft    = in.keyDown[4  /*A*/];
+    ci.freeRight   = in.keyDown[7  /*D*/];
+    ci.freeUp      = in.keyDown[8  /*E*/];
+    ci.freeDown    = in.keyDown[20 /*Q*/];
+
+    m_editorCamera.Update(ci, m_clock.Frame().delta);
+}
+
+void Runtime::RenderOneFrame()
+{
+    // resize pendente?
+    const vp::NativeWindowHandle native = m_platform->NativeWindow();
+    if (native.valid && (native.width != m_renderSystem->Width() ||
+                         native.height != m_renderSystem->Height()))
+    {
+        m_renderSystem->NotifyResize(native.width, native.height);
+    }
+
+    // coleta itens da cena
+    std::vector<vr::RenderItem> items;
+    m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
+
+    const vc::math::Mat4 viewProj =
+        m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
+        m_editorCamera.ViewMatrix();
+
+    m_renderSystem->RenderFrame(items, viewProj);
+    m_sceneRenderer->gizmos.Clear();
 }
 
 void Runtime::StampDiagnostics()

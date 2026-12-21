@@ -15,3 +15,7 @@ add_custom_command(TARGET vygo-bootstrap POST_BUILD
 if(WIN32)
     set_target_properties(vygo-bootstrap PROPERTIES WIN32_EXECUTABLE OFF)
 endif()
+
+# Marco 2: aplicação de viewport 3D (janela + Vulkan + câmara orbital)
+add_executable(vygo-viewport vygo-viewport.cpp)
+target_link_libraries(vygo-viewport PRIVATE vygo_engine)

@@ -21,24 +21,38 @@ no ambiente aplicável. Nada é declarado antecipadamente.
 - [x] VRuntime + `vygo-bootstrap` executável; 20 testes em CTest
       (9 core + 11 integração) a passar com ASan+UBSan.
 
-## Marco 2 — Janela e primeiro triângulo
+## Marco 2 — Janela e viewport 3D (CONCLUÍDO 2026-12-21)
 
-- [ ] Backend SDL3 da VPlatform (Windows/Linux; avaliar no ADR-0002 se
-      mantém para Android ou se usa ANativeActivity direto).
-- [ ] `VkSurfaceKHR` + swapchain (3 imagens, FIFO).
-- [ ] Render pass + pipeline gráfico mínimo (shader SPIR-V versionado em
-      `assets/shaders/`).
-- [ ] Geometria hardcoded (triângulo colorido) — **não** apresentada como
-      "cubo" enquanto for triângulo.
-- [ ] Câmara funcional (view+proj reais da VCamera ativa).
-- [ ] CI GitHub Actions com ICD lavapipe para validar Vulkan ponta a ponta.
+- [x] Auditoria do Marco 1: corrigidos 3 bugs reais (reset de `g_hub`,
+      defines de plataforma do volk, contagem `m_aliveCount`) + colisões
+      de nomes X11 (`DestroyAll`, `Status`) descobertas ao integrar SDL3.
+- [x] Backend SDL3 da VPlatform: janela, eventos, input com códigos
+      lógicos próprios, resize, ciclo de vida, `VkSurfaceKHR` (ADR-0005).
+- [x] Swapchain completa: formatos/caps, FIFO/MAILBOX, imagens+views,
+      depth D32→D24, framebuffers, recriação em resize.
+- [x] Render pass + **2 pipelines** (sólido + linhas) com shaders GLSL→
+      SPIR-V embutidos (ADR-0007), iluminação lambert + rim.
+- [x] Geometria 3D real: cubo (24 vértices/normais/índices — testado
+      unitariamente), grelha 10×10, eixos XYZ — **nada de triângulo
+      solto apresentado como cubo**.
+- [x] Câmara orbital (órbita/pan/zoom/WASD) com projeção Vulkan correta
+      (Y-flip + depth 0..1, testada) e pitch limitado.
+- [x] Integração cena→renderer: `SceneRenderer` consume VObjects; GizmoLayer
+      (overlay) pronta para gizmos do editor.
+- [x] 2 frames in flight, sync fences/semáforos, shutdown idempotente
+      (double-free real apanhado e corrigido).
+- [x] Modo offscreen + readback: testes de renderização real sem display.
+- [x] Validado com ICD lavapipe/llvmpipe localmente (30 frames limpos em
+      janela X11 virtual) e 29 testes em 4 suítes (ASan incluído).
+- [x] CI com lavapipe+xvfb para validar Vulkan ponta a ponta.
 
 ## Marco 3 — Assets e cena persistente
 
 - [ ] VAssets: carregamento de `.vscene` (JSON legível) + cache.
 - [ ] Formato `.v3d` v1: header de metadados + blob binário (posições,
       normais, índices).
-- [ ] Meshes reais no VMeshRenderer; primeiro cubo de verdade.
+- [ ] Uniform buffers + descriptor sets (materiais dinâmicos, luzes).
+- [ ] Texturas/samplers; meshes externas no VMeshRenderer; GLTF/GLB.
 - [ ] Sandboxing de scripts (ambiente por script) + `VYGO.Input.*`.
 
 ## Marco 4 — Android

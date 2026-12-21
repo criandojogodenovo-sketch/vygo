@@ -269,8 +269,23 @@ struct Mat4
         return view;
     }
 
-    /// Perspetiva (vulkan: profundidade 0..1, clip -1..1 em Y).
+    /// Perspetiva (Vulkan: profundidade 0..1, Y invertida para clip-space).
+    /// Vulkan clip-space tem +Y para baixo; sem este flip a imagem fica de
+    /// cabeça para baixo relativamente à convenção OpenGL.
     [[nodiscard]] static Mat4 Perspective(f32 fovYRadians, f32 aspect, f32 zNear, f32 zFar)
+    {
+        const f32 tanHalf = std::tan(fovYRadians * 0.5f);
+        Mat4 r;
+        r.m[0][0] = 1.0f / (aspect * tanHalf);
+        r.m[1][1] = -1.0f / tanHalf; // flip Y (Vulkan)
+        r.m[2][2] = zFar / (zNear - zFar);
+        r.m[2][3] = -1.0f;
+        r.m[3][2] = -(zFar * zNear) / (zFar - zNear);
+        return r;
+    }
+
+    /// Perspetiva OpenGL (Y sem flip) — usada em testes e futuras ferramentas.
+    [[nodiscard]] static Mat4 PerspectiveGL(f32 fovYRadians, f32 aspect, f32 zNear, f32 zFar)
     {
         const f32 tanHalf = std::tan(fovYRadians * 0.5f);
         Mat4 r;

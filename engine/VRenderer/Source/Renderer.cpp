@@ -91,7 +91,8 @@ RendererState RendererContext::Initialize(const RendererDesc& desc)
 {
     Shutdown(); // começo limpo
     m_desc = desc;
-    g_hub  = nullptr; // preenchido por SetDiagnostics antes de Initialize em Runtime
+    // g_hub é injetado via SetDiagnostics() pelo Runtime ANTES de Initialize;
+    // nunca o limpamos aqui (2º renderer perdia o diagnóstico — bug M1).
 
     // ---- passo 1: loader --------------------------------------------------
     VkResult r = volkInitialize();
@@ -194,6 +195,21 @@ bool RendererContext::CreateInstance()
             debugUtils = true;
             break;
         }
+
+    // extensões pedidas pela plataforma (superfície) — validar disponibilidade
+    for (const char* req : m_desc.requiredInstanceExtensions)
+    {
+        const bool available = std::any_of(
+            exts.begin(), exts.end(),
+            [&](const VkExtensionProperties& e)
+            { return std::strcmp(e.extensionName, req) == 0; });
+        if (!available)
+        {
+            m_trace.notes.push_back(std::string("extensao de instancia indisponivel: ") + req);
+            continue; // não incluir; a criação da superfície falhará com diagnóstico claro
+        }
+        extensions.push_back(req);
+    }
 
     VkApplicationInfo app{};
     app.sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -319,16 +335,32 @@ bool RendererContext::CreateLogicalDevice()
     queueInfo.queueCount       = 1;
     queueInfo.pQueuePriorities = &priority;
 
-    // funcionalidades mínimas do Vulkan 1.3 (nenhuma exigida no marco 1)
+    // funcionalidades mínimas (nenhuma exigida no marco 2)
     VkPhysicalDeviceFeatures features{};
+
+    // swapchain é obrigatória para apresentar (marco 2) — verificar suporte
+    const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    u32 extCount = 0;
+    vkEnumerateDeviceExtensionProperties(m_physical.handle, nullptr, &extCount, nullptr);
+    std::vector<VkExtensionProperties> available(extCount);
+    if (extCount > 0)
+        vkEnumerateDeviceExtensionProperties(m_physical.handle, nullptr, &extCount, available.data());
+    bool hasSwapchain = false;
+    for (const auto& e : available)
+        if (std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) { hasSwapchain = true; break; }
+    if (!hasSwapchain)
+    {
+        m_trace.notes.push_back("dispositivo sem VK_KHR_swapchain — apresentacao indisponivel");
+        return false;
+    }
 
     VkDeviceCreateInfo ci{};
     ci.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     ci.queueCreateInfoCount    = 1;
     ci.pQueueCreateInfos       = &queueInfo;
     ci.pEnabledFeatures        = &features;
-    ci.enabledExtensionCount   = 0; // swapchain chega com a superfície (marco 2)
-    ci.ppEnabledExtensionNames = nullptr;
+    ci.enabledExtensionCount   = 1;
+    ci.ppEnabledExtensionNames = deviceExtensions;
 
     VkResult r = vkCreateDevice(m_physical.handle, &ci, nullptr, &m_device);
     if (r != VK_SUCCESS)

@@ -12,8 +12,11 @@
 #include "VDiagnostics/Diagnostics.hpp"
 #include "VPlatform/Platform.hpp"
 #include "VRenderer/Renderer.hpp"
+#include "VRenderer/RenderSystem.hpp"
+#include "VRenderer/SceneRenderer.hpp"
 #include "VScene/Scene.hpp"
 #include "VScript/ScriptRuntime.hpp"
+#include "VObjects/CameraController.hpp"
 
 #include <memory>
 #include <string>
@@ -74,7 +77,20 @@ public:
     [[nodiscard]] vd::DiagnosticsHub&      Diag()        { return *m_diag; }
     [[nodiscard]] vc::EventBus&            Events()      { return m_events; }
     [[nodiscard]] vc::Clock&               Clock()       { return m_clock; }
-    [[nodiscard]] const SubsystemStatus&   Status() const { return m_status; }
+    [[nodiscard]] const SubsystemStatus&   SubsystemState() const { return m_status; }
+
+    // ---- render (Marco 2) ----
+    /// RenderSystem (nulo se Vulkan indisponível).
+    [[nodiscard]] vr::RenderSystem*        Render()      { return m_renderSystem.get(); }
+    /// SceneRenderer: coleta itens da cena para o frame.
+    [[nodiscard]] vr::SceneRenderer*       SceneRenderer() { return m_sceneRenderer.get(); }
+    /// Câmara orbital do editor.
+    [[nodiscard]] vo::CameraController&    EditorCamera() { return m_editorCamera; }
+    /// Última contagem de draw calls (diagnóstico).
+    [[nodiscard]] u64 DrawCalls() const
+    {
+        return m_renderSystem ? m_renderSystem->Stats().drawCalls : 0;
+    }
 
     /// Relatório textual de estado (para arranque e testes).
     [[nodiscard]] std::string StatusReport() const;
@@ -82,6 +98,8 @@ public:
 private:
     void SetupDefaultScene();
     void StampDiagnostics();
+    void RenderOneFrame();
+    void PumpCameraInput();
 
     RuntimeDesc m_desc{};
     SubsystemStatus m_status{};
@@ -89,6 +107,9 @@ private:
     std::unique_ptr<vd::DiagnosticsHub> m_diag;
     std::unique_ptr<vp::IPlatform>      m_platform;
     std::unique_ptr<vr::RendererContext> m_renderer;
+    std::unique_ptr<vr::RenderSystem>   m_renderSystem;
+    std::unique_ptr<vr::SceneRenderer>  m_sceneRenderer;
+    vo::CameraController                m_editorCamera;
     std::unique_ptr<vs::SceneManager>   m_scene;
     std::unique_ptr<vscript::ScriptRuntime> m_scripts;
     vc::Clock   m_clock{0.1f};

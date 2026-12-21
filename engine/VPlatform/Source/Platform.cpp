@@ -3,6 +3,10 @@
 
 #include "VPlatform/Platform.hpp"
 
+#if defined(VYGO_PLATFORM_SDL3)
+#include "VPlatform/PlatformSDL3.hpp"
+#endif
+
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <chrono>
@@ -84,12 +88,12 @@ std::unique_ptr<IPlatform> CreateHeadlessPlatform()
 std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc, bool allowFallbackHeadless)
 {
 #if defined(VYGO_PLATFORM_SDL3)
-    extern std::unique_ptr<IPlatform> CreateSDL3Platform(); // definido quando o backend existir
     if (desc.wantWindow)
     {
         auto p = CreateSDL3Platform();
         if (p && p->Initialize(desc)) return p;
-        // falha registada pelo chamador (Runtime) via diagnóstico
+        // falha (sem display, etc.) registada via diagnóstico pelo backend
+        p.reset();
     }
 #else
     (void)desc;
