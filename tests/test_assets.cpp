@@ -48,7 +48,9 @@ bool HasVulkan()
     if (cached >= 0) return cached != 0;
     auto hub = vd::DiagnosticsHub::CreateDefault(false);
     vr::RendererContext probe;
-    cached = (probe.Initialize({}) == vr::RendererState::DeviceReady) ? 1 : 0;
+    const bool ok = probe.Initialize({}) == vr::RendererState::DeviceReady;
+    probe.Shutdown(); // nunca vazar um device só para sondar
+    cached = ok ? 1 : 0;
     return cached == 1;
 }
 
@@ -449,5 +451,7 @@ VTEST(asset_load_same_path_single_entry)
 
 int main()
 {
+    // line-buffered: output sobrevive a crashes (CI vê onde parou)
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     return vtest::RunAll("Assets");
 }

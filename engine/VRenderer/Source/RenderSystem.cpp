@@ -1488,7 +1488,9 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
         if (it.materialId < 0) continue;
         if (it.meshId < 0 || it.meshId >= static_cast<int>(m_meshes.size()))
             continue;
-        if (!m_meshIsPnu[it.meshId]) continue; // mesh PNC: outro pipeline
+        if (it.meshId >= static_cast<int>(m_meshIsPnu.size()) ||
+            !m_meshIsPnu[it.meshId])
+            continue; // mesh PNC ou tabela por cobrir: outro pipeline
 
         const GpuMaterial& mat = m_materials[it.materialId];
         if (!mat.valid) continue;
