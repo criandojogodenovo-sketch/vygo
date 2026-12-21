@@ -9,6 +9,10 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # os runners Ubuntu tem o SDK em /usr/local/lib/android/sdk, mas o
+      # cmdline-tools NAO fica no PATH; usamos o caminho absoluto abaixo.
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,14 +21,19 @@ jobs:
           java-version: '21'
       # 5B.3: o android-actions/setup-android@v3 chamava `sdkmanager tools`
       # (pacote legado 'tools', removido do repositório Android) e falhava com
-      # exit 1 antes do build. O runner Ubuntu já traz cmdline-tools no PATH e
-      # ANDROID_HOME; basta instalar os componentes necessários diretamente.
+      # exit 1. Sem esse action, o sdkmanager também não está no PATH; usar o
+      # binário pré-instalado no runner e instalar os componentes necessários.
       - name: SDK components
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" \
-                     "build-tools;34.0.0" "cmake;3.31.6" \
-                     "ndk;28.1.13356709" > /dev/null
-          yes | sdkmanager --licenses > /dev/null || true
+          SDKMGR=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          fi
+          echo "sdkmanager: $SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platform-tools" "platforms;android-34" \
+                    "build-tools;34.0.0" "cmake;3.31.6" \
+                    "ndk;28.1.13356709"
       - name: Gradle wrapper
         run: cd android && chmod +x gradlew
       - name: assembleDebug (APK real)
