@@ -48,7 +48,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL DebugCallback(
     return VK_FALSE; // nunca abortar a chamada Vulkan
 }
 
-bool HasExtension(const char* const* list, u32 count, const char* name)
+[[maybe_unused]] bool HasExtension(const char* const* list, u32 count, const char* name)
 {
     for (u32 i = 0; i < count; ++i)
         if (std::strcmp(list[i], name) == 0) return true;

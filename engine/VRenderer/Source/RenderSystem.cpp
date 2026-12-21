@@ -789,7 +789,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     {
         m_firstFrameLogged = true;
         RS_LOGI("VYGO_BOOT_012 primeiro command buffer submetido (frame=%u)",
-                m_stats.framesRendered + 1);
+                static_cast<unsigned>(m_stats.framesRendered + 1));
     }
 
     // offscreen: esperar e copiar para readback buffer
