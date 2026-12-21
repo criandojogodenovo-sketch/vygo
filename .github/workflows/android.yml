@@ -57,14 +57,13 @@ jobs:
               grep -q "NEEDED.*$NEED" /tmp/needed-$ABI.txt \
                 || { echo "FALTA DT_NEEDED $NEED em $ABI"; exit 1; }
             done
-            # Símbolos NDK fortes não podem ficar indefinidos no .so
-            if $NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
-                 | grep -Eq "__android_log_print|ANativeWindow_|AAssetManager_"; then
-              echo "Símbolos NDK indefinidos em $ABI (UnsatisfiedLinkError a caminho)"
-              $NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
-                | grep -E "__android_log_print|ANativeWindow_|AAssetManager_"
-              exit 1
-            fi
+            # Importações dinâmicas (U) de libs do sistema são normais: o
+            # que decide o load é a entrada NEEDED acima. Listamos só para
+            # diagnóstico; não se falha por símbolos importados com provider
+            # presente no DT_NEEDED.
+            NDK_IMPORTS=$($NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
+              | grep -Ec "__android_log_print|ANativeWindow_|AAssetManager_" || true)
+            echo "[$ABI] imports NDK esperados (U): $NDK_IMPORTS (provider no NEEDED)"
             $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
               | grep -q " T SDL_main"
             $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
