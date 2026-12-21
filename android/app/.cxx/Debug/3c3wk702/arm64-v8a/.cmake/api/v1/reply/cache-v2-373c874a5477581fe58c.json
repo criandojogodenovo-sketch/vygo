@@ -1623,10 +1623,10 @@
 			[
 				{
 					"name" : "HELPSTRING",
-					"value" : "The CMake toolchain file"
+					"value" : "No help, variable specified on the command line."
 				}
 			],
-			"type" : "FILEPATH",
+			"type" : "UNINITIALIZED",
 			"value" : "/home/z/android-ndk/android-ndk-r28b/build/cmake/android.toolchain.cmake"
 		},
 		{

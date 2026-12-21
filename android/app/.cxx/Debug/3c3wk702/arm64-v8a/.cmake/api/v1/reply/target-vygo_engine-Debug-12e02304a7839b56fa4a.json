@@ -37,13 +37,13 @@
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 76,
+				"line" : 73,
 				"parent" : 0
 			},
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 73,
+				"line" : 76,
 				"parent" : 0
 			},
 			{
@@ -111,7 +111,7 @@
 			"defines" : 
 			[
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"define" : "VK_USE_PLATFORM_ANDROID_KHR"
 				},
 				{
@@ -174,39 +174,39 @@
 					"path" : "/home/z/my-project/vygo/engine/VAssets/Include"
 				},
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"path" : "/home/z/my-project/vygo/third_party/lua54"
 				},
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"path" : "/home/z/my-project/vygo/third_party/volk"
 				},
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"path" : "/home/z/my-project/vygo/third_party/vulkan-headers/include"
 				},
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"path" : "/home/z/my-project/vygo/third_party"
 				},
 				{
-					"backtrace" : 3,
+					"backtrace" : 2,
 					"path" : "/home/z/my-project/vygo/third_party/cgltf"
 				},
 				{
-					"backtrace" : 2,
+					"backtrace" : 3,
 					"path" : "/home/z/my-project/vygo/third_party/imgui"
 				},
 				{
-					"backtrace" : 2,
+					"backtrace" : 3,
 					"path" : "/home/z/my-project/vygo/third_party/imgui/backends"
 				},
 				{
-					"backtrace" : 2,
+					"backtrace" : 3,
 					"path" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/include-revision"
 				},
 				{
-					"backtrace" : 2,
+					"backtrace" : 3,
 					"path" : "/home/z/my-project/vygo/third_party/sdl3/include"
 				}
 			],
@@ -215,7 +215,7 @@
 			{
 				"backtraces" : 
 				[
-					2
+					3
 				],
 				"standard" : "20"
 			},
@@ -260,19 +260,19 @@
 	[
 		{
 			"backtrace" : 2,
-			"id" : "SDL3-static::@b80704b6409d5d7a043a"
-		},
-		{
-			"backtrace" : 3,
-			"id" : "volk::@037116246cbfaaeb5504"
-		},
-		{
-			"backtrace" : 3,
 			"id" : "lua54::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
+			"id" : "volk::@037116246cbfaaeb5504"
+		},
+		{
+			"backtrace" : 3,
 			"id" : "imgui::@037116246cbfaaeb5504"
+		},
+		{
+			"backtrace" : 3,
+			"id" : "SDL3-static::@b80704b6409d5d7a043a"
 		}
 	],
 	"id" : "vygo_engine::@4088515cb4035b412499",

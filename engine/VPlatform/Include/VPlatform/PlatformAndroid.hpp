@@ -39,4 +39,15 @@ public:
 [[nodiscard]] std::string AndroidFilesDir();      // getExternalFilesDir
 [[nodiscard]] std::string AndroidSavedTree();     // árvore SAF (URI)
 
+/// Abre o diálogo SAF (escolha da pasta de projetos). Desktop: no-op.
+void AndroidPickProjectsFolder();
+
+// ---- SAF (5B FASE 4): escrever/ler na árvore escolhida pelo utilizador
+/// Escreve content em relPath na árvore SAF (cria diretórios).
+/// Desktop: sempre false (não existe árvore SAF).
+[[nodiscard]] bool AndroidSafWrite(const std::string& relPath,
+                                   const std::string& content);
+/// Lê relPath da árvore SAF ("" se ausente). Desktop: "".
+[[nodiscard]] std::string AndroidSafRead(const std::string& relPath);
+
 } // namespace vygo::vp

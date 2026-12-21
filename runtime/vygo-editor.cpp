@@ -254,8 +254,15 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     desc.platform.appName     = "VYGO Editor";
     desc.platform.windowTitle = "VYGO Engine — Editor 3D";
     desc.platform.wantWindow  = true;
+#if defined(VYGO_ANDROID)
+    // Android: a SDL usa as dimensões da janela nativa; estes são só
+    // defaults se nada existir (landscape)
+    desc.platform.windowWidth  = 1280;
+    desc.platform.windowHeight = 720;
+#else
     desc.platform.windowWidth  = 1560;
     desc.platform.windowHeight = 860;
+#endif
     desc.renderer.appName      = "VYGO Editor";
     desc.maxFrames = frames;
 
@@ -280,6 +287,11 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     // ---- editor core + UI
     g_app.editor.BindScene(&runtime.Scene());
     g_app.ui.Bind(&g_app.editor, &runtime.Scene());
+#if defined(VYGO_ANDROID)
+    // 5B: modo touch — gizmos 1.8x, alvos maiores, sem dependência de rato
+    g_app.editor.SetTouchMode(true);
+    g_app.editor.SnapMut().positionStep = 0.25f; // dedos > precisão
+#endif
 
     // ---- projeto: abre ou cria (default ./VYGOProject)
     if (projectDir.empty()) projectDir = "VYGOProject";

@@ -27,6 +27,9 @@ bool AndroidBridge::OnAndroidBuild()
 #if !defined(__ANDROID__)
 std::string AndroidFilesDir() { return {}; }
 std::string AndroidSavedTree() { return {}; }
+bool AndroidSafWrite(const std::string&, const std::string&) { return false; }
+std::string AndroidSafRead(const std::string&) { return {}; }
+void AndroidPickProjectsFolder() {}
 #endif
 
 } // namespace vygo::vp

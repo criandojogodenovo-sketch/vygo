@@ -41,7 +41,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/CMakeFiles/3.31.6/CMakeSystem.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/CMakeFiles/3.31.6/CMakeSystem.cmake"
 		},
 		{
 			"isExternal" : true,
@@ -342,7 +342,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/CMakeFiles/3.31.6/CMakeCCompiler.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/CMakeFiles/3.31.6/CMakeCCompiler.cmake"
 		},
 		{
 			"isCMake" : true,
@@ -601,7 +601,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
 		},
 		{
 			"isCMake" : true,
@@ -757,7 +757,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/CMakeFiles/3.31.6/CMakeCCompiler.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/CMakeFiles/3.31.6/CMakeCCompiler.cmake"
 		},
 		{
 			"isCMake" : true,
@@ -916,7 +916,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
 		},
 		{
 			"isCMake" : true,
@@ -1208,7 +1208,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/CMakeFiles/git-data/grabRef.cmake"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/third_party/sdl3/CMakeFiles/git-data/grabRef.cmake"
 		},
 		{
 			"path" : ".git/refs/heads/main"
@@ -1236,7 +1236,7 @@
 		},
 		{
 			"isGenerated" : true,
-			"path" : "android/app/.cxx/Debug/3c3wk702/arm64-v8a/third_party/sdl3/CMakeFiles/SDL_build_config.h.intermediate"
+			"path" : "android/app/.cxx/Debug/3c3wk702/x86_64/third_party/sdl3/CMakeFiles/SDL_build_config.h.intermediate"
 		},
 		{
 			"path" : "engine/CMakeLists.txt"
@@ -1248,7 +1248,7 @@
 	"kind" : "cmakeFiles",
 	"paths" : 
 	{
-		"build" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a",
+		"build" : "/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64",
 		"source" : "/home/z/my-project/vygo"
 	},
 	"version" : 

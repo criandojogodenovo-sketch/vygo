@@ -4,6 +4,7 @@
 // API do Editor (core), que valida tudo.
 
 #include "VEditor/EditorUI.hpp"
+#include "VPlatform/PlatformAndroid.hpp"
 
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
@@ -224,6 +225,13 @@ void EditorUI::DrawToolbar()
     ImGui::SameLine();
     if (ImGui::Button(m_ui.showConsole ? "Consola [x]" : "Consola [ ]"))
         m_ui.showConsole = !m_ui.showConsole;
+#if defined(VYGO_PLATFORM_SDL3) && !defined(VYGO_DESKTOP_ONLY)
+    // 5B FASE 4: projetos na árvore SAF escolhida pelo utilizador
+    // (no desktop é no-op transparente; em Android abre o diálogo)
+    ImGui::SameLine();
+    if (ImGui::Button("Pasta SAF…"))
+        vygo::vp::AndroidPickProjectsFolder();
+#endif
 
     // estado à direita
     char info[64];

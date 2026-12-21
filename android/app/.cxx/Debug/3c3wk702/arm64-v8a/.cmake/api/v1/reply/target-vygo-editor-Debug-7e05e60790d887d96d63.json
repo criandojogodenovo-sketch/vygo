@@ -10,7 +10,7 @@
 	{
 		"commands" : 
 		[
-			"add_executable",
+			"add_library",
 			"target_link_libraries",
 			"sdl_generic_link_dependency",
 			"sdl_link_dependency",
@@ -35,13 +35,13 @@
 			{
 				"command" : 0,
 				"file" : 0,
-				"line" : 25,
+				"line" : 28,
 				"parent" : 0
 			},
 			{
 				"command" : 1,
 				"file" : 0,
-				"line" : 26,
+				"line" : 32,
 				"parent" : 0
 			},
 			{
@@ -134,13 +134,13 @@
 			{
 				"command" : 5,
 				"file" : 0,
-				"line" : 40,
+				"line" : 46,
 				"parent" : 0
 			},
 			{
 				"command" : 5,
 				"file" : 0,
-				"line" : 28,
+				"line" : 34,
 				"parent" : 0
 			},
 			{
@@ -152,7 +152,7 @@
 			{
 				"command" : 7,
 				"file" : 0,
-				"line" : 38,
+				"line" : 44,
 				"parent" : 0
 			}
 		]
@@ -163,7 +163,7 @@
 			"compileCommandFragments" : 
 			[
 				{
-					"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -std=c++20 -fPIE"
+					"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -std=c++20 -fPIC"
 				},
 				{
 					"backtrace" : 18,
@@ -207,6 +207,9 @@
 				{
 					"backtrace" : 2,
 					"define" : "VYGO_WITH_EDITOR=1"
+				},
+				{
+					"define" : "vygo_editor_EXPORTS"
 				}
 			],
 			"includes" : 
@@ -312,11 +315,7 @@
 	[
 		{
 			"backtrace" : 2,
-			"id" : "SDL3-static::@b80704b6409d5d7a043a"
-		},
-		{
-			"backtrace" : 2,
-			"id" : "vygo_engine::@4088515cb4035b412499"
+			"id" : "lua54::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
@@ -324,11 +323,15 @@
 		},
 		{
 			"backtrace" : 2,
-			"id" : "lua54::@037116246cbfaaeb5504"
+			"id" : "imgui::@037116246cbfaaeb5504"
 		},
 		{
 			"backtrace" : 2,
-			"id" : "imgui::@037116246cbfaaeb5504"
+			"id" : "SDL3-static::@b80704b6409d5d7a043a"
+		},
+		{
+			"backtrace" : 2,
+			"id" : "vygo_engine::@4088515cb4035b412499"
 		}
 	],
 	"id" : "vygo-editor::@dcf6d6b3a78d87189fa9",
@@ -336,10 +339,6 @@
 	{
 		"commandFragments" : 
 		[
-			{
-				"fragment" : "-g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info",
-				"role" : "flags"
-			},
 			{
 				"fragment" : "-Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments",
 				"role" : "flags"
@@ -443,5 +442,5 @@
 			"sourceGroupIndex" : 0
 		}
 	],
-	"type" : "EXECUTABLE"
+	"type" : "SHARED_LIBRARY"
 }

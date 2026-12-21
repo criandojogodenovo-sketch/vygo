@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.provider.DocumentsContract;
+import androidx.documentfile.provider.DocumentFile;
 import org.libsdl.app.SDLActivity;
 
 /**
@@ -74,6 +75,77 @@ public class MainActivity extends SDLActivity {
             // API pública da SDLActivity (JNI nativo incluído na SDL)
             org.libsdl.app.SDLActivity.showTextInput(0, x, y, w, h);
         });
+    }
+
+    // ---------------------------------------------- SAF (DocumentFile)
+
+    /** Última árvore SAF (String URI); "" se o utilizador ainda não escolheu. */
+    private Uri treeUri() {
+        String saved = getSavedProjectsTree();
+        if (saved == null || saved.isEmpty()) return null;
+        try { return Uri.parse(saved); } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Escreve um ficheiro na árvore SAF (cria diretórios do caminho se
+     * faltarem). Chamado do nativo (vygo_android_jni.cpp).
+     */
+    public boolean safWrite(String relPath, String content) {
+        Uri tree = treeUri();
+        if (tree == null) return false;
+        try {
+            DocumentFile dir = DocumentFile.fromTreeUri(this, tree);
+            if (dir == null) return false;
+            // criar subdiretórios
+            String[] parts = relPath.split("/");
+            for (int i = 0; i < parts.length - 1; i++) {
+                if (parts[i].isEmpty()) continue;
+                DocumentFile sub = dir.findFile(parts[i]);
+                dir = (sub != null) ? sub : dir.createDirectory(parts[i]);
+                if (dir == null) return false;
+            }
+            String name = parts[parts.length - 1];
+            DocumentFile f = dir.findFile(name);
+            if (f == null) f = dir.createFile("text/plain", name);
+            if (f == null) return false;
+            java.io.OutputStream os = getContentResolver()
+                .openOutputStream(f.getUri(), "w");
+            if (os == null) return false;
+            os.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            os.close();
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("VYGO", "safWrite falhou: " + e);
+            return false;
+        }
+    }
+
+    /** Lê um ficheiro da árvore SAF; "" se ausente/erro. */
+    public String safRead(String relPath) {
+        Uri tree = treeUri();
+        if (tree == null) return "";
+        try {
+            DocumentFile dir = DocumentFile.fromTreeUri(this, tree);
+            if (dir == null) return "";
+            String[] parts = relPath.split("/");
+            for (int i = 0; i < parts.length - 1; i++) {
+                if (parts[i].isEmpty()) continue;
+                dir = dir.findFile(parts[i]);
+                if (dir == null) return "";
+            }
+            DocumentFile f = dir.findFile(parts[parts.length - 1]);
+            if (f == null) return "";
+            java.io.InputStream is = getContentResolver().openInputStream(f.getUri());
+            if (is == null) return "";
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            is.close();
+            return bos.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     // ------------------------------------------------------------- JNI

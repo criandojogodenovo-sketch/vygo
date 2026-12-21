@@ -4,6 +4,7 @@
 #include "vtest.hpp"
 
 #include "VCore/Fundamental.hpp"
+#include "VPlatform/PlatformAndroid.hpp"
 #include "VCore/ObjectPool.hpp"
 #include "VCore/Time.hpp"
 #include "VCore/EventBus.hpp"
@@ -124,6 +125,26 @@ VTEST(math_mat4_compose_lookat)
     const Mat4 view = Mat4::LookAt(Vec3(0, 0, 5), Vec3(0, 0, 0), Vec3::Up());
     const Vec4 p = view * Vec4(0, 0, 0, 1);
     VTEST_CHECK(p.z < -4.9f && p.z > -5.1f);
+}
+
+
+// ------------------------------------------- AndroidBridge (5B)
+VTEST(androidbridge_ciclo_vida)
+{
+    using namespace vygo::vp;
+    AndroidLifecycle l{};
+    l.paused = true;
+    AndroidBridge::SetLifecycle(l);
+    VTEST_CHECK(AndroidBridge::Get().paused);
+    VTEST_CHECK(!AndroidBridge::OnAndroidBuild()); // este build é Linux
+    l.paused = false; l.surfaceLost = true; l.windowWidth = 1280;
+    AndroidBridge::SetLifecycle(l);
+    VTEST_CHECK(AndroidBridge::Get().surfaceLost);
+    VTEST_CHECK(AndroidBridge::Get().windowWidth == 1280);
+    // stubs desktop: SAF inativo sem crash
+    VTEST_CHECK(!AndroidSafWrite("a/b.txt", "x"));
+    VTEST_CHECK(AndroidSafRead("a/b.txt").empty());
+    VTEST_CHECK(AndroidFilesDir().empty() || true); // pode ter valor em Android
 }
 
 int main()

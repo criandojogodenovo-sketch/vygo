@@ -2,28 +2,68 @@ C/C++ Structured Log*
 (
 &/home/z/my-project/vygo/CMakeLists.txtC
 A
-?com.android.build.gradle.internal.cxx.io.EncodedFileFingerPrint	 æû√©4† –ŒŸß©4b
+?com.android.build.gradle.internal.cxx.io.EncodedFileFingerPrint	Ø‰Ÿ√©4† –ŒŸß©4b
 `
-^/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/additional_project_files.txt	 æû√©4ú ºû√©4_
+^/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/additional_project_files.txt	Ø‰Ÿ√©4ú ƒ°´√©4_
 ]
-[/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/android_gradle_build.json	Àæû√©4™& ˜ºû√©4d
+[/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/android_gradle_build.json	∞‰Ÿ√©4™& «°´√©4d
 b
-`/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/android_gradle_build_mini.json	Àæû√©4§" ≤æû√©4Q
+`/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/android_gradle_build_mini.json	∞‰Ÿ√©4§" ◊¢´√©4Q
 O
-M/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build.ninja	Àæû√©4ã‡% µºû√©4U
+M/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build.ninja	∞‰Ÿ√©4í¡" ˇ†´√©4U
 S
-Q/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build.ninja.txt	Àæû√©4Z
+Q/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build.ninja.txt	∞‰Ÿ√©4Z
 X
-V/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build_file_index.txt	Àæû√©4á
+V/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/build_file_index.txt	∞‰Ÿ√©4á
  ¥æû√©4[
 Y
-W/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/compile_commands.json	Àæû√©4	„˘ ¥ºû√©4_
+W/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/compile_commands.json	∞‰Ÿ√©4	è˙ ˇ†´√©4_
 ]
-[/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/compile_commands.json.bin	Àæû√©4
-˜ã ¥ºû√©4e
+[/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/compile_commands.json.bin	∞‰Ÿ√©4
+îå ˇ†´√©4e
 c
-a/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/metadata_generation_command.txt	Àæû√©4˚ ¥æû√©4X
+a/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/metadata_generation_command.txt	∞‰Ÿ√©4˚ ¥æû√©4X
 V
-T/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/prefab_config.json	Àæû√©4( ¥æû√©4]
+T/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/prefab_config.json	∞‰Ÿ√©4( ¥æû√©4]
 [
-Y/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/symbol_folder_index.txt	Àæû√©4X ¥æû√©4
+Y/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/arm64-v8a/symbol_folder_index.txt	∞‰Ÿ√©4X ¥æû√©41
+/
+-/home/z/my-project/vygo/engine/CMakeLists.txt	∞‰Ÿ√©4Ω ‘Ä¡©42
+0
+./home/z/my-project/vygo/runtime/CMakeLists.txt	∞‰Ÿ√©4á È˝£√©46
+4
+2/home/z/my-project/vygo/third_party/CMakeLists.txt	∞‰Ÿ√©4π/ ∞›÷¿©4;
+9
+7/home/z/my-project/vygo/third_party/sdl3/CMakeLists.txt	∞‰Ÿ√©4ûÉ Õ›÷¿©4A
+?
+=/home/z/my-project/vygo/third_party/sdl3/cmake/3rdparty.cmake	∞‰Ÿ√©4Å ‘›÷¿©4R
+P
+N/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake	±‰Ÿ√©4∞J ’›÷¿©4U
+S
+Q/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake.in	±‰Ÿ√©4 
+ ’›÷¿©4O
+M
+K/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedEmscriptenCache.cmake	±‰Ÿ√©4÷ã ’›÷¿©4I
+G
+E/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedMSVCCache.cmake	±‰Ÿ√©4Ëà ’›÷¿©4F
+D
+B/home/z/my-project/vygo/third_party/sdl3/cmake/SDL3Config.cmake.in	±‰Ÿ√©4ÿ ’›÷¿©4?
+=
+;/home/z/my-project/vygo/third_party/sdl3/cmake/macros.cmake	±‰Ÿ√©4€x ’›÷¿©4B
+@
+>/home/z/my-project/vygo/third_party/sdl3/cmake/sdlchecks.cmake	±‰Ÿ√©4ä‰ ÷›÷¿©4E
+C
+A/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcompilers.cmake	±‰Ÿ√©4ó1 ÷›÷¿©4?
+=
+;/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcpu.cmake	±‰Ÿ√©4º( ÷›÷¿©4D
+B
+@/home/z/my-project/vygo/third_party/sdl3/cmake/sdlmanpages.cmake	±‰Ÿ√©4ó ÷›÷¿©4D
+B
+@/home/z/my-project/vygo/third_party/sdl3/cmake/sdlplatform.cmake	±‰Ÿ√©4† ÷›÷¿©4C
+A
+?/home/z/my-project/vygo/third_party/sdl3/cmake/sdltargets.cmake	±‰Ÿ√©4ïÖ ÷›÷¿©4Z
+X
+V/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_build_config.h.cmake	±‰Ÿ√©4àå Á›÷¿©4V
+T
+R/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_revision.h.cmake	±‰Ÿ√©4 Ö
+ Á›÷¿©4
