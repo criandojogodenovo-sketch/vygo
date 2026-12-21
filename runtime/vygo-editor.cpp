@@ -249,12 +249,7 @@ bool SaveScreenshot(const std::string& path)
 // uma SDL_ShowSimpleMessageBox com o diagnóstico em vez de fechar a seco.
 namespace
 {
-std::string VYGOFormatStage(const char* fmt, va_list ap)
-{
-    char buf[2048];
-    std::vsnprintf(buf, sizeof(buf), fmt, ap);
-    return buf;
-}
+void VYGOStageEmit(const std::string& line);
 
 #if defined(VYGO_ANDROID)
 void VYGOStageEmit(const std::string& line)
@@ -302,14 +297,19 @@ std::string VYGODiagSummary(vrt::Runtime& rt)
     return rt.StatusReport();
 }
 #endif
+
+void VYGOStagePrint(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    char buf[2048];
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    VYGOStageEmit(std::string(buf));
+}
 } // namespace
 
-#define VYGO_STAGE(msg, ...) do { \
-    va_list _vygoAp; va_start(_vygoAp, msg); \
-    const std::string _vygoLine = VYGOFormatStage((msg), _vygoAp); \
-    va_end(_vygoAp); \
-    VYGOStageEmit(_vygoLine); \
-} while (0)
+#define VYGO_STAGE(msg, ...) VYGOStagePrint((msg), ##__VA_ARGS__)
 
 // --------------------------------------------------------------------- main
 
