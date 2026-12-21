@@ -1,4 +1,4 @@
-# Marco 5B.6 — Relatório técnico Runtime/SVulkan Android (RMX3624)
+# Marco 5B.6 — Relatório técnico Runtime/Vulkan Android (RMX3624)
 
 - Data: 2026-12-21 (UTC)
 - Repositório: `https://github.com/criandojogodenovo-sketch/vygo.git`
