@@ -95,3 +95,26 @@ centro, 5 frames estáveis).
   marco do editor).
 - Backend Android (ANativeActivity) — Marco 4; a interface
   `IPlatform`/`ISDL3Surface` já isola o que é preciso.
+
+
+## Pipeline PBR (Marco 4)
+
+Paralelo ao pipeline clássico (aditivo — zero regressão):
+
+- **`VertexPNU`** (32B): pos+normal+uv — usado por assets importados.
+- **Shaders `pbr.vert/frag`** (GLSL→SPIR-V embutidos): Cook-Torrance
+  GGX, metallic-roughness; luz direcional fixa; tonemap Reinhard.
+- **Materiais**: `GpuMaterial` (fatores + 4 slots de textura) → UBO
+  48B (binding 0) + combined image samplers (bindings 1-4) num
+  descriptor set por material; `CreateMaterial/UpdateMaterialFactors/
+  RebindMaterial/DestroyMaterial`.
+- **`TexturePool`**: uploads RGBA8 → staging → image GPU (device-local
+  com fallback host-visible); dedupe por nome; samplers partilhados;
+  RAII (libertar ANTES do device — ordem no Runtime::Shutdown).
+- **`RenderItem`** estendido: `materialId` (>=0 → PBR),
+  `submeshBaseIndex/submeshIndexCount` (draws por submesh com material).
+- **`RenderFrame(items, viewProj, textures)`**: DrawPbrItems após os
+  draws clássicos, mesmo render pass; overlay ImGui no fim.
+
+Degradação: sem pipeline PBR (ex.: dispositivo sem features), assets
+não renderizam mas nada crasha (`Renderer/40` warning).

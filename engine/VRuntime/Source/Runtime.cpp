@@ -276,9 +276,10 @@ void Runtime::Shutdown()
 
     m_events.Publish({vc::EventType::EngineShutdown});
 
-    // ordem inversa: render → scripts → cena → renderer → plataforma → diagnóstico
-    if (m_renderSystem) { m_renderSystem->Shutdown(); m_renderSystem.reset(); }
+    // ordem inversa: texturas da cena (SceneRenderer) ANTES do device;
+    // depois render → scripts → cena → renderer → plataforma → diagnóstico
     m_sceneRenderer.reset();
+    if (m_renderSystem) { m_renderSystem->Shutdown(); m_renderSystem.reset(); }
     if (m_scripts) { m_scripts->Shutdown(); m_scripts.reset(); }
     if (m_scene)   { m_scene->Clear(); m_scene.reset(); }
     if (m_renderer){ m_renderer->Shutdown(); m_renderer.reset(); }
@@ -341,7 +342,7 @@ void Runtime::RenderOneFrame()
         m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
         m_editorCamera.ViewMatrix();
 
-    m_renderSystem->RenderFrame(items, viewProj);
+    m_renderSystem->RenderFrame(items, viewProj, &m_sceneRenderer->textures);
     m_sceneRenderer->gizmos.Clear();
 }
 

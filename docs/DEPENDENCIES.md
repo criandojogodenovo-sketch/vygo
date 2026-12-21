@@ -11,6 +11,8 @@ reproduzível sem gestor de pacotes e funciona offline após o clone.
 | SDL3 | 3.2.20 | Zlib | Janela/input/eventos desktop | Suporte Vulkan first-class (`SDL_Vulkan_CreateSurface`); mantida ativamente; uma camada para Win+Linux (ADR-0002/0005) |
 | Dear ImGui | 1.92.5 | MIT | UI do editor | Padrão de facto para ferramentas de engines; backends SDL3+Vulkan oficiais; tema VYGO aplicado. Apenas no editor — `VYGO_BUILD_EDITOR=OFF` remove-a do build de jogo (ADR-0008) |
 | nlohmann/json | 3.11.3 | MIT | Serialização `.vscene`/`project.vygo` | Header único, zero deps, multiplataforma (NDK/MSVC/GCC), erros com posição do byte (ADR-0009) |
+| cgltf | 1.14 | MIT | Parser GLTF 2.0/GLB | C99 single-header; compila em qualquer toolchain (NDK incl.); validação própria; accessors tipados (ADR-0011) |
+| stb_image | 2.30 | Domínio público / MIT | Descodificação de texturas | Header único; formatos comuns (PNG/JPG/TGA); zero deps; usado apenas com validação de tamanho |
 
 ## Avaliadas e rejeitadas (por agora)
 

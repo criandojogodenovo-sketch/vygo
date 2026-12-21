@@ -19,6 +19,8 @@
 namespace vygo::vr
 {
 
+class TexturePool;
+
 class IPlatformSurface
 {
 public:
@@ -36,6 +38,10 @@ struct RenderItem
     vc::math::Vec3 color;      // tint (aplicado à cor do vértice no futuro)
     u32            meshId;     // id do mesh registado
     bool           isLine;     // usa pipeline de linhas (grelha/eixos/gizmos)
+    // ---- PBR (M4): se materialId >= 0, usa pipeline PBR + material
+    i32            materialId = -1; // -1 = pipeline clássico
+    u32            submeshBaseIndex = 0; // primeiro índice (offset no draw)
+    u32            submeshIndexCount = 0; // 0 = todo o mesh
 };
 
 /// Push constants (128 bytes máx; 2 matrizes = 128 exatos).
@@ -110,9 +116,60 @@ public:
     /// Remove mesh de GPU.
     void DestroyMesh(int meshId);
 
+    // ------------------------------------------------------- PBR (M4)
+    /// Upload de mesh PBR (VertexPNU). ID partilha o espaço do UploadMesh.
+    [[nodiscard]] int UploadMeshPNU(const MeshPNU& mesh,
+                                     const std::string& name);
+
+    /// Material PBR: fatores + texturas por índice num TexturePool externo.
+    /// O RenderSystem não é dono das texturas — recebe as views no bind
+    /// (GetMaterialDescriptor). O pool é passado em CreateMaterial.
+    struct GpuMaterial
+    {
+        vc::math::Vec4 baseColor{1, 1, 1, 1};
+        vc::math::Vec3 emissive{0, 0, 0};
+        f32 metallic = 1.0f;
+        f32 roughness = 1.0f;
+        i32 texBaseColor = -1;  // índices no TexturePool
+        i32 texNormal = -1;
+        i32 texMetalRough = -1;
+        i32 texEmissive = -1;
+        bool doubleSided = false;
+
+        // preenchido pelo RenderSystem
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        VkBuffer ubo = VK_NULL_HANDLE;
+        VkDeviceMemory uboMemory = VK_NULL_HANDLE;
+        bool valid = false;
+    };
+
+    /// Cria material (texturas já no pool). Devolve índice ou -1.
+    /// Reescreve o descriptor set com as views atuais do pool.
+    [[nodiscard]] int CreateMaterial(const GpuMaterial& desc,
+                                     const TexturePool* textures,
+                                     const std::string& debugName);
+
+    /// Re-bind de um material existente (após reimport de textura).
+    bool RebindMaterial(int id, const TexturePool* textures);
+
+    /// Atualiza fatores do material e reescreve o UBO (edição viva no editor).
+    bool UpdateMaterialFactors(int id, vc::math::Vec4 baseColor,
+                               vc::math::Vec3 emissive, f32 metallic,
+                               f32 roughness);
+
+    /// Acesso a material (Inspector).
+    [[nodiscard]] const GpuMaterial& GetMaterial(int id) const;
+
+    /// Invalida material (liberta UBO; set devolvido ao pool).
+    void DestroyMaterial(int id);
+
+    [[nodiscard]] bool PbrReady() const { return m_pbrPipeline != VK_NULL_HANDLE; }
+
     /// Renderiza um frame com os itens dados. Câmaras passam viewProj pronta.
+    /// textures: pool para os draws PBR (pode ser nullptr → PBR indisponível).
     FrameResult RenderFrame(const std::vector<RenderItem>& items,
-                            const vc::math::Mat4& viewProj);
+                            const vc::math::Mat4& viewProj,
+                            const TexturePool* textures = nullptr);
 
     /// Notifica resize (próximo frame recria a swapchain).
     void NotifyResize(u32 width, u32 height)
@@ -169,6 +226,18 @@ public:
     /// Copia a imagem atual da swapchain para RAM (RGBA8) — screenshots
     /// da janela real do editor. Devolve vazio se indisponível.
     [[nodiscard]] std::vector<u8> ReadbackSwapchainPixels();
+
+    // ------------------------------------------- comandos one-shot (M4)
+    /// Begin de um command buffer one-shot (pool de readback).
+    /// Devolve VK_NULL_HANDLE se indisponível; terminar com
+    /// EndOneTimeCommands (submit + espera internos).
+    [[nodiscard]] VkCommandBuffer BeginOneTimeCommands();
+    void EndOneTimeCommands(VkCommandBuffer cmd);
+
+    [[nodiscard]] VkPhysicalDevice PhysicalDeviceVk() const
+    {
+        return m_ctx ? m_ctx->PhysicalDevice().handle : VK_NULL_HANDLE;
+    }
 
 private:
     bool CreateRenderPass();
@@ -228,6 +297,32 @@ private:
     void* m_overlayUser = nullptr;
     void (*m_overlayFn)(void*, VkCommandBuffer) = nullptr;
     u32 m_currentImageIndex = 0;
+
+    // ------------------------------------------------------- PBR (M4)
+    bool CreatePbrPipeline();
+    int  UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& name);
+    void WriteMaterialUbo(GpuMaterial& m);
+    bool WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* pool);
+    void DrawPbrItems(VkCommandBuffer cmd, const std::vector<RenderItem>& items,
+                      const vc::math::Mat4& viewProj, const TexturePool* textures);
+    void ShutdownPbr();
+
+    VkPipelineLayout m_pbrLayout = VK_NULL_HANDLE;
+    VkPipeline       m_pbrPipeline = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_pbrSetLayout = VK_NULL_HANDLE;
+    VkDescriptorPool      m_pbrDescriptorPool = VK_NULL_HANDLE;
+    VkSampler             m_pbrSampler = VK_NULL_HANDLE;
+
+    std::vector<GpuMaterial> m_materials;
+    std::vector<i32>         m_materialFree; // ids reutilizáveis
+
+    // info por meshId: se o mesh é PNU (true) ou PNC (false)
+    std::vector<bool> m_meshIsPnu;
+
+    // pool de texturas ativo no frame (para o draw PBR)
+    const TexturePool* m_frameTextures = nullptr;
+
+    friend class TexturePool;
 };
 
 } // namespace vygo::vr

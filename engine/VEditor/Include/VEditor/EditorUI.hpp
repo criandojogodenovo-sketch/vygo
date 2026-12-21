@@ -8,10 +8,13 @@
 
 #include "VEditor/Editor.hpp"
 
+#include <memory>
 #include <string>
 
 namespace vygo::vs { class SceneManager; }
 namespace vygo::vo { class VObject; }
+namespace vygo::va { class AssetManager; struct ImportedModel; }
+namespace vygo::vr { class SceneRenderer; }
 
 namespace vygo::ved
 {
@@ -27,6 +30,7 @@ struct EditorUIState
 {
     bool  showHierarchy = true;
     bool  showInspector = true;
+    bool  showAssets = true;
     bool  showAddComponent = false;
     bool  showConsole = false;
     char  addComponentFilter[128] = {};
@@ -49,6 +53,22 @@ public:
         m_scene = scene;
     }
 
+    /// Liga o gestor de assets (M4): painel de assets + import + materiais.
+    void BindAssets(va::AssetManager* assets, vr::SceneRenderer* renderer)
+    {
+        m_assets = assets;
+        m_sceneRenderer = renderer;
+    }
+
+    /// Callback: o utilizador pediu importação (path relativo ao projeto).
+    /// Implementado pela app (mostra file dialog ou importa de pasta).
+    using ImportFn = bool (*)(void* user, const std::string& path);
+    void SetImportCallback(void* user, ImportFn fn)
+    {
+        m_importUser = user;
+        m_importFn = fn;
+    }
+
     /// Atualiza layout por tamanho de janela (compacto < 1100px de largura).
     void UpdateLayout(u32 viewportWidth)
     {
@@ -56,23 +76,39 @@ public:
                                              : EditorLayout::Desktop;
     }
 
-    /// Desenha tudo: toolbar, hierarquia, inspector, overlays.
+    /// Desenha tudo: toolbar, hierarquia, inspector, assets, overlays.
     void Draw();
 
     [[nodiscard]] EditorUIState& UIState() { return m_ui; }
+
+    /// Instância de um asset na cena (chamado pelo drop na hierarquia/
+    /// viewport): cria VObjects por node do modelo com VMeshRenderer.
+    /// Devolve o ID do objeto raiz criado (ou inválido).
+    [[nodiscard]] static vc::ObjectId InstantiateModelToScene(
+        vs::SceneManager* scene, Editor* editor,
+        const std::shared_ptr<va::ImportedModel>& model,
+        const std::string& assetPath);
 
 private:
     void DrawToolbar();
     void DrawHierarchy();
     void DrawInspector();
     void DrawAddComponentPopup();
+    void DrawAssetBrowser();
+    void DrawAssetNodeInHierarchy(vo::VObject* obj, int depth);
     void DrawObjectNode(vo::VObject* obj, int depth);
     void DrawTransformEditor(vo::VObject* obj);
     void DrawComponentList(vo::VObject* obj);
+    void DrawMaterialSection(vo::VObject* obj);
 
     Editor* m_editor = nullptr;
     vs::SceneManager* m_scene = nullptr;
+    va::AssetManager* m_assets = nullptr;
+    vr::SceneRenderer* m_sceneRenderer = nullptr;
+    void* m_importUser = nullptr;
+    ImportFn m_importFn = nullptr;
     EditorUIState m_ui{};
+    char m_importPath[512] = "Assets/Imported/duas_caixas.glb";
 };
 
 } // namespace vygo::ved

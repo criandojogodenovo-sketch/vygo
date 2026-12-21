@@ -35,6 +35,8 @@ compile basic.vert BasicVert
 compile basic.frag BasicFrag
 compile line.vert  LineVert
 compile line.frag  LineFrag
+compile pbr.vert   PbrVert
+compile pbr.frag   PbrFrag
 
 echo "shaders compilados para $OUT_DIR:"
 ls -la "$OUT_DIR"

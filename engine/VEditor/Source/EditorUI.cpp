@@ -7,6 +7,10 @@
 
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
+#include "VAssets/AssetManager.hpp"
+#include "VAssets/AssetPath.hpp"
+#include "VRenderer/SceneRenderer.hpp"
+#include "VRenderer/RenderSystem.hpp"
 
 #include <imgui.h>
 #include <cstring>
@@ -126,6 +130,7 @@ void EditorUI::Draw()
         }
         DrawInspector();
     }
+    if (m_ui.showAssets) DrawAssetBrowser();
     DrawAddComponentPopup();
 }
 
@@ -207,6 +212,9 @@ void EditorUI::DrawToolbar()
     ImGui::SameLine();
     if (ImGui::Button(m_ui.showInspector ? "Inspector [x]" : "Inspector [ ]"))
         m_ui.showInspector = !m_ui.showInspector;
+    ImGui::SameLine();
+    if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
+        m_ui.showAssets = !m_ui.showAssets;
 
     // estado à direita
     char info[64];
@@ -343,6 +351,18 @@ void EditorUI::DrawHierarchy()
                                        static_cast<u32>(packed >> 32)};
             m_editor->ReparentSelected(vc::kInvalidObjectId);
             (void)dragged;
+        }
+        // drop de ASSET => instanciar como raiz
+        if (const ImGuiPayload* assetPayload =
+                ImGui::AcceptDragDropPayload("VYGO_ASSET"))
+        {
+            const char* path = static_cast<const char*>(assetPayload->Data);
+            if (m_assets != nullptr)
+            {
+                va::AssetHandle h = m_assets->Find(path);
+                if (std::shared_ptr<va::ImportedModel> mdl = m_assets->Get(h))
+                    InstantiateModelToScene(m_scene, m_editor, mdl, path);
+            }
         }
         ImGui::EndDragDropTarget();
     }
@@ -489,6 +509,7 @@ void EditorUI::DrawInspector()
     DrawTransformEditor(sel);
     ImGui::Separator();
     DrawComponentList(sel);
+    DrawMaterialSection(sel);
     ImGui::End();
 }
 
@@ -580,6 +601,201 @@ void EditorUI::DrawAddComponentPopup()
     ImGui::Spacing();
     ImGui::TextDisabled("Categorias futuras: Fisica, Audio, Iluminacao, Animacao, Gameplay");
     ImGui::End();
+}
+
+// ================================================ assets do editor (Marco 4)
+
+vc::ObjectId EditorUI::InstantiateModelToScene(
+    vs::SceneManager* scene, Editor* editor,
+    const std::shared_ptr<va::ImportedModel>& model,
+    const std::string& assetPath)
+{
+    if (scene == nullptr || model == nullptr || editor == nullptr)
+        return vc::kInvalidObjectId;
+
+    // cria VObjects por node (preserva a hierarquia do modelo):
+    // map índice-modelo -> id na cena
+    std::vector<vc::ObjectId> created(model->scene.nodes.size(),
+                                      vc::kInvalidObjectId);
+    std::vector<bool> hasParent(model->scene.nodes.size(), false);
+
+    // criar todos (pré-ordem garante pais primeiro)
+    for (usize ni = 0; ni < model->scene.nodes.size(); ++ni)
+    {
+        const va::ModelNode& n = model->scene.nodes[ni];
+        const vc::ObjectId id = scene->CreateObject(
+            n.name.empty() ? "Node" : n.name);
+        created[ni] = id;
+        if (vo::VObject* obj = scene->Find(id))
+        {
+            auto* t = obj->GetTransform();
+            t->position = n.position;
+            t->rotation = n.rotation;
+            t->scale = n.scale;
+            if (n.meshSubmeshCount > 0)
+            {
+                auto* mr = obj->AddComponent<vo::VMeshRenderer>();
+                if (mr != nullptr) mr->meshName = assetPath;
+            }
+        }
+    }
+    // relações pai/filho
+    for (usize ni = 0; ni < model->scene.nodes.size(); ++ni)
+    {
+        for (usize ci : model->scene.nodes[ni].children)
+        {
+            if (ci < created.size())
+            {
+                scene->SetParent(created[ci], created[ni]);
+                hasParent[ci] = true;
+            }
+        }
+    }
+    (void)hasParent;
+
+    // selecionar a primeira raiz
+    if (!model->scene.roots.empty() && model->scene.roots[0] < created.size())
+        editor->Select(created[model->scene.roots[0]]);
+    return (model->scene.roots.empty()) ? vc::kInvalidObjectId
+                                        : created[model->scene.roots[0]];
+}
+
+void EditorUI::DrawAssetBrowser()
+{
+    // docked por baixo do ecrã (desktop) — FirstUseEver como os outros
+    const bool compact = (m_ui.layout == EditorLayout::Compact);
+    if (!compact)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        ImGui::SetNextWindowPos(
+            ImVec2(8, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(
+            ImVec2(280, io.DisplaySize.y * 0.5f - 46), ImGuiCond_FirstUseEver);
+    }
+    if (!ImGui::Begin("Assets", &m_ui.showAssets))
+    {
+        ImGui::End();
+        return;
+    }
+
+    if (m_assets == nullptr)
+    {
+        ImGui::TextDisabled("(gestor de assets nao ligado)");
+        ImGui::End();
+        return;
+    }
+
+    // importação por caminho (texto + botão; file dialog nativo é M5)
+    ImGui::TextUnformatted("Importar GLTF/GLB:");
+    ImGui::SetNextItemWidth(-110);
+    ImGui::InputText("##import", m_importPath, sizeof(m_importPath));
+    ImGui::SameLine();
+    const bool imported = ImGui::Button("Importar");
+    if (imported && m_importFn != nullptr)
+    {
+        const std::string p(m_importPath);
+        if (!m_importFn(m_importUser, p))
+            ImGui::OpenPopup("Erro Import");
+    }
+    if (ImGui::BeginPopupModal("Erro Import", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::TextUnformatted("Falhou a importar (ver consola/erros).");
+        if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    ImGui::Separator();
+
+    // listagem das entradas do gestor
+    const auto& entries = m_assets->Entries();
+    if (entries.empty())
+    {
+        ImGui::TextDisabled("(nenhum asset importado)");
+    }
+    for (const va::AssetEntry& e : entries)
+    {
+        ImGui::PushID(e.path.c_str());
+        const char* stateIcon =
+            (e.state == va::AssetState::Ready) ? "*"
+            : (e.state == va::AssetState::Failed) ? "x" : "~";
+        ImGui::Bullet();
+        ImGui::Text("%s %s", stateIcon, va::AssetPath::FileName(e.path).c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%u verts)",
+            e.model ? static_cast<unsigned>(e.model->data.mesh.VertexCount()) : 0u);
+
+        // drag source: caminho do asset
+        if (ImGui::BeginDragDropSource())
+        {
+            ImGui::SetDragDropPayload("VYGO_ASSET", e.path.data(),
+                                      e.path.size() + 1);
+            ImGui::TextUnformatted(e.path.c_str());
+            ImGui::EndDragDropSource();
+        }
+        // duplo clique: instanciar diretamente
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) &&
+            e.state == va::AssetState::Ready)
+        {
+            InstantiateModelToScene(m_scene, m_editor, e.model, e.path);
+        }
+        if (e.state == va::AssetState::Failed && !e.error.empty())
+        {
+            ImGui::Indent();
+            ImGui::TextDisabled("erro: %s", e.error.c_str());
+            ImGui::Unindent();
+        }
+        ImGui::PopID();
+    }
+
+    ImGui::End();
+}
+
+void EditorUI::DrawMaterialSection(vo::VObject* obj)
+{
+    if (m_assets == nullptr) return;
+    auto* mr = obj->FindComponent<vo::VMeshRenderer>();
+    if (mr == nullptr || mr->meshName.empty()) return;
+
+    // é um asset importado?
+    va::AssetHandle h = m_assets->Find(mr->meshName);
+    std::shared_ptr<va::ImportedModel> model =
+        (h.IsValid()) ? m_assets->Get(h) : nullptr;
+    if (model == nullptr) return; // mesh built-in: secção não se aplica
+
+    if (!ImGui::CollapsingHeader("Material (asset PBR)"))
+        return;
+
+    ImGui::TextDisabled("modelo: %s", mr->meshName.c_str());
+    ImGui::TextUnformatted("materiais do modelo:");
+    for (usize mi = 0; mi < model->data.materials.size(); ++mi)
+    {
+        va::MaterialData& mm = model->data.materials[mi];
+        ImGui::PushID(static_cast<int>(mi));
+        if (ImGui::TreeNode(mm.name.c_str()))
+        {
+            // fatores editáveis ao vivo (modelo em RAM partilhado)
+            f32 bc[4] = {mm.baseColorFactor.x, mm.baseColorFactor.y,
+                          mm.baseColorFactor.z, mm.baseColorFactor.w};
+            ImGui::ColorEdit4("Base Color", bc);
+            f32 mr2[2] = {mm.metallicFactor, mm.roughnessFactor};
+            ImGui::SliderFloat2("Metallic/Roughness", mr2, 0.0f, 1.0f);
+            mm.baseColorFactor = {bc[0], bc[1], bc[2], bc[3]};
+            mm.metallicFactor = mr2[0];
+            mm.roughnessFactor = mr2[1];
+            if (m_sceneRenderer != nullptr)
+                m_sceneRenderer->RebindAssetMaterials(mr->meshName);
+
+            for (const va::TextureRef& t : mm.textures)
+                ImGui::BulletText("%s: %s",
+                    t.slot == va::TextureRef::Slot::BaseColor ? "baseColor"
+                    : t.slot == va::TextureRef::Slot::Normal ? "normal"
+                    : t.slot == va::TextureRef::Slot::MetallicRoughness ? "metalRough"
+                    : "tex", t.path.c_str());
+
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
 }
 
 } // namespace vygo::ved

@@ -114,6 +114,13 @@ validação básica).
 `rename()` POSIX (atómico). Uma interrupção nunca deixa meio ficheiro
 no destino (fica o `.tmp`, descartável).
 
+### Assets nas cenas (M4)
+
+`VMeshRenderer.meshName` guarda o **caminho do asset no projeto**
+(ex.: `"Assets/Imported/duas_caixas.glb"`). No load, o AssetManager
+reimporta (cache por caminho) e o renderer faz upload uma vez —
+a cena volta com o modelo completo (testado: 5 objetos → reabertura).
+
 ## Extensões futuras (reservado)
 
 - v2: materiais por referência (`Assets/Materials/*.vmat`), meshes

@@ -13,7 +13,7 @@ cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
       && cmake --build build-asan -j && cd build-asan && ctest
 ```
 
-## Suítes (CTest) — estado Marco 3
+## Suítes (CTest) — estado Marco 4
 
 | Suíte | Testes | Âmbito |
 |---|---|---|
@@ -22,9 +22,10 @@ cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
 | `renderer` | 3 | Inicialização Vulkan honesta, degradação sem GPU (M1/M2) |
 | `render_offscreen` | 6 | **Render real** com ICD: pixels validados, câmara, transformações, geometria (M2; auto-ignora sem Vulkan) |
 | `editor` | 11 | Seleção, CRUD, nomes únicos, duplicação c/ subárvore, reparenting+ciclos, undo/redo, picking AABB, gizmos (picking/drag/rotate-scale finitos/cores), componentes unicidade (M3) |
+| `assets` | 9 | Importação GLTF/GLB (multi-mesh/material/textura/hierarquia), GLB≡GLTF, inválidos/truncados, cache+reimport, V3D round-trip bit-a-bit, V3D corrompido, **render offscreen REAL de mesh importada com materiais/texturas**, carga repetida (M4) |
 | `scene_serialization` | 10 | Round-trip completo, disco atómico, JSON corrompido, IDs duplicados, pai inexistente, ciclos, componentes desconhecidos, validação, projeto cria/abre/estrutura, projeto inexistente (M3) |
 
-**Total: 50 testes, 6/6 suítes a passar** (Release e ASan).
+**Total: 59 testes, 7/7 suítes a passar** (Release e ASan).
 
 ## Testes de renderização real (lavapipe)
 
@@ -63,6 +64,23 @@ A CI corre o **editor completo** com janela (xvfb) + lavapipe:
 | Persistência hierarquia | `vscene_roundtrip_completo` (pai/filho/câmara ativa) |
 | Projetos | `projeto_cria_abre_estrutura`, `projeto_abrir_inexistente_falha_limpa` |
 
+## Cobertura por requisito (M4)
+
+| Requisito do marco | Teste |
+|---|---|
+| Importar GLTF | `import_gltf_multi_mesh_multi_material` |
+| Importar GLB | `import_glb_same_as_gltf` |
+| Múltiplas meshes/materiais | idem (2 submeshes, 2 materiais, fator azul) |
+| Texturas (externas) | idem + upload no render offscreen |
+| Hierarquia/transformações | idem (nodes com TRS; bounds ±1.25) |
+| Assets inválidos/truncados | `import_invalid_rejected`, `v3d_corrupted_rejected` |
+| Bounds | idem (min/max validados) |
+| Cache | `assetmanager_import_cache_reimport`, `asset_load_same_path_single_entry` |
+| Serialização V3D | `v3d_roundtrip` (bit-a-bit) |
+| Libertação de recursos | `assetmanager_import_cache_reimport` (ReleaseUnused) |
+| Integração VMeshRenderer | render offscreen: meshName de asset → 2 RenderItems PBR |
+| Renderização Vulkan de mesh importada | `scene_renders_imported_asset_offscreen` (lavapipe, pixels validados) |
+
 ## Não coberto por testes automatizados (limitações honestas)
 
 - **UI ImGui em si** (cliques em botões, drag&drop visual): validada
@@ -72,3 +90,7 @@ A CI corre o **editor completo** com janela (xvfb) + lavapipe:
   no M2 (offscreen); resize real da janela é manual.
 - A fuga de 46 bytes reportada pelo ASan é **interna da libX11**
   (XOpenDisplay caches) — documentada no ADR-0005, não é nossa.
+- Imagens incorporadas em GLB (embedded://) — a fixture usa uri externo;
+  embedded fica para o M5 (documentado no ASSET_PIPELINE.md).
+- Drag&drop visual no editor: validado pelos screenshots end-to-end,
+  não por unit tests.

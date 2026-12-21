@@ -28,6 +28,14 @@ set(VYGO_ENGINE_SOURCES
     VScript/Source/ScriptRuntime.cpp
     # VRuntime
     VRuntime/Source/Runtime.cpp
+    # VAssets (Marco 4)
+    VAssets/Source/AssetPath.cpp
+    VAssets/Source/MeshData.cpp
+    VAssets/Source/GltfImporter.cpp
+    VAssets/Source/AssetManager.cpp
+    VAssets/Source/V3dFormat.cpp
+    # VRenderer M4: pool de texturas
+    VRenderer/Source/TexturePool.cpp
     # VEditor (Marco 3) — core independente de UI
     VEditor/Source/Gizmo.cpp
     VEditor/Source/Editor.cpp
@@ -56,9 +64,10 @@ target_include_directories(vygo_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/VScript/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VRuntime/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VEditor/Include
+    ${CMAKE_CURRENT_SOURCE_DIR}/VAssets/Include
 )
 
-target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json)
+target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json cgltf stb)
 
 if(VYGO_BUILD_EDITOR)
     target_link_libraries(vygo_engine PUBLIC imgui)

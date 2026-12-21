@@ -40,6 +40,19 @@ jobs:
       - name: Bootstrap headless com script Lua
         run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua --no-color
 
+      - name: Editor com assets (xvfb + lavapipe) — importa GLB, renderiza, persiste
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf CIAssetsProj
+          xvfb-run -a ./build/runtime/vygo-editor --project CIAssetsProj --frames 40 --no-color --screenshot editor_assets.ppm | tee edassets.log
+          grep -q "asset demo importado" edassets.log || { echo "ERRO: GLB nao importado"; exit 1; }
+          grep -q "asset demo instanciado" edassets.log || { echo "ERRO: asset nao instanciado"; exit 1; }
+          test -s editor_assets.ppm || { echo "ERRO: screenshot vazio"; exit 1; }
+          grep -q "cena gravada" edassets.log || { echo "ERRO: cena nao gravada"; exit 1; }
+          # reabrir: persistencia dos assets na cena
+          xvfb-run -a ./build/runtime/vygo-editor --project CIAssetsProj --frames 10 --no-color | tee edassets2.log
+          grep -q "cena carregada: 5 objetos" edassets2.log || { echo "ERRO: cena com assets nao reabriu"; exit 1; }
+
       - name: Editor 3D completo (xvfb + lavapipe) — cria projeto, edita, grava cena
         run: |
           cd ${{ github.workspace }}

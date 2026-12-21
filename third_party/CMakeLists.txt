@@ -134,10 +134,21 @@ else()
     message(STATUS "VYGO: ImGui sem backend SDL3 (build headless)")
 endif()
 
-# -------------------------------------------------- nlohmann/json (MIT)
+# ------------------------------------------------------ nlohmann/json (MIT)
 # Serialização .vscene (ADR-0009): header-only.
 add_library(nlohmann-json INTERFACE)
 target_include_directories(nlohmann-json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ---------------------------------------------------- cgltf v1.14 (MIT)
+# Parser GLTF 2.0/GLB em C99 header-only (ADR-0011): implementação num TU
+# próprio (cgltf_impl.cpp) para não poluir os TUs da engine.
+add_library(cgltf INTERFACE)
+target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)
+
+# -------------------------------------------------- stb_image (dom. público)
+# Descodificação de texturas (PNG/JPG/TGA...) para o pipeline de assets.
+add_library(stb INTERFACE)
+target_include_directories(stb INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # no Linux, o loader real do sistema é usado em runtime (libvulkan.so.1)
 if(UNIX AND NOT ANDROID)

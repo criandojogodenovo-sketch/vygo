@@ -29,6 +29,27 @@ struct GeneratedMesh
     std::vector<u32>       indices;
 };
 
+/// Vértice do pipeline PBR (assets importados): pos+normal+uv. 32 bytes.
+/// Cor por material (fatores/texturas) — não por vértice.
+struct VertexPNU
+{
+    f32 x, y, z;    // posição
+    f32 nx, ny, nz; // normal
+    f32 u, v;       // uv (set 0)
+
+    VertexPNU() = default;
+    VertexPNU(f32 px, f32 py, f32 pz, f32 nx_, f32 ny_, f32 nz_, f32 u_, f32 v_)
+        : x(px), y(py), z(pz), nx(nx_), ny(ny_), nz(nz_), u(u_), v(v_) {}
+};
+static_assert(sizeof(VertexPNU) == 32);
+
+/// Mesh PBR gerada/importada (arrays prontos para upload).
+struct MeshPNU
+{
+    std::vector<VertexPNU> vertices;
+    std::vector<u32>       indices;
+};
+
 /// Cubo unitário centrado na origem (lado 1), com normais e cor base.
 [[nodiscard]] GeneratedMesh MakeCube(f32 r = 0.85f, f32 g = 0.20f, f32 f32b = 0.24f);
 

@@ -8,6 +8,7 @@
 #include "VCore/Fundamental.hpp"
 #include "VCore/Math.hpp"
 #include "VRenderer/RenderSystem.hpp"
+#include "VRenderer/TexturePool.hpp"
 #include "VRenderer/Gizmos.hpp"
 
 #include <memory>
@@ -16,6 +17,7 @@
 
 namespace vygo::vs { class SceneManager; }
 namespace vygo::vo { class VObject; class CameraController; }
+namespace vygo::va { class AssetManager; struct ImportedModel; }
 
 namespace vygo::vr
 {
@@ -38,7 +40,7 @@ public:
                       std::vector<RenderItem>& outItems);
 
     /// Mesh registry: nomes lógicos → meshes geradas.
-    /// ("cube" built-in; GLTF entra aqui no futuro sem mudar o renderer)
+    /// ("cube" built-in; assets entram por EnsureAssetUploaded)
     [[nodiscard]] int MeshIdFor(const std::string& name) const;
 
     /// Gizmos do frame (adicionar antes de CollectFrame).
@@ -47,11 +49,48 @@ public:
     /// Referência da cena para o futuro (.vscene com meshes externas).
     void SetFallbackMesh(const std::string& name) { m_fallbackMesh = name; }
 
+    // ----------------------------------------------------- assets (M4)
+    /// Liga o pipeline de assets: texturas + asset manager.
+    /// A partir daqui, CollectFrame emite items PBR para VMeshRenderers
+    /// cujo meshName existe no AssetManager (mesh importada).
+    void BindAssets(va::AssetManager* assets);
+
+    /// Pool de texturas usado pelo renderer (o caller é o dono).
+    TexturePool textures;
+
+    /// Garante que um modelo importado tem meshes + materiais em GPU.
+    /// Devolve o meshId (>=0) ou -1. Cacheado por caminho do asset.
+    [[nodiscard]] int EnsureAssetUploaded(const std::string& assetPath);
+
+    /// MaterialId em GPU para o índice de material de um modelo (-1 se falha).
+    [[nodiscard]] int MaterialIdFor(const std::string& assetPath,
+                                    u32 materialIndex) const;
+
+    /// Reescreve os UBOs/descriptors de todos os materiais de um asset
+    /// (após editar fatores do modelo em RAM). Recria GpuMaterial dos dados.
+    bool RebindAssetMaterials(const std::string& assetPath);
+
 private:
     RenderSystem* m_rs = nullptr;
     std::string   m_fallbackMesh = "cube";
     bool          m_showGrid = true;
     bool          m_showAxes = true;
+
+    // ---- pipeline de assets (M4)
+    va::AssetManager* m_assets = nullptr;
+    struct UploadedAsset
+    {
+        std::string assetPath;
+        int meshId = -1;
+        // materiais por índice do modelo → id no RenderSystem
+        std::vector<int> materialIds;
+        // texturas do modelo (nome do pool = assetPath + slot + idx)
+        std::vector<int> textureIds;
+    };
+    std::vector<UploadedAsset> m_uploaded;
+    [[nodiscard]] const UploadedAsset* FindUploaded(const std::string& p) const;
+    [[nodiscard]] UploadedAsset* FindUploaded(const std::string& p);
+    [[nodiscard]] UploadedAsset& TouchUploaded(const std::string& p);
 };
 
 } // namespace vygo::vr

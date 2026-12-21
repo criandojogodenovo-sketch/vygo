@@ -75,15 +75,43 @@ no ambiente aplicável. Nada é declarado antecipadamente.
   Release e ASan; editor validado end-to-end com janela real
   (lavapipe+xvfb) e screenshot validado por regiões.
 
-## Marco 4 — Assets e materiais
+## Marco 4 — Pipeline de Assets (CONCLUÍDO 2026-12-21)
 
-- [ ] VAssets: carregamento de `.vscene` (JSON legível) + cache.
-- [ ] Formato `.v3d` v1: header de metadados + blob binário (posições,
-      normais, índices).
-- [ ] Uniform buffers + descriptor sets (materiais dinâmicos, luzes).
-- [ ] Texturas/samplers; meshes externas no VMeshRenderer; GLTF/GLB.
+- [x] VAssets: AssetManager/Handle/Entry, cache por caminho relativo ao
+      projeto, reimport por mtime, ReleaseUnused, entradas Failed
+      estáveis (falha nunca derruba a engine).
+- [x] Importação GLTF 2.0/GLB (cgltf v1.14, ADR-0011): meshes, normais,
+      UV, tangentes, índices com offsets absolutos, submeshes por
+      primitive, materiais PBR, texturas (uri externo), hierarquia de
+      nodes com TRS — validação em cada etapa, erros descritivos.
+- [x] Renderer PBR: VertexPNU + pipeline Cook-Torrance GGX; materiais
+      com UBO + descriptor sets (4 samplers); TexturePool (uploads
+      únicos, RAII, cache).
+- [x] Formato V3D v1 (ADR-0012): manifesto .v3d JSON editável + blob
+      .v3db binário; validação total (magic/versão/contagens/tamanho
+      exato); round-trip bit-a-bit testado; escrita atómica.
+- [x] Integração: SceneRenderer emite RenderItem PBR por submesh
+      (materialId); VMeshRenderer.meshName = caminho do asset; .vscene
+      grava/recarrega cenas com assets (5 objetos → reabertura ok).
+- [x] Editor: painel Assets (estado/import/drag&drop/duplo-clique),
+      Instanciação com hierarquia, secção Material no Inspector com
+      edição viva de fatores.
+- [x] Fixtures de teste geradas por script (CC0): GLTF+GLB+bin+PNG.
+- [x] Testes: 9/9 na suite assets (import, GLB==GLTF, inválidos,
+      truncados, cache, V3D round-trip, V3D corrompido, render offscreen
+      REAL de mesh importada, carga repetida) — Release e ASan.
+
+## Marco 5 — Assets em disco e materiais dinâmicos
+
+- [ ] Importação persistente: gravar .v3d/.v3db no import; LoadModel
+      direto de .v3d no arranque; imagens incorporadas (embedded://)
+      extraídas para Assets/Textures.
+- [ ] Mips/anisotropia; occlusion no shader; tangentes usadas no
+      normal map (TBN real).
+- [ ] Luzes dinâmicas (UBO global); shadows básicas.
 - [ ] Sandboxing de scripts (ambiente por script) + `VYGO.Input.*`.
 - [ ] Editor: undo estrutural (criar/apagar/reparent), snap, consola.
+- [ ] Carregamento assíncrono (fio dedicado + arena de uploads).
 
 ## Marco 5 — Android
 

@@ -14,6 +14,9 @@
 #include "BasicFrag.spv.h"
 #include "LineVert.spv.h"
 #include "LineFrag.spv.h"
+#include "PbrVert.spv.h"
+#include "PbrFrag.spv.h"
+#include "VRenderer/TexturePool.hpp"
 
 namespace vygo::vr
 {
@@ -100,6 +103,11 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
 
     if (!CreateRenderPass()) return false;
     if (!CreatePipelines()) return false;
+    if (!CreatePbrPipeline())
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Renderer, 40),
+                            "pipeline PBR indisponivel — assets sem materiais", {},
+                            "degradacao: renders PNU ignorados ate reinicio");
 
     if (!m_desc.offscreen)
     {
@@ -628,7 +636,8 @@ void RenderSystem::CopyBufferFixed(VkDeviceMemory memory, VkDeviceSize size, con
 // ------------------------------------------------------------------- frame
 
 FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
-                                      const vc::math::Mat4& viewProj)
+                                      const vc::math::Mat4& viewProj,
+                                      const TexturePool* currentTextures)
 {
     if (!m_ready) return FrameResult::NoDevice;
 
@@ -679,6 +688,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     }
 
     m_currentImageIndex = imageIndex; // para screenshots da swapchain
+    m_frameTextures = currentTextures;
 
     RecordCommandBuffer(cmd, imageIndex, items, viewProj);
 
@@ -844,6 +854,10 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         m_stats.drawCalls++;
     }
 
+    // draws PBR (materiais do pipeline de assets) — após os clássicos
+    if (m_frameTextures != nullptr)
+        DrawPbrItems(cmd, items, viewProj, m_frameTextures);
+
     // overlay do editor (ImGui): dentro do render pass, após a cena
     if (m_overlayFn != nullptr)
         m_overlayFn(m_overlayUser, cmd);
@@ -967,6 +981,7 @@ std::vector<u8> RenderSystem::ReadbackPixels()
 
 void RenderSystem::Shutdown()
 {
+    ShutdownPbr();
     if (m_ctx == nullptr) return;
     VkDevice dev = m_ctx->Device();
     if (dev == VK_NULL_HANDLE) return;
@@ -1031,6 +1046,520 @@ void RenderSystem::Shutdown()
     m_offscreenDepthImage = VK_NULL_HANDLE;
     m_offscreenDepthMemory = VK_NULL_HANDLE;
     m_ready = false;
+}
+
+// --------------------------------------------------- comandos one-shot M4
+
+VkCommandBuffer RenderSystem::BeginOneTimeCommands()
+{
+    if (m_readbackPool == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+    VkCommandBufferBeginInfo bi{};
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vkBeginCommandBuffer(m_readbackCmd, &bi) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    return m_readbackCmd;
+}
+
+void RenderSystem::EndOneTimeCommands(VkCommandBuffer cmd)
+{
+    if (cmd == VK_NULL_HANDLE || cmd != m_readbackCmd) return;
+    vkEndCommandBuffer(cmd);
+    VkSubmitInfo si{};
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cmd;
+    if (vkQueueSubmit(m_ctx->GraphicsQueue(), 1, &si, m_readbackFence)
+            != VK_SUCCESS)
+        return;
+    vkWaitForFences(m_ctx->Device(), 1, &m_readbackFence, VK_TRUE,
+                    UINT64_MAX);
+    vkResetFences(m_ctx->Device(), 1, &m_readbackFence);
+}
+
+
+// =========================================================== PBR (Marco 4)
+
+bool RenderSystem::CreatePbrPipeline()
+{
+    VkDevice dev = m_ctx->Device();
+
+    // descriptor set layout: UBO + 4 combined image samplers
+    const VkDescriptorSetLayoutBinding bindings[5] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    };
+    VkDescriptorSetLayoutCreateInfo dsl{};
+    dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    dsl.bindingCount = 5;
+    dsl.pBindings = bindings;
+    if (vkCreateDescriptorSetLayout(dev, &dsl, nullptr, &m_pbrSetLayout) != VK_SUCCESS)
+        return false;
+
+    const VkDescriptorPoolSize poolSizes[2] = {
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512},
+    };
+    VkDescriptorPoolCreateInfo dpi{};
+    dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    dpi.maxSets = 128;
+    dpi.poolSizeCount = 2;
+    dpi.pPoolSizes = poolSizes;
+    if (vkCreateDescriptorPool(dev, &dpi, nullptr, &m_pbrDescriptorPool) != VK_SUCCESS)
+        return false;
+
+    VkSamplerCreateInfo sinfo{};
+    sinfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sinfo.magFilter = VK_FILTER_LINEAR;
+    sinfo.minFilter = VK_FILTER_LINEAR;
+    sinfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sinfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sinfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sinfo.maxLod = VK_LOD_CLAMP_NONE;
+    if (vkCreateSampler(dev, &sinfo, nullptr, &m_pbrSampler) != VK_SUCCESS)
+        return false;
+
+    VkPushConstantRange pushRange{};
+    pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    pushRange.offset = 0;
+    pushRange.size = sizeof(PushConstants);
+    VkPipelineLayoutCreateInfo pli{};
+    pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &m_pbrSetLayout;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &pushRange;
+    if (vkCreatePipelineLayout(dev, &pli, nullptr, &m_pbrLayout) != VK_SUCCESS)
+        return false;
+
+    const VkVertexInputBindingDescription binding = {
+        0, sizeof(VertexPNU), VK_VERTEX_INPUT_RATE_VERTEX};
+    const VkVertexInputAttributeDescription attribs[3] = {
+        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNU, x)},
+        {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VertexPNU, nx)},
+        {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VertexPNU, u)},
+    };
+    VkPipelineVertexInputStateCreateInfo vi{};
+    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vi.vertexBindingDescriptionCount = 1;
+    vi.pVertexBindingDescriptions = &binding;
+    vi.vertexAttributeDescriptionCount = 3;
+    vi.pVertexAttributeDescriptions = attribs;
+
+    VkPipelineInputAssemblyStateCreateInfo ia{};
+    ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    VkViewport viewport{0, 0, static_cast<f32>(m_width), static_cast<f32>(m_height), 0, 1};
+    VkRect2D scissor{{0, 0}, {m_width, m_height}};
+    VkPipelineViewportStateCreateInfo vp{};
+    vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    vp.viewportCount = 1;
+    vp.pViewports = &viewport;
+    vp.scissorCount = 1;
+    vp.pScissors = &scissor;
+
+    VkPipelineRasterizationStateCreateInfo rs{};
+    rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE; // materiais double-sided comuns no GLTF
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+
+    VkPipelineMultisampleStateCreateInfo ms{};
+    ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo dst{};
+    dst.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dst.depthTestEnable = VK_TRUE;
+    dst.depthWriteEnable = VK_TRUE;
+    dst.depthCompareOp = VK_COMPARE_OP_LESS;
+
+    VkPipelineColorBlendAttachmentState att{};
+    att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                          VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo cb{};
+    cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    cb.attachmentCount = 1;
+    cb.pAttachments = &att;
+
+    VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE;
+    auto makeShader = [dev](const u32* code, usize words,
+                             VkShaderModule* out) -> bool
+    {
+        VkShaderModuleCreateInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        ci.codeSize = words * 4;
+        ci.pCode = code;
+        return vkCreateShaderModule(dev, &ci, nullptr, out) == VK_SUCCESS;
+    };
+    if (!makeShader(kVygoPbrVertSpv, kVygoPbrVertSpv_wordCount, &vert))
+        return false;
+    if (!makeShader(kVygoPbrFragSpv, kVygoPbrFragSpv_wordCount, &frag))
+    {
+        vkDestroyShaderModule(dev, vert, nullptr);
+        return false;
+    }
+    const VkPipelineShaderStageCreateInfo stages[2] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+         VK_SHADER_STAGE_VERTEX_BIT, vert, "main", nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+         VK_SHADER_STAGE_FRAGMENT_BIT, frag, "main", nullptr},
+    };
+
+    VkGraphicsPipelineCreateInfo pi{};
+    pi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pi.layout = m_pbrLayout;
+    pi.renderPass = m_renderPass;
+    pi.subpass = 0;
+    pi.pVertexInputState = &vi;
+    pi.pInputAssemblyState = &ia;
+    pi.pViewportState = &vp;
+    pi.pRasterizationState = &rs;
+    pi.pMultisampleState = &ms;
+    pi.pDepthStencilState = &dst;
+    pi.pColorBlendState = &cb;
+    pi.stageCount = 2;
+    pi.pStages = stages;
+
+    const VkResult r = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pi, nullptr, &m_pbrPipeline);
+    vkDestroyShaderModule(dev, vert, nullptr);
+    vkDestroyShaderModule(dev, frag, nullptr);
+    return r == VK_SUCCESS;
+}
+
+int RenderSystem::UploadMeshPNUInternal(const MeshPNU& mesh, const std::string& name)
+{
+    if (mesh.vertices.empty() || mesh.indices.empty()) return -1;
+    const u32 vcount = static_cast<u32>(mesh.vertices.size());
+    for (u32 idx : mesh.indices)
+        if (idx >= vcount) return -1;
+
+    VkDevice dev = m_ctx->Device();
+    const VkDeviceSize vSize = VkDeviceSize(vcount) * sizeof(VertexPNU);
+    const VkDeviceSize iSize = VkDeviceSize(mesh.indices.size()) * sizeof(u32);
+
+    // staging (vértices + índices num buffer só)
+    VkBuffer staging = VK_NULL_HANDLE;
+    VkDeviceMemory stagingMem = VK_NULL_HANDLE;
+    if (!CreateBuffer(vSize + iSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      &staging, &stagingMem))
+        return -1;
+    {
+        void* mapped = nullptr;
+        if (vkMapMemory(dev, stagingMem, 0, vSize + iSize, 0, &mapped) != VK_SUCCESS)
+        {
+            vkDestroyBuffer(dev, staging, nullptr);
+            vkFreeMemory(dev, stagingMem, nullptr);
+            return -1;
+        }
+        std::memcpy(mapped, mesh.vertices.data(), static_cast<usize>(vSize));
+        std::memcpy(static_cast<char*>(mapped) + vSize,
+                    mesh.indices.data(), static_cast<usize>(iSize));
+        vkUnmapMemory(dev, stagingMem);
+    }
+
+    GpuMesh gm;
+    if (!CreateBuffer(vSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                              VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                      &gm.vertexBuffer, &gm.vertexMemory) ||
+        !CreateBuffer(iSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                              VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                      &gm.indexBuffer, &gm.indexMemory))
+    {
+        vkDestroyBuffer(dev, staging, nullptr);
+        vkFreeMemory(dev, stagingMem, nullptr);
+        if (gm.vertexBuffer != VK_NULL_HANDLE)
+        {
+            vkDestroyBuffer(dev, gm.vertexBuffer, nullptr);
+            vkFreeMemory(dev, gm.vertexMemory, nullptr);
+        }
+        return -1;
+    }
+
+    VkCommandBuffer cmd = BeginOneTimeCommands();
+    if (cmd == VK_NULL_HANDLE)
+    {
+        vkDestroyBuffer(dev, staging, nullptr);
+        vkFreeMemory(dev, stagingMem, nullptr);
+        vkDestroyBuffer(dev, gm.vertexBuffer, nullptr);
+        vkFreeMemory(dev, gm.vertexMemory, nullptr);
+        vkDestroyBuffer(dev, gm.indexBuffer, nullptr);
+        vkFreeMemory(dev, gm.indexMemory, nullptr);
+        return -1;
+    }
+    VkBufferCopy c1{0, 0, vSize};
+    vkCmdCopyBuffer(cmd, staging, gm.vertexBuffer, 1, &c1);
+    VkBufferCopy c2{vSize, 0, iSize};
+    vkCmdCopyBuffer(cmd, staging, gm.indexBuffer, 1, &c2);
+    EndOneTimeCommands(cmd);
+    vkDestroyBuffer(dev, staging, nullptr);
+    vkFreeMemory(dev, stagingMem, nullptr);
+
+    gm.vertexCount = vcount;
+    gm.indexCount = static_cast<u32>(mesh.indices.size());
+    gm.name = name;
+
+    m_meshes.push_back(std::move(gm));
+    const int id = static_cast<int>(m_meshes.size() - 1);
+    m_meshIsPnu.resize(m_meshes.size(), false);
+    m_meshIsPnu[id] = true;
+    m_stats.meshesUploaded++;
+    return id;
+}
+
+int RenderSystem::UploadMeshPNU(const MeshPNU& mesh, const std::string& name)
+{
+    if (!m_ready) return -1;
+    return UploadMeshPNUInternal(mesh, name);
+}
+
+// ------------------------------------------------------------- materiais
+
+void RenderSystem::WriteMaterialUbo(GpuMaterial& m)
+{
+    if (m.ubo == VK_NULL_HANDLE) return;
+    // layout no shader: baseColor vec4, emissive vec4, params vec4
+    struct UboData
+    {
+        vc::math::Vec4 base;
+        vc::math::Vec4 emissive;
+        vc::math::Vec4 params;
+    } data{};
+    data.base = m.baseColor;
+    data.emissive = vc::math::Vec4(m.emissive.x, m.emissive.y, m.emissive.z, 0);
+    f32 flags = 0.0f;
+    if (m.texBaseColor >= 0) flags += 1.0f;
+    if (m.texNormal >= 0) flags += 2.0f;
+    if (m.texMetalRough >= 0) flags += 4.0f;
+    if (m.texEmissive >= 0) flags += 8.0f;
+    data.params = vc::math::Vec4(m.metallic, m.roughness, flags, 0);
+
+    void* mapped = nullptr;
+    if (vkMapMemory(m_ctx->Device(), m.uboMemory, 0, sizeof(UboData), 0,
+                    &mapped) != VK_SUCCESS)
+        return;
+    std::memcpy(mapped, &data, sizeof(UboData));
+    vkUnmapMemory(m_ctx->Device(), m.uboMemory);
+}
+
+bool RenderSystem::WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* pool)
+{
+    if (pool == nullptr || m.set == VK_NULL_HANDLE) return false;
+    VkDevice dev = m_ctx->Device();
+
+    // amostra as views dos slots presentes (ou view dummy da textura 0)
+    const GpuTexture& dummy = pool->Get(0);
+    const GpuTexture& tBase = (m.texBaseColor >= 0) ? pool->Get(m.texBaseColor) : dummy;
+    const GpuTexture& tNorm = (m.texNormal >= 0) ? pool->Get(m.texNormal) : dummy;
+    const GpuTexture& tMR    = (m.texMetalRough >= 0) ? pool->Get(m.texMetalRough) : dummy;
+    const GpuTexture& tEmis  = (m.texEmissive >= 0) ? pool->Get(m.texEmissive) : dummy;
+    if (tBase.view == VK_NULL_HANDLE)
+        return false; // pool vazio e material pede texturas
+
+    const VkDescriptorBufferInfo uboInfo{m.ubo, 0, VK_WHOLE_SIZE};
+    const VkDescriptorImageInfo imgBase{m_pbrSampler, tBase.view,
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo imgNorm{m_pbrSampler, tNorm.view,
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo imgMR{m_pbrSampler, tMR.view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorImageInfo imgEmis{m_pbrSampler, tEmis.view,
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+
+    VkWriteDescriptorSet writes[5]{};
+    for (VkWriteDescriptorSet& w : writes)
+    {
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = m.set;
+        w.descriptorCount = 1;
+    }
+    writes[0].dstBinding = 0;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[0].pBufferInfo = &uboInfo;
+    writes[1].dstBinding = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pImageInfo = &imgBase;
+    writes[2].dstBinding = 2;
+    writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[2].pImageInfo = &imgNorm;
+    writes[3].dstBinding = 3;
+    writes[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[3].pImageInfo = &imgMR;
+    writes[4].dstBinding = 4;
+    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[4].pImageInfo = &imgEmis;
+    vkUpdateDescriptorSets(dev, 5, writes, 0, nullptr);
+    return true;
+}
+
+int RenderSystem::CreateMaterial(const GpuMaterial& desc, const TexturePool* textures,
+                                 const std::string& debugName)
+{
+    (void)debugName;
+    if (!m_ready || m_pbrSetLayout == VK_NULL_HANDLE) return -1;
+    VkDevice dev = m_ctx->Device();
+
+    GpuMaterial m = desc;
+    if (!CreateBuffer(48, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                      &m.ubo, &m.uboMemory))
+        return -1;
+
+    VkDescriptorSetAllocateInfo dsi{};
+    dsi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    dsi.descriptorPool = m_pbrDescriptorPool;
+    dsi.descriptorSetCount = 1;
+    dsi.pSetLayouts = &m_pbrSetLayout;
+    if (vkAllocateDescriptorSets(dev, &dsi, &m.set) != VK_SUCCESS)
+    {
+        vkDestroyBuffer(dev, m.ubo, nullptr);
+        vkFreeMemory(dev, m.uboMemory, nullptr);
+        return -1;
+    }
+
+    m.valid = true;
+    WriteMaterialUbo(m);
+    WriteMaterialDescriptors(m, textures);
+
+    if (!m_materialFree.empty())
+    {
+        const i32 id = m_materialFree.back();
+        m_materialFree.pop_back();
+        m_materials[id] = std::move(m);
+        return id;
+    }
+    m_materials.push_back(std::move(m));
+    return static_cast<int>(m_materials.size() - 1);
+}
+
+bool RenderSystem::RebindMaterial(int id, const TexturePool* textures)
+{
+    if (id < 0 || id >= static_cast<int>(m_materials.size())) return false;
+    GpuMaterial& m = m_materials[id];
+    if (!m.valid) return false;
+    WriteMaterialUbo(m);
+    return WriteMaterialDescriptors(m, textures);
+}
+
+const RenderSystem::GpuMaterial& RenderSystem::GetMaterial(int id) const
+{
+    static const GpuMaterial kInvalid{};
+    if (id < 0 || id >= static_cast<int>(m_materials.size())) return kInvalid;
+    return m_materials[id];
+}
+
+void RenderSystem::DestroyMaterial(int id)
+{
+    if (id < 0 || id >= static_cast<int>(m_materials.size())) return;
+    GpuMaterial& m = m_materials[id];
+    if (!m.valid) return;
+    VkDevice dev = m_ctx->Device();
+    vkFreeDescriptorSets(dev, m_pbrDescriptorPool, 1, &m.set);
+    vkDestroyBuffer(dev, m.ubo, nullptr);
+    vkFreeMemory(dev, m.uboMemory, nullptr);
+    m = GpuMaterial{};
+    m_materialFree.push_back(id);
+}
+
+// ------------------------------------------------------------- draw PBR
+
+void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
+                                const std::vector<RenderItem>& items,
+                                const vc::math::Mat4& viewProj,
+                                const TexturePool* textures)
+{
+    if (m_pbrPipeline == VK_NULL_HANDLE || textures == nullptr) return;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrPipeline);
+
+    for (const RenderItem& it : items)
+    {
+        if (it.materialId < 0) continue;
+        if (it.meshId < 0 || it.meshId >= static_cast<int>(m_meshes.size()))
+            continue;
+        if (!m_meshIsPnu[it.meshId]) continue; // mesh PNC: outro pipeline
+
+        const GpuMaterial& mat = m_materials[it.materialId];
+        if (!mat.valid) continue;
+        const GpuMesh& mesh = m_meshes[it.meshId];
+
+        PushConstants pc;
+        pc.model = it.model;
+        pc.viewProj = viewProj;
+        vkCmdPushConstants(cmd, m_pbrLayout, VK_SHADER_STAGE_VERTEX_BIT,
+                           0, sizeof(PushConstants), &pc);
+
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                m_pbrLayout, 0, 1, &mat.set, 0, nullptr);
+
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer, &offset);
+        vkCmdBindIndexBuffer(cmd, mesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+
+        const u32 indexCount = (it.submeshIndexCount > 0)
+            ? it.submeshIndexCount : mesh.indexCount;
+        const u32 firstIndex = it.submeshIndexCount > 0
+            ? it.submeshBaseIndex : 0;
+        vkCmdDrawIndexed(cmd, indexCount, 1, firstIndex, 0, 0);
+        m_stats.drawCalls++;
+    }
+}
+
+void RenderSystem::ShutdownPbr()
+{
+    VkDevice dev = (m_ctx != nullptr) ? m_ctx->Device() : VK_NULL_HANDLE;
+    if (dev == VK_NULL_HANDLE) return;
+    for (GpuMaterial& m : m_materials)
+    {
+        if (!m.valid) continue;
+        vkFreeDescriptorSets(dev, m_pbrDescriptorPool, 1, &m.set);
+        vkDestroyBuffer(dev, m.ubo, nullptr);
+        vkFreeMemory(dev, m.uboMemory, nullptr);
+    }
+    m_materials.clear();
+    m_materialFree.clear();
+    if (m_pbrPipeline != VK_NULL_HANDLE)
+        vkDestroyPipeline(dev, m_pbrPipeline, nullptr);
+    if (m_pbrLayout != VK_NULL_HANDLE)
+        vkDestroyPipelineLayout(dev, m_pbrLayout, nullptr);
+    if (m_pbrSampler != VK_NULL_HANDLE)
+        vkDestroySampler(dev, m_pbrSampler, nullptr);
+    if (m_pbrDescriptorPool != VK_NULL_HANDLE)
+        vkDestroyDescriptorPool(dev, m_pbrDescriptorPool, nullptr);
+    if (m_pbrSetLayout != VK_NULL_HANDLE)
+        vkDestroyDescriptorSetLayout(dev, m_pbrSetLayout, nullptr);
+    m_pbrPipeline = VK_NULL_HANDLE;
+    m_pbrLayout = VK_NULL_HANDLE;
+    m_pbrSampler = VK_NULL_HANDLE;
+    m_pbrDescriptorPool = VK_NULL_HANDLE;
+    m_pbrSetLayout = VK_NULL_HANDLE;
+}
+
+
+bool RenderSystem::UpdateMaterialFactors(int id, vc::math::Vec4 baseColor,
+                                         vc::math::Vec3 emissive, f32 metallic,
+                                         f32 roughness)
+{
+    if (id < 0 || id >= static_cast<int>(m_materials.size())) return false;
+    GpuMaterial& m = m_materials[id];
+    if (!m.valid) return false;
+    m.baseColor = baseColor;
+    m.emissive = emissive;
+    m.metallic = metallic;
+    m.roughness = roughness;
+    WriteMaterialUbo(m);
+    return true;
 }
 
 } // namespace vygo::vr

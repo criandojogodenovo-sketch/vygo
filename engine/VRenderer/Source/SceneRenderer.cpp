@@ -6,6 +6,10 @@
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
 #include "VRenderer/Geometry.hpp"
+#include "VAssets/AssetManager.hpp"
+
+#include <fstream>
+#include <sstream>
 
 namespace vygo::vr
 {
@@ -66,6 +70,40 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
         vo::VMeshRenderer* mr = obj->FindComponent<vo::VMeshRenderer>();
         if (mr == nullptr || !mr->IsRenderable() || !mr->Enabled()) return;
 
+        // asset importado? (meshName é caminho relativo de asset em cache)
+        if (m_assets != nullptr)
+        {
+            va::AssetHandle ah = m_assets->Find(mr->meshName);
+            if (ah.IsValid())
+            {
+                if (std::shared_ptr<va::ImportedModel> model = m_assets->Get(ah))
+                {
+                    const int meshId = EnsureAssetUploaded(mr->meshName);
+                    if (meshId >= 0)
+                    {
+                        // uma RenderItem por submesh (material próprio)
+                        const va::MeshData& md = model->data.mesh;
+                        for (u32 si = 0; si < md.submeshes.size(); ++si)
+                        {
+                            const va::SubMeshData& sm = md.submeshes[si];
+                            RenderItem item;
+                            item.model = obj->WorldMatrix();
+                            item.meshId = meshId;
+                            item.isLine = false;
+                            item.color = {1, 1, 1};
+                            item.materialId = MaterialIdFor(mr->meshName,
+                                                            sm.materialIndex);
+                            item.submeshBaseIndex = sm.firstIndex;
+                            item.submeshIndexCount = sm.indexCount;
+                            outItems.push_back(item);
+                        }
+                        return; // servido pelo pipeline PBR
+                    }
+                }
+            }
+        }
+
+        // clássico: mesh built-in pelo nome
         RenderItem item;
         item.model = obj->WorldMatrix();
         item.meshId = MeshIdFor(mr->meshName);
@@ -89,6 +127,196 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             outItems.push_back(gi);
         }
     }
+}
+
+// ======================================================== assets (Marco 4)
+
+void SceneRenderer::BindAssets(va::AssetManager* assets)
+{
+    m_assets = assets;
+}
+
+const SceneRenderer::UploadedAsset* SceneRenderer::FindUploaded(const std::string& p) const
+{
+    for (const UploadedAsset& u : m_uploaded)
+        if (u.assetPath == p) return &u;
+    return nullptr;
+}
+
+SceneRenderer::UploadedAsset* SceneRenderer::FindUploaded(const std::string& p)
+{
+    for (UploadedAsset& u : m_uploaded)
+        if (u.assetPath == p) return &u;
+    return nullptr;
+}
+
+SceneRenderer::UploadedAsset& SceneRenderer::TouchUploaded(const std::string& p)
+{
+    if (UploadedAsset* u = FindUploaded(p)) return *u;
+    UploadedAsset u;
+    u.assetPath = p;
+    m_uploaded.push_back(std::move(u));
+    return m_uploaded.back();
+}
+
+int SceneRenderer::EnsureAssetUploaded(const std::string& assetPath)
+{
+    if (m_rs == nullptr || m_assets == nullptr || !m_rs->IsReady())
+        return -1;
+
+    UploadedAsset& ua = TouchUploaded(assetPath);
+    if (ua.meshId >= 0) return ua.meshId; // cache
+
+    va::AssetHandle h = m_assets->Find(assetPath);
+    std::shared_ptr<va::ImportedModel> model =
+        (h.IsValid()) ? m_assets->Get(h) : nullptr;
+    if (model == nullptr) return -1;
+
+    const va::MeshData& md = model->data.mesh;
+
+    // MeshData (SoA) → MeshPNU (AoS p/ upload)
+    vr::MeshPNU mesh;
+    const usize vcount = md.VertexCount();
+    mesh.vertices.reserve(vcount);
+    const bool hasN = md.HasNormals();
+    const bool hasUV = md.HasUVs();
+    for (usize v = 0; v < vcount; ++v)
+    {
+        vr::VertexPNU vtx(
+            md.positions[v * 3], md.positions[v * 3 + 1], md.positions[v * 3 + 2],
+            hasN ? md.normals[v * 3] : 0.0f,
+            hasN ? md.normals[v * 3 + 1] : 1.0f,
+            hasN ? md.normals[v * 3 + 2] : 0.0f,
+            hasUV ? md.uvs[v * 2] : 0.5f,
+            hasUV ? md.uvs[v * 2 + 1] : 0.5f);
+        mesh.vertices.push_back(vtx);
+    }
+    mesh.indices = md.indices; // já absolutos (submesh base incluída)
+    // NOTA: índices do MeshData são absolutos no modelo; submesh usa
+    // firstIndex/count no RenderItem. O draw PBR faz offset correto.
+
+    if (!m_rs->IsReady() || !m_rs->PbrReady()) return -1;
+    const int meshId = m_rs->UploadMeshPNU(mesh, "asset:" + assetPath);
+    if (meshId < 0) return -1;
+    ua.meshId = meshId;
+
+    // ---- texturas: cada TextureRef do modelo → TexturePool
+    // id no pool: "<assetPath>#<slot>#<texIdx>"
+    auto texName = [&assetPath](u32 slot, u32 idx) -> std::string
+    {
+        return assetPath + "#" + std::to_string(slot) + "#" +
+               std::to_string(idx);
+    };
+    auto uploadTex = [&](const va::TextureRef& t, u32 texIdx) -> int
+    {
+        if (t.path.empty()) return -1;
+        const std::string poolName = texName(static_cast<u32>(t.slot), texIdx);
+        // já no pool?
+        int existing = textures.Find(poolName);
+        if (existing >= 0) return existing;
+
+        // embedded:// → procurar no buffer GLTF é trabalho do importador
+        // (imagens incorporadas ficam como ficheiros ao lado do fonte na
+        // importação em disco; em RAM, embedded não suportado no M4)
+        if (t.path.rfind("embedded://", 0) == 0) return -1;
+
+        // ficheiro: ler + descodificar
+        std::string abs = m_assets->Resolve(t.path);
+        std::ifstream f(abs, std::ios::binary);
+        if (!f.is_open()) return -1;
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        const std::string bytes = ss.str();
+        if (bytes.empty()) return -1;
+
+        u32 w = 0, hgt = 0;
+        std::string err;
+        std::vector<u8> rgba = va::AssetManager::DecodeTexture(
+            reinterpret_cast<const u8*>(bytes.data()), bytes.size(),
+            &w, &hgt, &err);
+        if (rgba.empty()) return -1;
+        return textures.Upload(poolName, rgba.data(), w, hgt);
+    };
+
+    // por material: slots → índices no pool
+    ua.materialIds.clear();
+    ua.textureIds.clear();
+    for (const va::MaterialData& mm : model->data.materials)
+    {
+        vr::RenderSystem::GpuMaterial gm;
+        gm.baseColor = mm.baseColorFactor;
+        gm.emissive = mm.emissiveFactor;
+        gm.metallic = mm.metallicFactor;
+        gm.roughness = mm.roughnessFactor;
+        gm.doubleSided = mm.doubleSided;
+
+        u32 texIdx = 0;
+        for (const va::TextureRef& t : mm.textures)
+        {
+            const int tid = uploadTex(t, texIdx++);
+            if (tid >= 0) ua.textureIds.push_back(tid);
+            switch (t.slot)
+            {
+                case va::TextureRef::Slot::BaseColor:
+                    gm.texBaseColor = tid; break;
+                case va::TextureRef::Slot::Normal:
+                    gm.texNormal = tid; break;
+                case va::TextureRef::Slot::MetallicRoughness:
+                    gm.texMetalRough = tid; break;
+                case va::TextureRef::Slot::Emissive:
+                    gm.texEmissive = tid; break;
+                case va::TextureRef::Slot::Occlusion: break; // não usado M4
+            }
+        }
+
+        const int matId = m_rs->CreateMaterial(gm, &textures,
+                                               "mat:" + assetPath);
+        ua.materialIds.push_back(matId);
+    }
+
+    return ua.meshId;
+}
+
+int SceneRenderer::MaterialIdFor(const std::string& assetPath,
+                                 u32 materialIndex) const
+{
+    const UploadedAsset* ua = FindUploaded(assetPath);
+    if (ua == nullptr) return -1;
+    if (materialIndex >= ua->materialIds.size()) return -1;
+    return ua->materialIds[materialIndex];
+}
+
+
+bool SceneRenderer::RebindAssetMaterials(const std::string& assetPath)
+{
+    if (m_rs == nullptr || m_assets == nullptr) return false;
+    const UploadedAsset* ua = FindUploaded(assetPath);
+    if (ua == nullptr) return false;
+    std::shared_ptr<va::ImportedModel> model =
+        m_assets->Get(m_assets->Find(assetPath));
+    if (model == nullptr) return false;
+    if (ua->materialIds.size() != model->data.materials.size())
+        return false; // desincronizado: reupload completo na próxima coleta
+
+    bool all = true;
+    for (usize mi = 0; mi < model->data.materials.size(); ++mi)
+    {
+        const va::MaterialData& md = model->data.materials[mi];
+        const int matId = ua->materialIds[mi];
+        if (matId < 0) { all = false; continue; }
+
+        // rebuild do GpuMaterial com os fatores atuais do modelo
+        vr::RenderSystem::GpuMaterial gm;
+        gm.baseColor = md.baseColorFactor;
+        gm.emissive = md.emissiveFactor;
+        gm.metallic = md.metallicFactor;
+        gm.roughness = md.roughnessFactor;
+        gm.doubleSided = md.doubleSided;
+        // fatores atualizados no GpuMaterial + UBO reescrito
+        m_rs->UpdateMaterialFactors(matId, gm.baseColor, gm.emissive,
+                                    gm.metallic, gm.roughness);
+    }
+    return all;
 }
 
 } // namespace vygo::vr

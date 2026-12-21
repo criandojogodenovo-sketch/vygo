@@ -27,3 +27,19 @@ add_test(NAME editor COMMAND vygo_test_editor)
 add_executable(vygo_test_scene_serialization test_scene_serialization.cpp)
 target_link_libraries(vygo_test_scene_serialization PRIVATE vygo_engine)
 add_test(NAME scene_serialization COMMAND vygo_test_scene_serialization)
+
+# Marco 4: fixtures GLTF/GLB (geradas por script — CC0)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/generated/duas_caixas.glb
+    COMMAND ${CMAKE_COMMAND} -E env python3 ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_fixtures.py
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_fixtures.py)
+add_custom_target(vygo_fixtures ALL
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/generated/duas_caixas.glb)
+
+# Marco 4: pipeline de assets (import/load/v3d/cache/render offscreen)
+add_executable(vygo_test_assets test_assets.cpp)
+target_link_libraries(vygo_test_assets PRIVATE vygo_engine)
+target_compile_definitions(vygo_test_assets PRIVATE
+    VYGO_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/generated")
+add_dependencies(vygo_test_assets vygo_fixtures)
+add_test(NAME assets COMMAND vygo_test_assets
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

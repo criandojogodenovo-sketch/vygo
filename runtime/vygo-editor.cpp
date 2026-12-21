@@ -10,6 +10,8 @@
 #include "VEditor/ProjectManager.hpp"
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
+#include "VAssets/AssetManager.hpp"
+#include "VEditor/EditorUI.hpp"
 
 #if defined(VYGO_PLATFORM_SDL3)
 #include <imgui.h>
@@ -20,6 +22,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 using namespace vygo;
@@ -35,9 +38,11 @@ struct EditorApp
     ved::Editor       editor;
     ved::EditorUI     ui;
     ved::ProjectDesc  project;
+    va::AssetManager  assets;
     bool              projectOpen = false;
     bool              imguiReady = false;
     bool              noUI = false; // modo debug: render sem UI
+    bool              importDemo = false; // importar fixture na 1ª vez
 };
 
 EditorApp g_app;
@@ -78,12 +83,26 @@ ved::Ray CursorRay(int mouseX, int mouseY)
 
 // -------------------------------------------------------------- overlay UI
 
+#ifndef VYGO_EDITOR_FIXTURES
+#define VYGO_EDITOR_FIXTURES "tests/fixtures/generated"
+#endif
+
 #if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
 
 void OverlayImGui(void*, VkCommandBuffer cmd)
 {
     if (!g_app.noUI)
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+}
+
+/// Callback do painel Assets: importa (ou reimporta) o caminho pedido.
+bool EditorImportCallback(void*, const std::string& path)
+{
+    va::AssetResult r = g_app.assets.ImportModel(path);
+    if (!r.ok)
+        std::fprintf(stderr, "import %s: %s\n", path.c_str(),
+                     r.message.c_str());
+    return r.ok;
 }
 
 /// Encaminha eventos SDL ao ImGui (hook cru da plataforma).
@@ -290,6 +309,43 @@ int main(int argc, char** argv)
     }
     g_app.projectOpen = true;
 
+    // ---- assets (M4): gestor ligado à raiz do projeto
+    g_app.assets.BindProject(projectDir, nullptr);
+
+    // ligar o pipeline de assets ao renderer da cena
+    if (vr::SceneRenderer* sr = runtime.SceneRenderer(); sr != nullptr)
+    {
+        sr->BindAssets(&g_app.assets);
+        sr->textures.Initialize(rs);
+        g_app.ui.BindAssets(&g_app.assets, sr);
+        g_app.ui.SetImportCallback(nullptr, EditorImportCallback);
+    }
+
+    // cópia da fixture de demonstração para o projeto (1ª execução)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(
+            projectDir + "/Assets/Imported", ec);
+        for (const char* f : {"duas_caixas.gltf", "duas_caixas.bin",
+                              "duas_caixas.glb", "checker.png"})
+        {
+            const std::string src =
+                std::string(VYGO_EDITOR_FIXTURES) + "/" + f;
+            const std::string dst = projectDir + "/Assets/Imported/" + f;
+            if (!std::filesystem::exists(dst, ec) &&
+                std::filesystem::exists(src, ec))
+                std::filesystem::copy_file(src, dst,
+                    std::filesystem::copy_options::overwrite_existing, ec);
+        }
+        // importa a fixture (a partir da 2ª sessão o .gltf reimporta igual)
+        va::AssetResult ir = g_app.assets.ImportModel(
+            "Assets/Imported/duas_caixas.glb");
+        if (ir.ok)
+            std::printf("asset demo importado: Assets/Imported/duas_caixas.glb\n");
+        else
+            std::printf("asset demo: %s\n", ir.message.c_str());
+    }
+
     // cena inicial do projeto -> runtime; se vazia, cria conteúdo de arranque
     {
         const std::string scenePath =
@@ -314,6 +370,23 @@ int main(int argc, char** argv)
             // conteúdo de demonstração (cubo + filhos + câmara)
             const vc::ObjectId cubeId =
                 g_app.editor.CreateObject("Cubo", true);
+
+            // asset demo (M4): instanciar o modelo importado na cena
+            if (va::AssetHandle ah = g_app.assets.Find(
+                    "Assets/Imported/duas_caixas.glb"); ah.IsValid())
+            {
+                if (std::shared_ptr<va::ImportedModel> mdl =
+                        g_app.assets.Get(ah))
+                {
+                    const vc::ObjectId rootId =
+                        ved::EditorUI::InstantiateModelToScene(
+                            &runtime.Scene(), &g_app.editor, mdl,
+                            "Assets/Imported/duas_caixas.glb");
+                    if (rootId != vc::kInvalidObjectId)
+                        std::printf("asset demo instanciado na cena (raiz id %u)\n",
+                                    rootId.index);
+                }
+            }
             if (vo::VObject* cube = runtime.Scene().Find(cubeId))
             {
                 cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
