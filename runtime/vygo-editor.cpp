@@ -285,7 +285,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     desc.renderer.appName      = "VYGO Editor";
     desc.maxFrames = frames;
 
-    VYGO_STAGE("arranque: inicializar runtime (SDL3 + Vulkan)");
+    VYGO_STAGE("VYGO_BOOT_005 Inicializar runtime (SDL3+Vulkan)");
     vrt::Runtime runtime;
     if (!runtime.Initialize(desc))
     {
@@ -314,7 +314,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         runtime.Shutdown();
         return 2;
     }
-    VYGO_STAGE("Vulkan ativo: render system pronto");
+    VYGO_STAGE("VYGO_BOOT_007 Vulkan ativo: render system pronto (swapchain ok)");
 
     // ---- editor core + UI
     g_app.editor.BindScene(&runtime.Scene());
@@ -512,9 +512,23 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     initInfo.MinImageCount = 2;
     initInfo.ImageCount = 2;
     initInfo.DescriptorPoolSize = 128;
-    ImGui_ImplVulkan_Init(&initInfo);
+    initInfo.CheckVkResultFn = [](VkResult r) // 5B.2: erros Vulkan do backend
+    {                          // deixam de ser silenciosos
+        if (r != VK_SUCCESS)
+        {
+            std::fprintf(stderr, "[VYGO] ImGui-Vulkan erro VkResult=%d\n", (int)r);
+            VYGO_STAGE("ImGui-Vulkan: erro VkResult %d", (int)r);
+        }
+    };
+    if (!ImGui_ImplVulkan_Init(&initInfo))
+    {
+        VYGO_STAGE("FALHA CRITICA: ImGui_ImplVulkan_Init() — encerrando (exit 4)");
+        std::fprintf(stderr, "VYGO Editor: ImGui Vulkan init falhou\n");
+        runtime.Shutdown();
+        return 4;
+    }
     g_app.imguiReady = true;
-    VYGO_STAGE("ImGui Vulkan pronto");
+    VYGO_STAGE("VYGO_BOOT_008 ImGui Vulkan pronto");
 
     // overlay da UI dentro do render pass do runtime
     rs->SetOverlayCallback(nullptr, OverlayImGui);
@@ -527,7 +541,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     runtime.Platform()->SetRawEventHook(nullptr, EditorSDLEventHook);
 
     // ---- ciclo principal (o hook do editor corre a UI/gizmos por frame)
-    VYGO_STAGE("ciclo principal iniciado");
+    VYGO_STAGE("VYGO_BOOT_010 ciclo principal iniciado (primeiro frame a seguir)");
     const int exitCode = runtime.Run();
     VYGO_STAGE("ciclo principal terminou (exit %d) — encerrando ordenadamente", exitCode);
 
@@ -599,7 +613,7 @@ int main(int argc, char** argv)
 int main(int argc, char** argv)
 {
     (void)argc; (void)argv;
-    VYGO_STAGE("SDL_main: arranque VYGO Editor 0.1 (Android)");
+    VYGO_STAGE("VYGO_BOOT_001 SDL_main: arranque VYGO Editor 0.1 (Android)");
     const std::string filesDir = vygo::vp::AndroidFilesDir();
     VYGO_STAGE("pasta de ficheiros: %s", filesDir.c_str());
     const std::string projectDir = filesDir + "/MeuProjeto";

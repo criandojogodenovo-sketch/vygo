@@ -250,8 +250,17 @@ public:
                 }
 
                 case SDL_EVENT_FINGER_UP:
+                case SDL_EVENT_FINGER_CANCELED: // 5B.2: cancelamento = UP
                 {
+                    // 5B.2: fingerID e opaco (Android: >=1 e arbitrario) —
+                    // NUNCA indexar arrays sem guardar (era OOB -> SIGSEGV).
                     const usize finger = static_cast<usize>(e.tfinger.fingerID);
+                    if (finger >= decltype(m_input)::kMaxTouches)
+                    {
+                        // fora dos limites: so limpar via SetTouch (ignora);
+                        // nao ha estado valido para este id
+                        break;
+                    }
                     m_input.SetTouch(finger, m_input.touchX[finger],
                                      m_input.touchY[finger], false);
                     if (finger == 0)

@@ -98,7 +98,32 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
                                 "RenderSystem: nenhuma fila apresenta na superficie");
             return false;
         }
-        vkGetDeviceQueue(ctx->Device(), m_presentFamily, 0, &m_presentQueue);
+        // 5B.2 (A.1): o device lógico só criou fila para a família GRÁFICA
+        // (RendererContext::CreateLogicalDevice). Se a família de apresentação
+        // for outra, vkGetDeviceQueue devolveria NULL e o primeiro
+        // vkQueuePresentKHR seria SIGSEGV (ecrã preto + crash). Preferir a
+        // família gráfica quando suporta present (caso esmagador em Adreno/
+        // Mali); senão falhar limpo com diagnóstico.
+        VkBool32 graphicsPresents = VK_FALSE;
+        const u32 g = ctx->GraphicsQueueFamily();
+        if (g < familyCount)
+            vkGetPhysicalDeviceSurfaceSupportKHR(pd, g, m_surfaceKHR, &graphicsPresents);
+        if (graphicsPresents == VK_TRUE)
+        {
+            m_presentFamily = g;
+            m_presentQueue = ctx->GraphicsQueue();
+        }
+        else
+        {
+            if (g_rsHub)
+                g_rsHub->Report(vd::Severity::Critical, VYGO_DIAG_CODE(Renderer, 41),
+                    "present suportado so por familia sem fila criada no device; "
+                    "recriar device com ambas as familias (nao implementado) — "
+                    "encerrando com diagnostico em vez de SIGSEGV");
+            return false;
+        }
+        if (m_presentQueue == VK_NULL_HANDLE)
+            vkGetDeviceQueue(ctx->Device(), m_presentFamily, 0, &m_presentQueue);
     }
 
     if (!CreateRenderPass()) return false;
@@ -1519,7 +1544,8 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
 
     for (const RenderItem& it : items)
     {
-        if (it.materialId < 0) continue;
+        if (it.materialId < 0) continue; // 5B.2: bounds check abaixo
+        if (it.materialId >= static_cast<int>(m_materials.size())) continue;
         if (it.meshId < 0 || it.meshId >= static_cast<int>(m_meshes.size()))
             continue;
         if (it.meshId >= static_cast<int>(m_meshIsPnu.size()) ||
