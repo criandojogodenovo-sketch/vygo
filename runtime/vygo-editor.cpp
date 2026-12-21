@@ -28,6 +28,7 @@
 #endif
 
 #include <cstdio>
+#include <cstdarg>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -241,21 +242,74 @@ bool SaveScreenshot(const std::string& path)
 
 } // namespace
 
-// ------------------------------------------------- diagnóstico 5B.1
-// Logcat (Android) com tag VYGO em cada etapa crítica do arranque;
-// no desktop escreve no stdout normal. Nunca silenciar falhas.
+// --------------------------------------------- diagnóstico 5B.6 (logger)
+// O logger antigo passava a string crua ao AndroidLog: %s/%d apareciam
+// literais no logcat. Aqui a linha é formatada com vsnprintf antes de sair
+// para stderr e para o logcat (tag VYGO). Em falha crítica, o Android mostra
+// uma SDL_ShowSimpleMessageBox com o diagnóstico em vez de fechar a seco.
+namespace
+{
+std::string VYGOFormatStage(const char* fmt, va_list ap)
+{
+    char buf[2048];
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    return buf;
+}
+
 #if defined(VYGO_ANDROID)
-#define VYGO_STAGE(msg, ...) do { \
-    std::fprintf(stderr, "[VYGO] " msg "\n", ##__VA_ARGS__); \
-    std::fflush(stderr); \
-    vygo::vp::AndroidLog(("[VYGO] " + std::string(msg)).c_str()); \
-} while (0)
+void VYGOStageEmit(const std::string& line)
+{
+    std::fprintf(stderr, "[VYGO] %s\n", line.c_str());
+    std::fflush(stderr);
+    vygo::vp::AndroidLog(line.c_str());
+}
+
+void VYGOFatalBox(const char* title, const std::string& body)
+{
+    std::string msg = body;
+    if (msg.size() > 1800) msg.resize(1800);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg.c_str(), nullptr);
+}
+
+std::string VYGODiagSummary(vrt::Runtime& rt)
+{
+    std::string out;
+    if (const vygo::vd::RingBufferSink* ring = rt.Diag().Ring())
+    {
+        for (const vygo::vd::Record& rec : ring->Records())
+        {
+            if (rec.severity < vygo::vd::Severity::Error) continue;
+            out += std::string(vygo::vd::ToString(rec.severity)) + " " +
+                   rec.code.ToString() + ": " + rec.message;
+            if (!rec.detail.empty()) out += " [" + rec.detail + "]";
+            out += "\n";
+        }
+    }
+    if (out.empty()) out = rt.StatusReport();
+    return out;
+}
 #else
-#define VYGO_STAGE(msg, ...) do { \
-    std::fprintf(stderr, "[VYGO] " msg "\n", ##__VA_ARGS__); \
-    std::fflush(stderr); \
-} while (0)
+void VYGOStageEmit(const std::string& line)
+{
+    std::fprintf(stderr, "[VYGO] %s\n", line.c_str());
+    std::fflush(stderr);
+}
+
+void VYGOFatalBox(const char*, const std::string&) {}
+
+std::string VYGODiagSummary(vrt::Runtime& rt)
+{
+    return rt.StatusReport();
+}
 #endif
+} // namespace
+
+#define VYGO_STAGE(msg, ...) do { \
+    va_list _vygoAp; va_start(_vygoAp, msg); \
+    const std::string _vygoLine = VYGOFormatStage((msg), _vygoAp); \
+    va_end(_vygoAp); \
+    VYGOStageEmit(_vygoLine); \
+} while (0)
 
 // --------------------------------------------------------------------- main
 
@@ -289,8 +343,13 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     vrt::Runtime runtime;
     if (!runtime.Initialize(desc))
     {
-        VYGO_STAGE("FALHA CRITICA: runtime.Initialize() — ver diagnostico");
-        std::fprintf(stderr, "VYGO Editor: inicializacao falhou\n");
+        const std::string diag = VYGODiagSummary(runtime);
+        VYGO_STAGE("FALHA CRITICA: runtime.Initialize() — diagnostico:\n%s",
+                   diag.c_str());
+        std::fprintf(stderr, "VYGO Editor: inicializacao falhou\n%s\n",
+                     diag.c_str());
+        VYGOFatalBox("VYGO: inicializacao falhou", diag);
+        runtime.Shutdown();
         return 1;
     }
     g_app.runtime = &runtime;
@@ -303,14 +362,17 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     vr::RenderSystem* rs = runtime.Render();
     if (rs == nullptr)
     {
-        // 5B.1: em Android isto encerrava a app em ~1s sem explicação.
-        // Agora: mensagem clara no logcat ANTES de sair (o utilizador
-        // pode consultar; a CI falha o teste se isto aparecer).
-        VYGO_STAGE("FALHA CRITICA: sem Vulkan/surface — o dispositivo "
-                   "nao suporta Vulkan ou a surface nao foi criada. "
-                   "Encerrando (exit 2).");
-        std::fprintf(stderr, "VYGO Editor: sem Vulkan — impossivel editar "
-                             "(usar vygo-bootstrap para headless)\n");
+        // 5B.6: diagnóstico Vulkan explícito (estado + notas + detalhes do hub)
+        // e diálogo em Android em vez de fecho silencioso (exit 2).
+        std::string diag = "Estado Vulkan: " + runtime.Renderer().DescribeState() + "\n";
+        for (const std::string& note : runtime.Renderer().Trace().notes)
+            diag += "- " + note + "\n";
+        diag += VYGODiagSummary(runtime);
+        VYGO_STAGE("FALHA CRITICA: sem Vulkan/surface — diagnostico:\n%s",
+                   diag.c_str());
+        std::fprintf(stderr, "VYGO Editor: sem Vulkan — impossivel editar\n%s\n",
+                     diag.c_str());
+        VYGOFatalBox("VYGO: sem Vulkan/superfície", diag);
         runtime.Shutdown();
         return 2;
     }
@@ -337,9 +399,11 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         {
             // 5B.1: caminho não gravável (causa clássica: fallback
             // /sdcard em scoped storage). Logcat explícito + saída 3.
+            const std::string diag = "projeto: " + projectDir + "\n" + pe.message;
             VYGO_STAGE("FALHA CRITICA: criar projeto em '%s': %s",
                        projectDir.c_str(), pe.message.c_str());
             std::fprintf(stderr, "falha ao criar projeto: %s\n", pe.message.c_str());
+            VYGOFatalBox("VYGO: projeto indisponível", diag);
             runtime.Shutdown();
             return 3;
         }
@@ -526,8 +590,15 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     };
     if (!ImGui_ImplVulkan_Init(&initInfo))
     {
-        VYGO_STAGE("FALHA CRITICA: ImGui_ImplVulkan_Init() — encerrando (exit 4)");
-        std::fprintf(stderr, "VYGO Editor: ImGui Vulkan init falhou\n");
+        const std::string diag =
+            "ImGui_ImplVulkan_Init falhou (device=" +
+            std::string(runtime.Renderer().PhysicalDevice().name) + ").\n" +
+            VYGODiagSummary(runtime);
+        VYGO_STAGE("FALHA CRITICA: ImGui_ImplVulkan_Init() — diagnostico:\n%s",
+                   diag.c_str());
+        std::fprintf(stderr, "VYGO Editor: ImGui Vulkan init falhou\n%s\n",
+                     diag.c_str());
+        VYGOFatalBox("VYGO: interface gráfica falhou", diag);
         runtime.Shutdown();
         return 4;
     }

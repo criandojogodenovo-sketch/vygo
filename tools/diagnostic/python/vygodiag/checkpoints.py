@@ -111,7 +111,7 @@ CATALOG: list[Checkpoint] = [
                fatal_subsystem="runtime"),
     Checkpoint("cp-platform-window", "Janela SDL3/nativa criada", "sdl", "inferred",
                patterns=[r"runtime pronto", r"SDL_CreateWindow|janela nativa"],
-               fatal=[r"falha.*janela|SDL_CreateWindow.*fail"],
+               fatal=[r"falha.*janela|SDL_CreateWindow.*(fail|falhou|falha)|SDL_Vulkan_CreateSurface.*(fail|falhou|falha)"],
                fatal_subsystem="SDL3-video"),
 
     # --- Vulkan
@@ -177,10 +177,12 @@ CATALOG: list[Checkpoint] = [
                patterns=[r"VYGO_BOOT_010"],
                fatal=[r"ciclo principal terminou \(([2-9]|\d{2,})"],
                fatal_subsystem="ciclo-principal"),
-    Checkpoint("cp-first-frame", "Primeiro frame renderizado", "loop", "evidence",
-               note="Evidência: screenshot não vazio + BOOT_010; sem capture fica INFO."),
-    Checkpoint("cp-first-present", "Primeiro present à superfície", "loop", "evidence",
-               note="Sem log dedicado; evidência por frame apresentado e ausência de erros de swapchain."),
+    Checkpoint("cp-first-frame", "Primeiro frame renderizado", "loop", "marker",
+               patterns=[r"VYGO_BOOT_012 primeiro command buffer"],
+               note="Evidência direta do primeiro vkQueueSubmit (5B.6)."),
+    Checkpoint("cp-first-present", "Primeiro present à superfície", "loop", "marker",
+               patterns=[r"VYGO_BOOT_011 primeiro present"],
+               note="Evidência direta do primeiro vkQueuePresentKHR (5B.6)."),
 ]
 
 for _c in CATALOG:

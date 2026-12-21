@@ -12,6 +12,15 @@
 #include <cstring>
 #include <unordered_map>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define PLAT_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define PLAT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
+#else
+#define PLAT_LOGI(...) ((void)0)
+#define PLAT_LOGE(...) ((void)0)
+#endif
+
 namespace vygo::vp
 {
 
@@ -323,8 +332,22 @@ public:
 
     bool CreateVulkanSurface(VkInstance instance, VkSurfaceKHR* outSurface) const override
     {
-        if (m_window == nullptr || instance == VK_NULL_HANDLE) return false;
-        return SDL_Vulkan_CreateSurface(m_window, instance, nullptr, outSurface);
+        if (m_window == nullptr || instance == VK_NULL_HANDLE)
+        {
+            PLAT_LOGE("surface: janela/instancia nula");
+            return false;
+        }
+        const bool ok = SDL_Vulkan_CreateSurface(m_window, instance, nullptr, outSurface);
+        if (!ok)
+        {
+            PLAT_LOGE("SDL_Vulkan_CreateSurface falhou: %s",
+                      SDL_GetError() ? SDL_GetError() : "(sem mensagem SDL)");
+        }
+        else
+        {
+            PLAT_LOGI("superficie Vulkan SDL3 criada");
+        }
+        return ok;
     }
 
     /// Bloqueia/oculta o cursor (modo órbita do editor).
@@ -342,28 +365,39 @@ public:
 private:
     bool InitWindow(const PlatformDesc& desc)
     {
+        PLAT_LOGI("plataforma: SDL_Init(SDL_INIT_VIDEO)");
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
+            const char* err = SDL_GetError() ? SDL_GetError() : "(sem mensagem)";
+            PLAT_LOGE("SDL_Init(SDL_INIT_VIDEO) falhou: %s", err);
             if (g_sdlHub)
                 g_sdlHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Platform, 10),
-                                 std::string("SDL_Init falhou: ") + SDL_GetError());
+                                 std::string("SDL_Init falhou: ") + err);
             return false;
         }
         m_sdlOwned = true;
+        PLAT_LOGI("SDL_INIT_VIDEO ok");
 
+        PLAT_LOGI("SDL_CreateWindow '%s' %ux%u (VULKAN|RESIZABLE)",
+                  desc.windowTitle.c_str(), desc.windowWidth, desc.windowHeight);
         m_window = SDL_CreateWindow(desc.windowTitle.c_str(),
                                     desc.windowWidth, desc.windowHeight,
                                     SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
         if (m_window == nullptr)
         {
+            const char* err = SDL_GetError() ? SDL_GetError() : "(sem mensagem)";
+            PLAT_LOGE("SDL_CreateWindow falhou: %s", err);
             if (g_sdlHub)
                 g_sdlHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Platform, 11),
-                                 std::string("SDL_CreateWindow falhou: ") + SDL_GetError());
+                                 std::string("SDL_CreateWindow falhou: ") + err);
             SDL_Quit();
             m_sdlOwned = false;
             return false;
         }
         m_windowId = SDL_GetWindowID(m_window);
+        int pw = 0, ph = 0;
+        SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
+        PLAT_LOGI("janela criada id=%u pixels=%dx%d", m_windowId, pw, ph);
         return true;
     }
 

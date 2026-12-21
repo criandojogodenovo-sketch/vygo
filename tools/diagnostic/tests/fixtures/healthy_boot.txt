@@ -8,3 +8,5 @@
 12-21 17:02:01.100  4100  4100 I VYGO : VYGO_BOOT_007 Vulkan ativo: render system pronto (swapchain ok)
 12-21 17:02:01.350  4100  4100 I VYGO : VYGO_BOOT_008 ImGui Vulkan pronto
 12-21 17:02:01.600  4100  4100 I VYGO : VYGO_BOOT_010 ciclo principal iniciado (primeiro frame a seguir)
+12-21 17:02:01.610  4100  4100 I VYGO : VYGO_BOOT_012 primeiro command buffer submetido (frame=1)
+12-21 17:02:01.620  4100  4100 I VYGO : VYGO_BOOT_011 primeiro present VkQueue OK (image=0)

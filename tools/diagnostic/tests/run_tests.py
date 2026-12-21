@@ -78,7 +78,8 @@ class TestHealthyBoot(unittest.TestCase):
 
     def test_boot_markers_pass(self):
         for cid in ("cp-sdl-main", "cp-runtime-init", "cp-vulkan-device",
-                    "cp-imgui-init", "cp-main-loop"):
+                    "cp-imgui-init", "cp-main-loop",
+                    "cp-first-frame", "cp-first-present"):
             self.assertEqual(self.by[cid]["status"], "PASS", cid)
 
     def test_no_fatal_categories(self):
@@ -91,6 +92,27 @@ class TestHealthyBoot(unittest.TestCase):
         from vygodiag.report import verdict
         v = verdict(self.cps, {}, "emulator", device_present=True)
         self.assertEqual(v["verdict"], "BOOT_OK")
+
+
+class TestRuntimeInstrumentationRegression(unittest.TestCase):
+    """Regressão 5B.6: falha Runtime.Initialize deve carregar SDL_GetError e VkResult."""
+
+    def setUp(self):
+        self.text = _read("runtime_platform_failure.txt")
+        self.summary = logparse.summarize(logparse.parse_text(self.text))
+        self.cps = checkpoints.evaluate(self.text, available={"runtime": True})
+        self.by = {c["cp_id"]: c for c in self.cps}
+
+    def test_sdl_error_with_geterror(self):
+        self.assertIn("sdl_error", self.summary)
+
+    def test_numeric_vkresult_categorized(self):
+        self.assertIn("vulkan_error", self.summary)
+
+    def test_runtime_and_platform_checkpoints_fail(self):
+        self.assertEqual(self.by["cp-runtime-init"]["status"], "FAIL")
+        self.assertEqual(self.by["cp-platform-window"]["status"], "FAIL")
+        self.assertNotEqual(self.by["cp-main-loop"]["status"], "PASS")
 
 
 class TestInventoryHonest(unittest.TestCase):

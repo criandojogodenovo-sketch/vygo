@@ -315,6 +315,8 @@ private:
     u32 m_width = 0, m_height = 0;
     u32 m_frameIndex = 0;
     bool m_ready = false;
+    bool m_firstFrameLogged = false;
+    bool m_firstPresentLogged = false;
     bool m_resizePending = false;
     u32 m_pendingWidth = 0, m_pendingHeight = 0;
     RenderStats m_stats{};

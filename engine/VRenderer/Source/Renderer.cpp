@@ -9,6 +9,15 @@
 #include <cstring>
 #include <set>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define VR_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define VR_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
+#else
+#define VR_LOGI(...) ((void)0)
+#define VR_LOGE(...) ((void)0)
+#endif
+
 namespace vygo::vr
 {
 
@@ -98,11 +107,14 @@ RendererState RendererContext::Initialize(const RendererDesc& desc)
     VkResult r = volkInitialize();
     if (r != VK_SUCCESS)
     {
-        m_trace.notes.push_back("volkInitialize falhou: loader Vulkan ausente ou incompativel");
+        m_trace.notes.push_back(std::string("volkInitialize falhou: ") + VkResultToString(r));
+        VR_LOGE("volkInitialize falhou VkResult=%d (%s)",
+                static_cast<int>(r), VkResultToString(r));
         m_state = RendererState::Failed;
         return m_state;
     }
     m_trace.loadersFound = 1;
+    VR_LOGI("volkInitialize ok (VkResult=%d)", static_cast<int>(r));
     m_state = RendererState::LoaderReady;
 
     // ---- passo 2: instância ----------------------------------------------
@@ -217,7 +229,12 @@ bool RendererContext::CreateInstance()
     app.applicationVersion = m_desc.appVersion;
     app.pEngineName        = m_desc.engineName.c_str();
     app.engineVersion      = m_desc.engineVersion;
-    app.apiVersion         = VK_API_VERSION_1_1; // 1.1: base para o pipeline; 1.3 quando houver exigência real
+    // Requisito 5B.6: Vulkan 1.1 é o alvo mínimo; 1.2/1.3 NÃO são exigidos.
+    // Se um driver 1.0 não aceitar 1.1, tenta-se 1.0 como alternativa e
+    // regista-se a degradação; nunca se pede versão superior na instância.
+    static const u32 kInstanceApiCandidates[] = {
+        VK_API_VERSION_1_1, VK_API_VERSION_1_0
+    };
 
     VkInstanceCreateInfo ci{};
     ci.sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -227,12 +244,29 @@ bool RendererContext::CreateInstance()
     ci.enabledExtensionCount   = static_cast<u32>(extensions.size());
     ci.ppEnabledExtensionNames = extensions.empty() ? nullptr : extensions.data();
 
-    VkResult r = vkCreateInstance(&ci, nullptr, &m_instance);
-    if (r != VK_SUCCESS)
+    VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+    for (u32 attempt = 0; attempt < 2; ++attempt)
     {
-        m_trace.notes.push_back(std::string("vkCreateInstance falhou: ") + VkResultToString(r));
-        return false;
+        app.apiVersion = kInstanceApiCandidates[attempt];
+        r = vkCreateInstance(&ci, nullptr, &m_instance);
+        if (r == VK_SUCCESS)
+        {
+            VR_LOGI("vkCreateInstance ok (api=%u.%u, ext=%u, layers=%u)",
+                    VK_VERSION_MAJOR(app.apiVersion), VK_VERSION_MINOR(app.apiVersion),
+                    static_cast<u32>(extensions.size()),
+                    static_cast<u32>(activeLayers.size()));
+            break;
+        }
+        m_instance = VK_NULL_HANDLE;
+        const std::string note =
+            std::string("vkCreateInstance api ") +
+            std::to_string(VK_VERSION_MAJOR(app.apiVersion)) + "." +
+            std::to_string(VK_VERSION_MINOR(app.apiVersion)) +
+            " falhou: " + VkResultToString(r);
+        m_trace.notes.push_back(note);
+        VR_LOGE("%s", note.c_str());
     }
+    if (r != VK_SUCCESS) return false;
 
     m_trace.validationLayersActive = static_cast<u32>(activeLayers.size());
 
@@ -263,12 +297,15 @@ bool RendererContext::PickPhysicalDevice()
     if (r != VK_SUCCESS || deviceCount == 0)
     {
         m_trace.physicalDevicesFound = 0;
-        m_trace.notes.push_back(
-            "nenhum dispositivo fisico Vulkan (sem ICD instalado ou sem GPU) — "
-            "renderizacao indisponivel, o resto da engine continua");
+        const std::string note =
+            std::string("vkEnumeratePhysicalDevices: ") + VkResultToString(r) +
+            " (nenhum dispositivo fisico Vulkan; sem ICD/GPU)";
+        m_trace.notes.push_back(note);
+        VR_LOGE("%s", note.c_str());
         return false;
     }
     m_trace.physicalDevicesFound = deviceCount;
+    VR_LOGI("GPUs Vulkan enumeradas: %u", deviceCount);
 
     std::vector<VkPhysicalDevice> devices(deviceCount);
     vkEnumeratePhysicalDevices(m_instance, &deviceCount, devices.data());
@@ -286,6 +323,13 @@ bool RendererContext::PickPhysicalDevice()
         info.type          = props.deviceType;
         info.apiVersion    = props.apiVersion;
         info.driverVersion = props.driverVersion;
+
+        VR_LOGI("GPU candidata: %s | api=%u.%u.%u driver=0x%lx type=%d",
+                info.name.c_str(),
+                VK_VERSION_MAJOR(info.apiVersion), VK_VERSION_MINOR(info.apiVersion),
+                VK_VERSION_PATCH(info.apiVersion),
+                static_cast<unsigned long>(info.driverVersion),
+                static_cast<int>(info.type));
 
         // memória local
         VkPhysicalDeviceMemoryProperties mem{};
@@ -321,6 +365,11 @@ bool RendererContext::PickPhysicalDevice()
     }
 
     m_physical = best;
+    VR_LOGI("GPU selecionada: %s | api=%u.%u | fila grafica=%u | VRAM=%.1f MiB",
+            best.name.c_str(),
+            VK_VERSION_MAJOR(best.apiVersion), VK_VERSION_MINOR(best.apiVersion),
+            best.graphicsQueueFamily,
+            static_cast<double>(best.deviceLocalMemory) / (1024.0 * 1024.0));
     return true;
 }
 
@@ -351,8 +400,11 @@ bool RendererContext::CreateLogicalDevice()
     if (!hasSwapchain)
     {
         m_trace.notes.push_back("dispositivo sem VK_KHR_swapchain — apresentacao indisponivel");
+        VR_LOGE("dispositivo '%s' sem VK_KHR_SWAPCHAIN_EXTENSION_NAME",
+                m_physical.name.c_str());
         return false;
     }
+    VR_LOGI("device extensions pedidas: VK_KHR_swapchain (features core/1.1, sem opcionais 1.2+)");
 
     VkDeviceCreateInfo ci{};
     ci.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -365,12 +417,17 @@ bool RendererContext::CreateLogicalDevice()
     VkResult r = vkCreateDevice(m_physical.handle, &ci, nullptr, &m_device);
     if (r != VK_SUCCESS)
     {
-        m_trace.notes.push_back(std::string("vkCreateDevice falhou: ") + VkResultToString(r));
+        const std::string note =
+            std::string("vkCreateDevice falhou: ") + VkResultToString(r);
+        m_trace.notes.push_back(note);
+        VR_LOGE("%s (family=%u)", note.c_str(), m_physical.graphicsQueueFamily);
         return false;
     }
 
     volkLoadDevice(m_device);
     vkGetDeviceQueue(m_device, m_physical.graphicsQueueFamily, 0, &m_graphicsQueue);
+    VR_LOGI("vkCreateDevice ok; fila grafica familia=%u",
+            m_physical.graphicsQueueFamily);
     return true;
 }
 

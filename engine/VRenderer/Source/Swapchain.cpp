@@ -9,6 +9,15 @@
 #include <limits>
 #include <string>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define SW_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define SW_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
+#else
+#define SW_LOGI(...) ((void)0)
+#define SW_LOGE(...) ((void)0)
+#endif
+
 namespace vygo::vr
 {
 
@@ -171,8 +180,20 @@ bool Swapchain::CreateInternal(u32 width, u32 height, std::string* outError)
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = VK_NULL_HANDLE;
 
-    if (vkCreateSwapchainKHR(m_device, &ci, nullptr, &m_swapchain) != VK_SUCCESS)
-        return fail("vkCreateSwapchainKHR falhou");
+    {
+        const VkResult sr = vkCreateSwapchainKHR(m_device, &ci, nullptr, &m_swapchain);
+        if (sr != VK_SUCCESS)
+        {
+            SW_LOGE("vkCreateSwapchainKHR VkResult=%d format=%d extent=%ux%u mode=%d",
+                    static_cast<int>(sr), static_cast<int>(m_format),
+                    m_extent.width, m_extent.height, static_cast<int>(presentMode));
+            return fail(std::string("vkCreateSwapchainKHR falhou VkResult=") +
+                        std::to_string(static_cast<int>(sr)));
+        }
+        SW_LOGI("swapchain criada: format=%d extent=%ux%u mode=%d images=%u",
+                static_cast<int>(m_format), m_extent.width, m_extent.height,
+                static_cast<int>(presentMode), imageCount);
+    }
 
     // ---- imagens + views
     u32 imgCount = 0;

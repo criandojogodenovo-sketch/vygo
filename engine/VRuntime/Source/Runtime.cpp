@@ -11,6 +11,15 @@
 #include "VPlatform/PlatformSDL3.hpp"
 #endif
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define RT_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define RT_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
+#else
+#define RT_LOGI(...) ((void)0)
+#define RT_LOGE(...) ((void)0)
+#endif
+
 namespace vygo::vrt
 {
 
@@ -46,25 +55,32 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     m_desc = desc;
 
     // ---- 1. diagnóstico (primeiro: tudo o resto reporta para aqui) --------
+    RT_LOGI("RT-01 diagnostico pronto (hub VYGO)");
     m_diag = vd::DiagnosticsHub::CreateDefault(desc.colorConsole);
     m_status.diagnostics = true;
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 1),
                    "diagnostico pronto");
 
     // ---- 2. plataforma ----------------------------------------------------
+    RT_LOGI("RT-02 plataforma: inicializando SDL3 (janela=%d, %ux%u)",
+            (int)desc.platform.wantWindow,
+            desc.platform.windowWidth, desc.platform.windowHeight);
     m_platform = vp::CreatePlatform(desc.platform);
     if (m_platform == nullptr || !m_platform->Initialize(desc.platform))
     {
+        RT_LOGE("RT-02 plataforma falhou a inicializacao (ver erros SDL acima)");
         m_diag->Report(vd::Severity::Critical, VYGO_DIAG_CODE(Runtime, 2),
                        "plataforma falhou a inicializacao — encerrando");
         return false;
     }
     m_status.platform = true;
+    RT_LOGI("RT-03 plataforma pronta (backend=%s)", m_platform->BackendName());
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 3),
                    std::string("plataforma pronta (backend=") + m_platform->BackendName() + ")",
                    {}, desc.platform.appName);
 
     // ---- 3. renderer Vulkan ------------------------------------------------
+    RT_LOGI("RT-04 renderer Vulkan: minimo VK_API_VERSION_1_1; 1.2/1.3 nao sao exigidos");
     vr::SetDiagnostics(m_diag.get());
     vr::SetSwapchainDiagnostics(m_diag.get());
     vr::SetRenderSystemDiagnostics(m_diag.get());
@@ -83,14 +99,27 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
             const std::vector<const char*> sdlExts = sdlSurface->VulkanInstanceExtensions();
             rdesc.requiredInstanceExtensions.insert(
                 rdesc.requiredInstanceExtensions.end(), sdlExts.begin(), sdlExts.end());
+            RT_LOGI("RT-04a extensoes de superficie pedidas pela SDL: %u",
+                    static_cast<u32>(sdlExts.size()));
         }
         return m_renderer->Initialize(rdesc);
     }();
+
+    auto rendererNotes = [&]()
+    {
+        std::string out;
+        for (const std::string& note : m_renderer->Trace().notes)
+            out += "  - " + note + "\n";
+        return out;
+    };
 
     if (rs == vr::RendererState::DeviceReady || rs == vr::RendererState::SurfaceReady)
     {
         m_status.rendererDevice = true;
         m_status.rendererInstance = true;
+        RT_LOGI("RT-04b Vulkan device pronto: %s (%s)",
+                m_renderer->PhysicalDevice().name.c_str(),
+                m_renderer->DescribeState().c_str());
         m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 4),
                        std::string("Vulkan pronto: ") + m_renderer->PhysicalDevice().name,
                        {}, m_renderer->DescribeState());
@@ -98,22 +127,28 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     else if (rs == vr::RendererState::InstanceReady)
     {
         m_status.rendererInstance = true;
+        RT_LOGE("RT-04b instancia Vulkan sem device: %s\n%s",
+                m_renderer->DescribeState().c_str(), rendererNotes().c_str());
         m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 5),
                        "instancia Vulkan criada mas sem GPU/ICD — engine corre sem renderizacao",
                        {}, m_renderer->DescribeState());
     }
     else if (rs == vr::RendererState::LoaderReady)
     {
+        RT_LOGE("RT-04b loader Vulkan sem instancia\n%s", rendererNotes().c_str());
         m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 6),
                        "loader Vulkan presente mas instancia nao criada");
     }
     else
     {
+        RT_LOGE("RT-04b Vulkan indisponivel (estado=%s)\n%s",
+                m_renderer->DescribeState().c_str(), rendererNotes().c_str());
         m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 7),
                        "Vulkan indisponivel neste ambiente — engine continua sem renderizacao");
     }
 
     // ---- 4. cena ------------------------------------------------------------
+    RT_LOGI("RT-05 cena: criando SceneManager ('%s')", desc.startupSceneName.c_str());
     m_scene = std::make_unique<vs::SceneManager>(desc.startupSceneName);
     m_status.scene = true;
     SetupDefaultScene();
@@ -121,6 +156,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
                    "cena preparada", {}, desc.startupSceneName);
 
     // ---- 5. scripts ---------------------------------------------------------
+    RT_LOGI("RT-06 scripts Lua 5.4: inicializando ScriptRuntime");
     vscript::SetDiagnostics(m_diag.get());
     m_scripts = std::make_unique<vscript::ScriptRuntime>();
     if (m_scripts->Initialize(desc.script))
@@ -156,6 +192,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     // ---- 6. render system (Marco 2) ----------------------------------------
     if (m_status.rendererDevice)
     {
+        RT_LOGI("RT-07 render system: surface/swapchain/pipelines");
         m_renderSystem = std::make_unique<vr::RenderSystem>();
 
         vr::RenderSystemDesc rsDesc;
@@ -168,6 +205,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         auto adapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
         if (m_renderSystem->Initialize(m_renderer.get(), adapter.get(), w, h, rsDesc))
         {
+            RT_LOGI("RT-07a render system pronto (%ux%u)", w, h);
             m_sceneRenderer = std::make_unique<vr::SceneRenderer>();
             m_sceneRenderer->Initialize(m_renderSystem.get());
             m_editorCamera.PresetEditor();
@@ -177,6 +215,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         }
         else
         {
+            RT_LOGE("RT-07b render system falhou (surface/swapchain/pipeline); ver diagnostico VRE");
             m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 14),
                            "render system falhou (sem superficie?) — engine corre headless");
             m_renderSystem.reset();

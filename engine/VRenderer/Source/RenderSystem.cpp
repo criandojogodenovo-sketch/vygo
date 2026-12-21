@@ -9,6 +9,15 @@
 #include <cstring>
 #include <limits>
 
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define RS_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define RS_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
+#else
+#define RS_LOGI(...) ((void)0)
+#define RS_LOGE(...) ((void)0)
+#endif
+
 // shaders SPIR-V embutidos (gerados por scripts/compile_shaders.sh)
 #include "BasicVert.spv.h"
 #include "BasicFrag.spv.h"
@@ -72,11 +81,13 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
         }
         if (!m_surface->CreateVulkanSurface(ctx->Instance(), &m_surfaceKHR))
         {
+            RS_LOGE("RenderSystem: falha ao criar VkSurfaceKHR (SDL erro acima)");
             if (g_rsHub)
                 g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 32),
                                 "RenderSystem: falha ao criar VkSurfaceKHR");
             return false;
         }
+        RS_LOGI("VkSurfaceKHR criada para a janela SDL");
 
         // família de apresentação
         const VkPhysicalDevice pd = ctx->PhysicalDevice().handle;
@@ -93,11 +104,14 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
         }
         if (m_presentFamily == VK_QUEUE_FAMILY_IGNORED)
         {
+            RS_LOGE("RenderSystem: nenhuma fila apresenta na superficie (surface support falhou)");
             if (g_rsHub)
                 g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 33),
                                 "RenderSystem: nenhuma fila apresenta na superficie");
             return false;
         }
+        RS_LOGI("familia de apresentacao=%u (grafica=%u)",
+                m_presentFamily, ctx->GraphicsQueueFamily());
         // 5B.2 (A.1): o device lógico só criou fila para a família GRÁFICA
         // (RendererContext::CreateLogicalDevice). Se a família de apresentação
         // for outra, vkGetDeviceQueue devolveria NULL e o primeiro
@@ -126,8 +140,18 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
             vkGetDeviceQueue(ctx->Device(), m_presentFamily, 0, &m_presentQueue);
     }
 
-    if (!CreateRenderPass()) return false;
-    if (!CreatePipelines()) return false;
+    if (!CreateRenderPass())
+    {
+        RS_LOGE("CreateRenderPass falhou (VRE-035/VRE-037)");
+        return false;
+    }
+    RS_LOGI("render pass criado");
+    if (!CreatePipelines())
+    {
+        RS_LOGE("CreatePipelines falhou (shaders/layout/pipeline)");
+        return false;
+    }
+    RS_LOGI("pipelines graficos criados");
     if (!CreatePbrPipeline())
     {
         if (g_rsHub)
@@ -151,6 +175,7 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
                                 ctx->GraphicsQueueFamily(), m_presentFamily,
                                 m_width, m_height, m_desc.vsync, m_renderPass, &err))
         {
+            RS_LOGE("swapchain falhou: %s", err.c_str());
             if (g_rsHub)
                 g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 34),
                                 "RenderSystem: swapchain falhou: " + err);
@@ -159,6 +184,8 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
         m_swapchainValid = true;
         m_width = m_swapchain.Width();
         m_height = m_swapchain.Height();
+        RS_LOGI("swapchain ok: %ux%u imagens=%u", m_width, m_height,
+                 m_swapchain.ImageCount());
     }
     else
     {
@@ -426,28 +453,34 @@ bool RenderSystem::CreateFrameSync()
 
     for (auto& f : m_frames)
     {
+        VkResult r;
         VkCommandPoolCreateInfo pc{};
         pc.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pc.queueFamilyIndex = m_ctx->GraphicsQueueFamily();
-        if (vkCreateCommandPool(dev, &pc, nullptr, &f.commandPool) != VK_SUCCESS) return false;
+        r = vkCreateCommandPool(dev, &pc, nullptr, &f.commandPool);
+        if (r != VK_SUCCESS) { RS_LOGE("vkCreateCommandPool VkResult=%d (%s)", (int)r, VkResultToString(r)); return false; }
 
         VkCommandBufferAllocateInfo cb{};
         cb.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         cb.commandPool = f.commandPool;
         cb.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         cb.commandBufferCount = 1;
-        if (vkAllocateCommandBuffers(dev, &cb, &f.commandBuffer) != VK_SUCCESS) return false;
+        r = vkAllocateCommandBuffers(dev, &cb, &f.commandBuffer);
+        if (r != VK_SUCCESS) { RS_LOGE("vkAllocateCommandBuffers VkResult=%d (%s)", (int)r, VkResultToString(r)); return false; }
 
         VkSemaphoreCreateInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        if (vkCreateSemaphore(dev, &si, nullptr, &f.imageAvailable) != VK_SUCCESS) return false;
-        if (vkCreateSemaphore(dev, &si, nullptr, &f.renderFinished) != VK_SUCCESS) return false;
+        r = vkCreateSemaphore(dev, &si, nullptr, &f.imageAvailable);
+        if (r != VK_SUCCESS) { RS_LOGE("vkCreateSemaphore(imageAvailable) VkResult=%d (%s)", (int)r, VkResultToString(r)); return false; }
+        r = vkCreateSemaphore(dev, &si, nullptr, &f.renderFinished);
+        if (r != VK_SUCCESS) { RS_LOGE("vkCreateSemaphore(renderFinished) VkResult=%d (%s)", (int)r, VkResultToString(r)); return false; }
 
         VkFenceCreateInfo fi{};
         fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         fi.flags = VK_FENCE_CREATE_SIGNALED_BIT; // primeiro wait não bloqueia
-        if (vkCreateFence(dev, &fi, nullptr, &f.inFlight) != VK_SUCCESS) return false;
+        r = vkCreateFence(dev, &fi, nullptr, &f.inFlight);
+        if (r != VK_SUCCESS) { RS_LOGE("vkCreateFence VkResult=%d (%s)", (int)r, VkResultToString(r)); return false; }
     }
 
     // recursos de readback (screenshots da janela + modo offscreen)
@@ -742,12 +775,21 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
 
-    if (vkQueueSubmit(m_ctx->GraphicsQueue(), 1, &si, f.inFlight) != VK_SUCCESS)
+    const VkResult submitR = vkQueueSubmit(m_ctx->GraphicsQueue(), 1, &si, f.inFlight);
+    if (submitR != VK_SUCCESS)
     {
+        RS_LOGE("vkQueueSubmit VkResult=%d (%s)",
+                static_cast<int>(submitR), VkResultToString(submitR));
         if (g_rsHub)
             g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 40),
                             "vkQueueSubmit falhou");
         return FrameResult::Error;
+    }
+    if (!m_firstFrameLogged)
+    {
+        m_firstFrameLogged = true;
+        RS_LOGI("VYGO_BOOT_012 primeiro command buffer submetido (frame=%u)",
+                m_stats.framesRendered + 1);
     }
 
     // offscreen: esperar e copiar para readback buffer
@@ -779,15 +821,26 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     else
     {
         bool recreate = false;
-        if (!m_swapchain.Present(m_presentQueue, imageIndex, f.renderFinished, &recreate))
+        if (m_swapchain.Present(m_presentQueue, imageIndex, f.renderFinished, &recreate))
         {
-            if (recreate)
+            if (!m_firstPresentLogged)
             {
-                std::string err;
-                m_swapchain.Recreate(m_width, m_height, &err);
-                m_stats.swapchainRecreations++;
-                return FrameResult::NeedRecreate;
+                m_firstPresentLogged = true;
+                RS_LOGI("VYGO_BOOT_011 primeiro present VkQueue OK (image=%u)",
+                        imageIndex);
             }
+        }
+        else if (recreate)
+        {
+            std::string err;
+            m_swapchain.Recreate(m_width, m_height, &err);
+            m_stats.swapchainRecreations++;
+            return FrameResult::NeedRecreate;
+        }
+        else
+        {
+            RS_LOGE("vkQueuePresentKHR falhou fora de recriacao de swapchain");
+            return FrameResult::Error;
         }
     }
 

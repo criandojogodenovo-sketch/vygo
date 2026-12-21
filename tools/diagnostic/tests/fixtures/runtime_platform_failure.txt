@@ -1,0 +1,11 @@
+# Fixture SINTÉTICO — regressão 5B.6: RT chega a runtime.Initialize e a falha tem
+# SDL_GetError() + VkResult numérico, em vez de mensagem com %s literal.
+12-21 22:10:01.100  4200  4200 I VYGO : VYGO_BOOT_001 SDL_main: arranque VYGO Editor 0.1 (Android)
+12-21 22:10:01.180  4200  4200 I VYGO : RT-01 runtime.Initialize inicio (build C++20 SDL3 Vulkan ImGui Lua5.4)
+12-21 22:10:01.400  4200  4200 I VYGO : VYGO_BOOT_005 Inicializar runtime (SDL3+Vulkan)
+12-21 22:10:01.410  4200  4200 I VYGO : RT-02a inicializar plataforma SDL3
+12-21 22:10:01.620  4200  4200 E VYGO : SDL_CreateWindow falhou: SDL_GetError=\"Vulkan video driver unavailable\"
+12-21 22:10:01.621  4200  4200 E VYGO : RT-02 plataforma falhou a inicializacao (runtime.Initialize=false)
+12-21 22:10:01.700  4200  4200 E VYGO : FALHA CRITICA: runtime.Initialize() — ver diagnostico
+12-21 22:10:01.705  4200  4200 E VYGO : RT-04 exemplo VkResult=-3 VK_ERROR_INITIALIZATION_FAILED
+12-21 22:10:01.800  4200  4200 I VYGO : SDL_main terminou (1)
