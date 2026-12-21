@@ -18,9 +18,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake mesa-vulkan-drivers vulkan-tools xvfb libx11-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev libgl1-mesa-dev wayland-protocols
 
-      - name: Configurar e compilar (Release)
+      - name: "Configurar e compilar (Release)"
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          # Wayland OFF: os runners usam X11 (xvfb); a SDL3 3.2.20 exige
+          # headers de protocolo color-management indisponiveis no ubuntu-latest.
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_WAYLAND=OFF
           cmake --build build -j"$(nproc)"
 
       - name: Testes (CTest — inclui render offscreen com lavapipe)
