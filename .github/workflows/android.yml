@@ -9,19 +9,31 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # os runners Ubuntu tem o SDK em /usr/local/lib/android/sdk, mas o
+      # cmdline-tools NAO fica no PATH; usamos o caminho absoluto abaixo.
+      ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # 5B.3: o android-actions/setup-android@v3 chamava `sdkmanager tools`
+      # (pacote legado 'tools', removido do repositório Android) e falhava com
+      # exit 1. Sem esse action, o sdkmanager também não está no PATH; usar o
+      # binário pré-instalado no runner e instalar os componentes necessários.
       - name: SDK components
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" \
-                     "build-tools;34.0.0" "cmake;3.31.6" \
-                     "ndk;28.1.13356709" > /dev/null
-          yes | sdkmanager --licenses > /dev/null || true
+          SDKMGR=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          fi
+          echo "sdkmanager: $SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platform-tools" "platforms;android-34" \
+                    "build-tools;34.0.0" "cmake;3.31.6" \
+                    "ndk;28.1.13356709"
       - name: Gradle wrapper
         run: cd android && chmod +x gradlew
       - name: assembleDebug (APK real)
@@ -35,12 +47,30 @@ jobs:
           test -f $APK
           $ANDROID_HOME/build-tools/34.0.0/aapt dump badging $APK | \
             grep -q "launchable-activity: name='com.vygo.engine.MainActivity'"
-          unzip -p $APK lib/arm64-v8a/libvygo-editor.so > /tmp/lib.so
-          nm -D --defined-only /tmp/lib.so | grep -q " T SDL_main"
-          nm -D --defined-only /tmp/lib.so | \
-            grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
-          strings /tmp/lib.so | grep -q "FALHA CRITICA"   # diagnóstico 5B.1
-          echo "APK validado: símbolos + launchable + diagnóstico OK"
+          NDK_BIN=$ANDROID_HOME/ndk/28.1.13356709/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for ABI in arm64-v8a x86_64; do
+            unzip -p $APK lib/$ABI/libvygo-editor.so > /tmp/lib-$ABI.so
+            # 5B.3: DT_NEEDED tem de incluir as libs NDK; sem elas o
+            # System.loadLibrary falha com UnsatisfiedLinkError no dispositivo.
+            $NDK_BIN/llvm-readelf -d /tmp/lib-$ABI.so > /tmp/needed-$ABI.txt
+            for NEED in liblog.so libandroid.so libvulkan.so libEGL.so libGLESv2.so libc++_shared.so; do
+              grep -q "NEEDED.*$NEED" /tmp/needed-$ABI.txt \
+                || { echo "FALTA DT_NEEDED $NEED em $ABI"; exit 1; }
+            done
+            # Importações dinâmicas (U) de libs do sistema são normais: o
+            # que decide o load é a entrada NEEDED acima. Listamos só para
+            # diagnóstico; não se falha por símbolos importados com provider
+            # presente no DT_NEEDED.
+            NDK_IMPORTS=$($NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
+              | grep -Ec "__android_log_print|ANativeWindow_|AAssetManager_" || true)
+            echo "[$ABI] imports NDK esperados (U): $NDK_IMPORTS (provider no NEEDED)"
+            $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
+              | grep -q " T SDL_main"
+            $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
+              | grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
+            strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
+          done
+          echo "APK validado: DT_NEEDED + símbolos + launchable + diagnóstico OK"
       - uses: actions/upload-artifact@v4
         with:
           name: vygo-editor-debug-apk

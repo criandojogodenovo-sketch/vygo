@@ -1,6 +1,10 @@
 # =============================================================================
 # VYGO — aplicações executáveis (runtime)
 # =============================================================================
+# 5B.3: no Android apenas a biblioteca partilhada vygo-editor (SDL_main) é
+# empacotada; os executáveis desktop não têm uso no APK e puxariam símbolos
+# NDK não resolvidos no link. Compilam só em desktop.
+if(NOT ANDROID)
 add_executable(vygo-bootstrap vygo-bootstrap.cpp)
 target_link_libraries(vygo-bootstrap PRIVATE vygo_engine)
 
@@ -19,6 +23,7 @@ endif()
 # Marco 2: aplicação de viewport 3D (janela + Vulkan + câmara orbital)
 add_executable(vygo-viewport vygo-viewport.cpp)
 target_link_libraries(vygo-viewport PRIVATE vygo_engine)
+endif() # NOT ANDROID (executáveis desktop)
 
 # Marco 3/4: o EDITOR 3D (viewport + hierarquia + inspector + gizmos + assets)
 if(VYGO_BUILD_EDITOR)

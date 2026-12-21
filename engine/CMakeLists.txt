@@ -83,6 +83,36 @@ if(UNIX AND NOT ANDROID)
     target_link_libraries(vygo_engine PUBLIC ${CMAKE_DL_LIBS})
 endif()
 
+# 5B.3: bibliotecas de sistema NDK que têm de constar no DT_NEEDED da
+# libvygo-editor.so. A SDL3 static liga log/android/dl apenas como PRIVATE
+# (third_party/sdl3/cmake/sdltargets.cmake) e essa dependência NÃO propaga
+# para quem liga a archive; a bridge JNI (runtime/android/vygo_android_jni.cpp)
+# também chama __android_log_print diretamente. Sem este bloco o
+# System.loadLibrary("vygo-editor") falha com UnsatisfiedLinkError
+# (__android_log_print / ANativeWindow_* / AAssetManager_*) e a app fecha
+# logo ao abrir, antes de qualquer ecrã.
+if(ANDROID)
+    # log: __android_log_print (bridge JNI + SDL core)
+    # android: ANativeWindow_* / AAssetManager_* (SDL Android video/filesystem)
+    # dl: dlopen/dlsym (volk e SDL)
+    # vulkan: entrada Vulkan (além do dlopen do volk)
+    # EGL/GLESv2: objetos EGL da SDL Android podem ser puxados pela archive
+    #   mesmo usando só Vulkan; sem DT_NEEDED equivalem a símbolos indefinidos.
+    find_library(VYGO_NDK_LOG_LIB     log)
+    find_library(VYGO_NDK_ANDROID_LIB android)
+    find_library(VYGO_NDK_DL_LIB      dl)
+    find_library(VYGO_NDK_VULKAN_LIB  vulkan)
+    find_library(VYGO_NDK_EGL_LIB     EGL)
+    find_library(VYGO_NDK_GLES2_LIB   GLESv2)
+    target_link_libraries(vygo_engine PUBLIC
+        ${VYGO_NDK_LOG_LIB}
+        ${VYGO_NDK_ANDROID_LIB}
+        ${VYGO_NDK_DL_LIB}
+        ${VYGO_NDK_VULKAN_LIB}
+        ${VYGO_NDK_EGL_LIB}
+        ${VYGO_NDK_GLES2_LIB})
+endif()
+
 # backend SDL3 (quando vendorizada em third_party/sdl3)
 if(VYGO_SDL3_AVAILABLE)
     target_sources(vygo_engine PRIVATE VPlatform/Source/PlatformSDL3.cpp)

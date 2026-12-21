@@ -1,0 +1,10 @@
+# Fixture SINTÉTICO (não é log real de dispositivo) — usado só para testar o parser.
+# Cenário: System.loadLibrary("vygo-editor") falha por DT_NEEDED em falta.
+12-21 17:00:01.000  2011  2011 I ActivityManager: Start proc 2200:com.vygo.engine/u0a123 for activity com.vygo.engine/.MainActivity
+12-21 17:00:01.412  2200  2200 D SDL: loadLibraries()
+12-21 17:00:01.430  2200  2200 E AndroidRuntime: FATAL EXCEPTION: main
+12-21 17:00:01.431  2200  2200 E AndroidRuntime: java.lang.UnsatisfiedLinkError: dlopen failed: library "liblog.so" needed by "libvygo-editor.so" is not present
+12-21 17:00:01.432  2200  2200 E AndroidRuntime:  at java.lang.Runtime.loadLibrary0(Runtime.java:1077)
+12-21 17:00:01.433  2200  2200 E AndroidRuntime:  at java.lang.System.loadLibrary(System.java:1989)
+12-21 17:00:01.434  2200  2200 E AndroidRuntime:  at org.libsdl.app.SDLActivity.loadLibraries(SDLActivity.java:412)
+12-21 17:00:01.435  2200  2200 E SDL: nativeRunMain(): Couldn't load library libvygo-editor.so

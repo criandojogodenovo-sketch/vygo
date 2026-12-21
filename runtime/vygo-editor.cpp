@@ -510,7 +510,11 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     initInfo.Queue = rs->GraphicsQueue();
     initInfo.PipelineInfoMain.RenderPass = rs->RenderPass();
     initInfo.MinImageCount = 2;
-    initInfo.ImageCount = 2;
+    // 5B.3: casar com o número real de imagens da swapchain (no Android pode
+    // ser minImageCount+1 = 3); valor fixo 2 pode desalinhar os frame
+    // buffers do backend Vulkan do ImGui em drivers Adreno/Mali.
+    initInfo.ImageCount = (rs->SwapchainImageCount() >= 2)
+                              ? rs->SwapchainImageCount() : 2u;
     initInfo.DescriptorPoolSize = 128;
     initInfo.CheckVkResultFn = [](VkResult r) // 5B.2: erros Vulkan do backend
     {                          // deixam de ser silenciosos

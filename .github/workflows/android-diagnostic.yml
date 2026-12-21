@@ -1,0 +1,140 @@
+name: android-diagnostic
+
+# Marco 5B.4 — infraestrutura forense de arranque Android.
+# Princípio: compilação não é validação. O job tenta o emulador com KVM;
+# sem KVM, gera explicitamente um relatório STATIC_ONLY com limitações
+# declaradas (não se inventam passos em dispositivo).
+
+on:
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: "Repetições de arranque a frio (testes intermitentes)"
+        default: 3
+        type: number
+      mode_override:
+        description: "Forçar modo (emulator|physical|offline)"
+        default: ""
+        type: string
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  static-gate-and-unit-tests:
+    name: Gate estático + testes da suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testes unitários do parser/checkpoints
+        run: python3 tools/diagnostic/tests/run_tests.py
+
+  android-diag:
+    name: Diagnóstico de arranque (emulador se KVM disponível)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: static-gate-and-unit-tests
+    env:
+      VYGO_COMMIT: ${{ github.sha }}
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # --- SDK (os mesmos passos verdes do workflow android.yml) ---
+      - name: SDK components
+        run: |
+          SDKMGR=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          [ -x "$SDKMGR" ] || SDKMGR=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platform-tools" "platforms;android-34" \
+                    "build-tools;34.0.0" "cmake;3.31.6" \
+                    "ndk;28.1.13356709" > /dev/null
+
+      - name: Gradle wrapper
+        run: cd android && chmod +x gradlew
+
+      - name: assembleDebug (APK real)
+        working-directory: android
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/28.1.13356709
+        run: ./gradlew assembleDebug --no-daemon -s
+
+      - name: Verificar KVM
+        id: kvm
+        run: |
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "KVM pronto"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::KVM indisponível neste runner — emulador NÃO será iniciado; relatório STATIC_ONLY."
+          fi
+
+      - name: Diagnóstico emulador (modo strict quando KVM disponível)
+        if: steps.kvm.outputs.ready == 'true'
+        env:
+          REPEAT: ${{ inputs.repeat || 3 }}
+        run: |
+          chmod +x tools/diagnostic/vygo-android-diagnostic
+          ./tools/diagnostic/vygo-android-diagnostic all \
+            --mode emulator \
+            --apk android/app/build/outputs/apk/debug/app-debug.apk \
+            --repeat "$REPEAT"
+          # 20 = gate estático fail; 21 = teste/CHECKPOINT fail (não mascarar)
+
+      - name: Fallback STATIC_ONLY (sem KVM)
+        if: steps.kvm.outputs.ready != 'true'
+        run: |
+          chmod +x tools/diagnostic/vygo-android-diagnostic
+          set +e
+          ./tools/diagnostic/vygo-android-diagnostic all \
+            --mode offline \
+            --apk android/app/build/outputs/apk/debug/app-debug.apk \
+            --repeat 1
+          code=$?
+          # 10 = bloqueio de infraestrutura (sem KVM/device); não é falha de app
+          if [ "$code" -ne 10 ]; then exit "$code"; fi
+          echo "::warning::Relatório STATIC_ONLY gerado; validação de runtime pendente (KVM ou device físico)."
+
+      - name: Confirmar gate do APK (GATE_PASS obrigatório)
+        if: always()
+        run: |
+          RUN=$(ls -dt tools/diagnostic/reports/*/ | head -1)
+          python3 - "$RUN/apk_gate.json" <<'PY'
+          import json, sys
+          p = sys.argv[1]
+          d = json.load(open(p))
+          print("gate:", d["verdict"])
+          if d["verdict"] != "GATE_PASS":
+              sys.exit(1)
+          PY
+
+      - name: Empacoter artefactos de diagnóstico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vygo-diagnostic-reports
+          path: tools/diagnostic/reports/
+          if-no-files-found: error
+
+      - name: Publicar APK diagnosticado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vygo-editor-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: warn
+
+# Nota (device físico): runners de CI não têm acesso a USB. Para validar num
+# telemóvel: ligar com depuração USB e correr localmente:
+#   ./tools/diagnostic/vygo-android-diagnostic all --mode physical \
+#       --apk android/app/build/outputs/apk/debug/app-debug.apk --repeat 5
+# Resultados desse dispositivo não devem ser atribuídos a esta CI.

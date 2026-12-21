@@ -3,8 +3,11 @@
 
     <!-- VYGO: sem permissões de armazenamento irrestritas. Ficheiros via
          SAF (ACTION_OPEN_DOCUMENT_TREE + persistable URI grants). -->
+    <!-- 5B.3: required=false — sem Vulkan o motor arranca em modo headless
+         com mensagem clara (exit 2) em vez de a app não instalar / fechar
+         silenciosamente em dispositivos GPU antigas. -->
     <uses-feature android:name="android.hardware.vulkan.version"
-                  android:required="true" />
+                  android:required="false" />
     <uses-feature android:name="android.hardware.vulkan.level"
                   android:required="false" />
     <uses-feature android:glEsVersion="0x00030000" android:required="false" />

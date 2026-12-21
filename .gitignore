@@ -36,3 +36,8 @@ android/app/.cxx/
 android/app/build/
 android/build/
 android/local.properties
+
+# 5B.4: saídas de diagnóstico e SDK local nunca versionados
+tools/diagnostic/reports/
+android-sdk/
+.vygo/
