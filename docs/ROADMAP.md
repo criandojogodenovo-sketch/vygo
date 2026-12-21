@@ -289,3 +289,22 @@ algo falhar, a mensagem "FALHA CRITICA: ..." identifica a etapa.
 - Partículas; iluminação/sombras/HDRI/skybox/fog.
 - VUI (biblioteca de interface própria) para o jogo em runtime.
 - Exportação APK a partir do editor.
+
+## Marco 5B.5 — Correção JNI do arranque (commit 0eaa0a5)
+
+- [x] `getExternalFilesDir` com assinatura correta
+      `(Ljava/lang/String;)Ljava/io/File;`; fallback `getFilesDir()`
+      `()Ljava/io/File;`; fim do `NoSuchMethodError`/SIGABRT no tombstone
+      realme RMX3624 (Android 13).
+- [x] Auditoria total da ponte JNI: exceções pendentes limpas, refs locais
+      removidas, classe/MethodIDs em cache, `pickProjectsFolder` na UI thread.
+- [x] Suite 5B.4 alargada: parser/checkpoints para `NoSuchMethodError`,
+      fixture de regressão e 9 testes novos (20 verdes localmente; 1 skip
+      opcional de APK real).
+- [x] CI `android` e `android-diagnostic` verdes; gate offline `GATE_PASS`.
+- [ ] **Validação física pendente:** 5 cold starts + 5 reinícios + pausa/retoma
+      no realme via `vygo-android-diagnostic all --mode physical`; sem device
+      não há prova de runtime (STATIC_ONLY honroso).
+- [x] Sem alterações em Vulkan/SDL3/ImGui/Lua; sem OpenGL; sem UI Java nova.
+- [ ] `build.yml` desktop vermelho pré-existente (scene_script SEGFAULT;
+      assets Windows 0xc0000409) — tratar em ronda própria.
