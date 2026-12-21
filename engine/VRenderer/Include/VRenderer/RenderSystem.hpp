@@ -209,6 +209,13 @@ public:
     [[nodiscard]] u32 FramesInFlight() const { return m_desc.framesInFlight; }
     [[nodiscard]] u32 CurrentFrameIndex() const { return m_frameIndex; }
 
+    /// Imagens efetivas da swapchain (Android: minImageCount+1 pode ser 3;
+    /// o backend ImGui tem de casar com este número).
+    [[nodiscard]] u32 SwapchainImageCount() const
+    {
+        return m_swapchainValid ? m_swapchain.ImageCount() : 2u;
+    }
+
     // ---------------------------------------------- leitura offscreen (testes)
     /// Copia a última imagem renderizada para RAM (RGBA8).
     /// Só em modo offscreen. Devolve pixels w*h*4 ou vazio.

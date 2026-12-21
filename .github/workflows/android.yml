@@ -35,12 +35,31 @@ jobs:
           test -f $APK
           $ANDROID_HOME/build-tools/34.0.0/aapt dump badging $APK | \
             grep -q "launchable-activity: name='com.vygo.engine.MainActivity'"
-          unzip -p $APK lib/arm64-v8a/libvygo-editor.so > /tmp/lib.so
-          nm -D --defined-only /tmp/lib.so | grep -q " T SDL_main"
-          nm -D --defined-only /tmp/lib.so | \
-            grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
-          strings /tmp/lib.so | grep -q "FALHA CRITICA"   # diagnóstico 5B.1
-          echo "APK validado: símbolos + launchable + diagnóstico OK"
+          NDK_BIN=$ANDROID_HOME/ndk/28.1.13356709/toolchains/llvm/prebuilt/linux-x86_64/bin
+          for ABI in arm64-v8a x86_64; do
+            unzip -p $APK lib/$ABI/libvygo-editor.so > /tmp/lib-$ABI.so
+            # 5B.3: DT_NEEDED tem de incluir as libs NDK; sem elas o
+            # System.loadLibrary falha com UnsatisfiedLinkError no dispositivo.
+            $NDK_BIN/llvm-readelf -d /tmp/lib-$ABI.so > /tmp/needed-$ABI.txt
+            for NEED in liblog.so libandroid.so libvulkan.so libEGL.so libGLESv2.so libc++_shared.so; do
+              grep -q "NEEDED.*$NEED" /tmp/needed-$ABI.txt \
+                || { echo "FALTA DT_NEEDED $NEED em $ABI"; exit 1; }
+            done
+            # Símbolos NDK fortes não podem ficar indefinidos no .so
+            if $NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
+                 | grep -Eq "__android_log_print|ANativeWindow_|AAssetManager_"; then
+              echo "Símbolos NDK indefinidos em $ABI (UnsatisfiedLinkError a caminho)"
+              $NDK_BIN/llvm-nm -D --undefined-only /tmp/lib-$ABI.so \
+                | grep -E "__android_log_print|ANativeWindow_|AAssetManager_"
+              exit 1
+            fi
+            $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
+              | grep -q " T SDL_main"
+            $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
+              | grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
+            strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
+          done
+          echo "APK validado: DT_NEEDED + símbolos + launchable + diagnóstico OK"
       - uses: actions/upload-artifact@v4
         with:
           name: vygo-editor-debug-apk

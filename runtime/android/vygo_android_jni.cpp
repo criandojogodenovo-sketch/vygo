@@ -154,6 +154,8 @@ void AndroidPickProjectsFolder()
     jmethodID mid = env->GetMethodID(cls, "pickProjectsFolder", "()V");
     if (mid == nullptr) return;
     env->CallVoidMethod(activity, mid);
+    // 5B.3: nunca deixar uma exceção Java pendente no thread nativo
+    if (env->ExceptionCheck()) { env->ExceptionClear(); VYGO_ERR("pickProjectsFolder: excecao Java"); }
 }
 
 // ------------------------------------------------------------------ SAF

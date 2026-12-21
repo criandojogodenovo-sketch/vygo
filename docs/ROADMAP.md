@@ -158,6 +158,52 @@ arm64 em host x86_64) → validação em device REAL fica PENDING.
 Como validar: `adb install -r download/vygo-editor-debug.apk &&
 adb logcat -s VYGO SDL` — ver sequência VYGO_BOOT_005→007→008→010.
 
+## Marco 5B.3 — Auditoria forense do loadLibrary + fixes de arranque (2026-12-21)
+
+Sintoma reportado em dispositivo real: a app instala mas fecha logo ao abrir,
+sem UI. As rondas 5B.1/5B.2 fecharam falhas nativas (JNI faltoso, caminho não
+gravável, present queue NULL, OOB de touch), mas não auditaram o **carregamento
+da .so**. Causas encontradas e corrigidas:
+
+1. **A.2 (ALTO — causa raiz remanescente)**: `libvygo-editor.so` ficava sem
+   `DT_NEEDED` para `liblog.so`/`libandroid.so`/`libvulkan.so`/`libEGL.so`/
+   `libGLESv2.so`. A SDL3 static liga essas libs só como `PRIVATE`
+   (`cmake/sdltargets.cmake` → `target_link_libraries(SDL3-static PRIVATE ...)`)
+   e a dependência não propaga para quem liga a archive; a bridge JNI chama
+   ainda `__android_log_print` diretamente, e objetos EGL da archive SDL são
+   puxados mesmo usando só Vulkan. Resultado: `System.loadLibrary()` lança
+   `UnsatisfiedLinkError` (`__android_log_print`, `ANativeWindow_*`,
+   `AAssetManager_*`, `egl*`) e a app fecha antes de qualquer ecrã. FIX: bloco
+   `if(ANDROID)` em `engine/CMakeLists.txt` com
+   `log android dl vulkan EGL GLESv2` PUBLIC.
+2. **Executáveis desktop no build Android**: `vygo-bootstrap`/`vygo-viewport`
+   eram `add_executable` também na toolchain NDK. Guardados em
+   `if(NOT ANDROID)` (`runtime/CMakeLists.txt`); o APK só empacota a
+   `libvygo-editor.so`.
+3. **`uses-feature vulkan.version required=true`** impedia a instalação em
+   dispositivos sem Vulkan; passou a `required="false"` (o motor já sai com
+   diagnóstico limpo, exit 2, quando não há GPU Vulkan).
+4. **ImGui `ImageCount` fixo em 2**: a swapchain móvel usa
+   `minImageCount+1` (frequentemente 3); o backend Vulkan do ImGui podia
+   indexar frame buffers além do tamanho. FIX: usa
+   `RenderSystem::SwapchainImageCount()` real.
+5. **JNI sem `ExceptionCheck`** em `pickProjectsFolder`: exceção Java ficava
+   pendurada no thread nativo. FIX: `ExceptionCheck` + `ExceptionClear`.
+6. **CI (android.yml)**: gate novo por ABI (`arm64-v8a`, `x86_64`):
+   `DT_NEEDED` contém `liblog.so`/`libandroid.so`/`libvulkan.so`/
+   `libc++_shared.so` e não há símbolos NDK indefinidos no `.so`.
+
+Pendências (não bloqueiam o arranque; ficam para 5B.4):
+
+- Validação em device real: `adb install -r app-debug.apk &&
+  adb logcat -s VYGO SDL` — sequência esperada BOOT_001→005→007→008→010.
+- `runtime/android/vygo_android_main.cpp` não está ligado em nenhum alvo
+  (código morto; remover ou integrar os gestos).
+- `AndroidSavedTree()` usa `FindClass` no thread nativo (classloader do
+  sistema); cachear `jclass` em `JNI_OnLoad` / via objeto activity.
+- `fingerID` opaco (≥1 no Android): mapeamento para índice 0 ainda desalinhado.
+- Hook do ImGui consome eventos rato/teclado antes da câmara do editor.
+
 ## Marco 5B.1 — Auditoria forense do arranque + crash fix (2026-12-21)
 
 Sintoma: a app instalava mas fechava quase imediatamente ao abrir.
