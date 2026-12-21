@@ -123,6 +123,41 @@ no ambiente aplicável. Nada é declarado antecipadamente.
 - [x] Assíncrono: AsyncLoader (thread CPU; entrega limitada/frame;
       cancelamento; falhas com erro específico; sem Vulkan na worker).
 
+## Marco 5B.2 — Auditoria forense exaustiva (2026-12-21; commit 650bfb3)
+
+Sintoma: ecrã preto ~1s e fecho, sem UI. Causa raiz CONFIRMADA por
+auditoria dupla (estática + par):
+
+1. **A.1 (ALTO — causa raiz)**: `RenderSystem::Initialize` obtinha a
+   fila de apresentação com `vkGetDeviceQueue(presentFamily, 0)`, mas o
+   `vkCreateDevice` (Renderer.cpp:334) só criou fila para a família
+   GRÁFICA. Em drivers Android (Adreno/Mali) a família que suporta
+   present é frequentemente DISTINTA → a queue devolvida é NULL →
+   `vkQueuePresentKHR(NULL)` no primeiro present = **SIGSEGV** = ecrã
+   preto ~1s + fecho. Em lavapipe (Linux) graphics==present, por isso
+   o teste desktop passava sempre. FIX: usar a família gráfica quando
+   suporta present; caso raro contrário, falhar com diagnóstico limpo
+   (nunca SIGSEGV).
+2. **Touch CRÍTICO**: `SDL_EVENT_FINGER_UP` indexava `touchX[fingerID]`
+   sem bounds check (fingerID é opaco ≥1 no Android) → OOB SIGSEGV.
+   FIX: guarda `kMaxTouches` + `FINGER_CANCELED` tratado como UP.
+3. **ImGui MÉDIO**: retorno de `ImGui_ImplVulkan_Init` ignorado e
+   `CheckVkResultFn` nulo → erros Vulkan do backend 100% silenciosos.
+   FIX: retorno verificado (exit 4 + logcat) + callback de erros.
+4. Checkpoints `VYGO_BOOT_005/007/008/010` no logcat (tag VYGO).
+
+Problemas FUNCIONAIS documentados (não bloqueiam arranque; ficam para
+5B.3): hook ImGui consome MOUSE/KEY antes do runtime (câmara órbita/WASD
+mortos no editor); fingerID+1 Android desalinhado (1º dedo ≠ botão
+esquerdo, pinch contra índice 0 fantasma); ExceptionCheck ausente em
+3 chamadas JNI; FOCUS_LOST→Paused congela PollEvent com
+BLOCK_ONPAUSE=true (ecrã preto em pausa — comportamento SDL esperado).
+
+RUNTIME: emulador impossível na sandbox (sem KVM; launcher recusa
+arm64 em host x86_64) → validação em device REAL fica PENDING.
+Como validar: `adb install -r download/vygo-editor-debug.apk &&
+adb logcat -s VYGO SDL` — ver sequência VYGO_BOOT_005→007→008→010.
+
 ## Marco 5B.1 — Auditoria forense do arranque + crash fix (2026-12-21)
 
 Sintoma: a app instalava mas fechava quase imediatamente ao abrir.
