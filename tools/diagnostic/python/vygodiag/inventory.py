@@ -103,8 +103,20 @@ def _apk_candidates() -> list[str]:
     return out
 
 
+def _physical_feasibility(sdk: common.SdkLayout, devices: list[dict]) -> dict:
+    if not sdk.adb:
+        return {"verdict": "SDK_INCOMPLETO",
+                "note": "adb ausente; instale platform-tools (ou ANDROID_HOME)."}
+    if devices:
+        return {"verdict": "READY", "devices": devices,
+                "note": "Telemóvel em ADB; usar --mode physical."}
+    return {"verdict": "NO_DEVICE_CONNECTED",
+            "note": "adb presente mas sem dispositivo: ligar telemóvel com depuração USB."}
+
+
 def collect() -> dict:
     sdk = common.detect_sdk()
+    devices = _adb_devices(sdk)
     mem = _mem()
     gb = 1024 ** 3
     return {
@@ -132,13 +144,13 @@ def collect() -> dict:
              "curl", "python3", "readelf", "nm", "aapt")
         },
         "sdk": sdk.present(),
-        "adb_devices": _adb_devices(sdk),
+        "adb_devices": devices,
         "apk_candidates": _apk_candidates(),
-        "feasibility": _feasibility(sdk),
+        "feasibility": _feasibility(sdk, devices),
     }
 
 
-def _feasibility(sdk: common.SdkLayout) -> dict:
+def _feasibility(sdk: common.SdkLayout, devices: list[dict] | None = None) -> dict:
     kvm = _kvm()
     mem = _mem()
     needs_kvm = kvm["conclusion"] != "READY"
@@ -160,10 +172,7 @@ def _feasibility(sdk: common.SdkLayout) -> dict:
                 ) if ok
             ],
         },
-        "physical_adb_device": {
-            "verdict": "READY" if sdk.adb else "SDK_INCOMPLETO",
-            "note": "Requer um telemóvel ligado com depuração USB (ANDROID_SERIAL opcional).",
-        },
+        "physical_adb_device": _physical_feasibility(sdk, devices),
         "static_apk_analysis": {"verdict": "READY",
             "note": "Gate offline do APK (DT_NEEDED, símbolos, ABI) não necessita de dispositivo."},
     }

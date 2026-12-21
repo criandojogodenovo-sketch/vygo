@@ -252,6 +252,11 @@ def cmd_all(a) -> int:
             limitations.append("Nenhum dispositivo físico em ADB (ative depuração USB).")
     else:
         limitations.append("Modo offline: só gate estático do APK; sem runtime.")
+        kvm = emulator.kvm_ready()
+        if kvm["verdict"] != "READY":
+            limitations.append(
+                "Emulador não iniciado: /dev/kvm indisponível (BLOCKED_NO_KVM); "
+                "usar runner com KVM ou telemóvel físico em ADB (--mode physical).")
 
     # 4. instalar + arrancar (se device)
     if dev and apk:
