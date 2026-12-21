@@ -15,7 +15,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # 5B.3: o android-actions/setup-android@v3 chamava `sdkmanager tools`
+      # (pacote legado 'tools', removido do repositório Android) e falhava com
+      # exit 1 antes do build. O runner Ubuntu já traz cmdline-tools no PATH e
+      # ANDROID_HOME; basta instalar os componentes necessários diretamente.
       - name: SDK components
         run: |
           sdkmanager "platform-tools" "platforms;android-34" \
