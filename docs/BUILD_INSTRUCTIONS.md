@@ -100,3 +100,40 @@ Android funcional ainda.
 | `vygo-viewport` | app de viewport 3D com câmara |
 | `vygo-example-minimal` | exemplo com script próprio |
 | `vygo_test_*` | 4 suítes CTest (core, scene_script, renderer, render_offscreen) |
+
+
+## Android (Marco 5B — real)
+
+Pré-requisitos: NDK r28b, SDK (platform 34, build-tools 34.0.0,
+cmake 3.31.6), JDK 21 completo (java+javac+jlink), Gradle 8.9 (wrapper).
+
+```bash
+# 1) toolchain (uma vez)
+sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+           "cmake;3.31.6" "system-images;android-34;default;x86_64"
+echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+# 2) APK debug (compila nativo via CMake + empacota .so)
+cd android && ./gradlew assembleDebug
+# saída: android/app/build/outputs/apk/debug/app-debug.apk
+
+# 3) instalar ( dispositivo/emulador )
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+# 4) ver logs da engine
+adb logcat -s VYGO SDL
+```
+
+Cross-compile nativo sem Gradle (biblioteca + engine para arm64):
+```bash
+cmake -S . -B build-android \
+  -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+  -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release \
+  -DVYGO_BUILD_TESTS=OFF -DVYGO_BUILD_EXAMPLES=OFF -DVYGO_BUILD_EDITOR=ON
+cmake --build build-android --target vygo-editor   # libvygo-editor.so
+```
+
+Release assinado: gerar keystore fora do repo e
+`./gradlew assembleRelease` com `signingConfigs` via variáveis de ambiente
+(credenciais nunca no repositório — ver FASE 6/ADRs).

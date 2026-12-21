@@ -133,3 +133,16 @@ Runtime::Run
   (`FindComponent`), nunca cacheia ponteiros entre frames.
 - **ASan**: 6/6 suítes limpas; única fuga conhecida é interna da libX11
   (ADR-0005).
+
+## Mobile (Marco 5B)
+
+- Mesmo núcleo (Editor/EditorUI) com `SetTouchMode(true)`: gizmos
+  1.8x, alvos maiores, snap 0.25.
+- Gestos: 1 dedo no viewport = orbitar; 2 dedos = pinch-zoom + pan
+  (PumpCameraInput). O ImGui captura primeiro: toques em painéis não
+  chegam à câmara.
+- Landscape obrigatório (Manifest sensorLandscape); janela 1280x720
+  default; UI adapta (max-width %, painéis recolhíveis existentes).
+- Projetos: pasta privada por defeito; "Pasta SAF…" (toolbar) para
+  escolher árvore externa (persistable URI; DocumentFile).
+- Teclado Android para campos numéricos: SDLActivity.showTextInput.

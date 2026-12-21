@@ -123,7 +123,28 @@ no ambiente aplicável. Nada é declarado antecipadamente.
 - [x] Assíncrono: AsyncLoader (thread CPU; entrega limitada/frame;
       cancelamento; falhas com erro específico; sem Vulkan na worker).
 
-## Marco 5B — Android (PENDENTE: plano auditado)
+## Marco 5B — Android nativo (CONCLUÍDO 2026-12-21; validação parcial)
+
+- [x] Cross-compile arm64 (NDK r28b, c++_shared); engine completa.
+- [x] Runtime nativo: SDL_main exportado (SDL_main.h), add_library
+      SHARED, bridge JNI (AndroidFilesDir/AndroidSavedTree/Saf*).
+- [x] Projeto Gradle (AGP 8.5.2, cmake 3.31.6 SDK, ndkVersion r28b),
+      Manifest landscape sensorLandscape, MainActivity SDLActivity.
+- [x] APK debug real (16.6MB multi-ABI arm64+x86_64), validado:
+      aapt badging, nm SDL_main, libs empacotadas.
+- [x] Editor mobile: touchMode, gizmos 1.8x, gestos (1 dedo orbit;
+      2 dedos pinch+pan), snap 0.25, tema grafite/vermelho.
+- [x] SAF: OPEN_DOCUMENT_TREE + persistable URI + DocumentFile
+      read/write; botão "Pasta SAF…" na toolbar.
+- [x] CI Android com APK como artefacto + validação não-simulada.
+- [ ] TESTE EM EMULADOR/DISPOSITIVO FÍSICO PENDENTE: o sandbox tem
+      9.9GB de disco; emulador (binário 853MB + system image 3.1GB +
+      userdata ~2GB) não cabe junto com NDK+SDK+repo. A validação feita
+      é: compilação real multi-ABI, validação estática do APK (aapt/nm),
+      testes nativos Linux (core 10/10 com androidbridge). A CI
+      (ubuntu-latest) tem disco para build+artefact APK.
+- [ ] Shadows (shadow mapping) — reservado (VLight.castShadows).
+- [ ] Assinatura release (credenciais externas; CI env).
 
 - [ ] Toolchain: NDK r28b + SDK 34 + build-tools 34 extraídos e
       testados na sandbox (/home/z/android-*); SDL3 tem suporte Android

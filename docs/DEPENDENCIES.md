@@ -32,3 +32,9 @@ reproduzível sem gestor de pacotes e funciona offline após o clone.
 - volk: MIT — © 2018-2024 Arseny Kapoulkine.
 - Vulkan-Headers: Apache-2.0 WITH LLVM-exception / MIT — Khronos Group.
 - SDL3: Zlib — © 1997-2024 Sam Lantinga (fonte em `third_party/sdl3/`).
+
+- Android (5B): NDK r28b (28.1.13356709), SDK platform 34,
+  build-tools 34.0.0, cmake;3.31.6 (SDK), Gradle 8.9 + AGP 8.5.2,
+  JDK 21 completo, androidx.core 1.13.1, documentfile 1.0.1.
+  Vulkan via dispositivo (uses-feature vulkan.version required).
+  libc++_shared; STL c++_shared.

@@ -163,3 +163,25 @@ vida → tempo → scripts → render → input), encerra na ordem inversa.
 - Build Android (NDK + ANativeActivity) — Marco 4; não declarado funcional.
 - Interação de gizmos (picking/drag) — a camada de desenho existe; a
   interação chega com o editor (Marco 6+).
+
+## Android (Marco 5B)
+
+Camadas por plataforma:
+- `VPlatform`: backend SDL3 (a SDL3 em Android envolve ANativeActivity;
+  cria VkSurfaceKHR via vkCreateAndroidSurfaceKHR a partir do
+  ANativeWindow). InputState ganhou touch multi-dedo (dedo 0 = botão
+  esq. do rato). AndroidBridge expõe ciclo de vida + JNI
+  (FilesDir/SAF); stubs desktop transparentes.
+- `VRenderer`: Vulkan inalterado (o mesmo código compila em Android;
+  device físico via volk dlopen — NUNCA presumir caps: o RenderSystem
+  já valida extensões/limites).
+- `VRuntime`: PumpCameraInput interpreta gestos (1 dedo orbit;
+  2 dedos pinch+pan).
+- Runtime do editor: UM corpo (VygoEditorRun) partilhado desktop/
+  Android; em Android `add_library SHARED` + SDL_main exportado
+  (SDL_main.h) chamado pela SDLActivity (Java) via JNI.
+
+Regras: nunca chamar Vulkan fora da main thread; surface pode ser
+destruída em pausa (o SDL reporta; a swapchain recria por dims).
+Sem permissões de storage: pasta privada (getExternalFilesDir) para
+projetos; SAF para guardar/abrir onde o utilizador escolher.
