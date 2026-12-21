@@ -30,3 +30,9 @@ core
 *.core
 *.deb
 ndk.zip
+# Android (5B.1): caches de build Gradle e CMake nunca no repo
+android/.gradle/
+android/app/.cxx/
+android/app/build/
+android/build/
+android/local.properties

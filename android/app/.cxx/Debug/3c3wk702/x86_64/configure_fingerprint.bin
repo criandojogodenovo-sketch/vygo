@@ -1,69 +1,0 @@
-C/C++ Structured Log*
-(
-&/home/z/my-project/vygo/CMakeLists.txtC
-A
-?com.android.build.gradle.internal.cxx.io.EncodedFileFingerPrint	ÉÒÒÅ©4  ĞÎÙ§©4_
-]
-[/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/additional_project_files.txt	ÉÒÒÅ©4Ë èÑÒÅ©4\
-Z
-X/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/android_gradle_build.json	ÉÒÒÅ©4è% éÑÒÅ©4a
-_
-]/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/android_gradle_build_mini.json	ÉÒÒÅ©4â! ÈÒÒÅ©4N
-L
-J/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/build.ninja	ÉÒÒÅ©4öÌ% ÑÑÒÅ©4R
-P
-N/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/build.ninja.txt	ÉÒÒÅ©4W
-U
-S/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/build_file_index.txt	ÉÒÒÅ©4‡
- ÈÒÒÅ©4X
-V
-T/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/compile_commands.json	ÉÒÒÅ©4	åİ ÑÑÒÅ©4\
-Z
-X/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/compile_commands.json.bin	ÉÒÒÅ©4
-ø‹ ÑÑÒÅ©4b
-`
-^/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/metadata_generation_command.txt	ÉÒÒÅ©4ì ÈÒÒÅ©4U
-S
-Q/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/prefab_config.json	ÉÒÒÅ©4( ÈÒÒÅ©4Z
-X
-V/home/z/my-project/vygo/android/app/.cxx/Debug/3c3wk702/x86_64/symbol_folder_index.txt	ÉÒÒÅ©4U ÈÒÒÅ©41
-/
--/home/z/my-project/vygo/engine/CMakeLists.txt	ÉÒÒÅ©4½ ¸ö†Å©42
-0
-./home/z/my-project/vygo/runtime/CMakeLists.txt	ÉÒÒÅ©4‡ ½ö†Å©46
-4
-2/home/z/my-project/vygo/third_party/CMakeLists.txt	ÉÒÒÅ©4¹/ ¿ö†Å©4;
-9
-7/home/z/my-project/vygo/third_party/sdl3/CMakeLists.txt	ÉÒÒÅ©4ƒ Úö†Å©4A
-?
-=/home/z/my-project/vygo/third_party/sdl3/cmake/3rdparty.cmake	ÉÒÒÅ©4 âö†Å©4R
-P
-N/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake	ÉÒÒÅ©4°J âö†Å©4U
-S
-Q/home/z/my-project/vygo/third_party/sdl3/cmake/GetGitRevisionDescription.cmake.in	ÉÒÒÅ©4Ê
- âö†Å©4O
-M
-K/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedEmscriptenCache.cmake	ÉÒÒÅ©4Ö‹ âö†Å©4I
-G
-E/home/z/my-project/vygo/third_party/sdl3/cmake/PreseedMSVCCache.cmake	ÉÒÒÅ©4èˆ âö†Å©4F
-D
-B/home/z/my-project/vygo/third_party/sdl3/cmake/SDL3Config.cmake.in	ÉÒÒÅ©4Ø âö†Å©4?
-=
-;/home/z/my-project/vygo/third_party/sdl3/cmake/macros.cmake	ÉÒÒÅ©4Ûx ãö†Å©4B
-@
->/home/z/my-project/vygo/third_party/sdl3/cmake/sdlchecks.cmake	ÉÒÒÅ©4Šä ãö†Å©4E
-C
-A/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcompilers.cmake	ÉÒÒÅ©4—1 ãö†Å©4?
-=
-;/home/z/my-project/vygo/third_party/sdl3/cmake/sdlcpu.cmake	ÉÒÒÅ©4¼( ãö†Å©4D
-B
-@/home/z/my-project/vygo/third_party/sdl3/cmake/sdlmanpages.cmake	ÉÒÒÅ©4— ãö†Å©4D
-B
-@/home/z/my-project/vygo/third_party/sdl3/cmake/sdlplatform.cmake	ÉÒÒÅ©4  ãö†Å©4C
-A
-?/home/z/my-project/vygo/third_party/sdl3/cmake/sdltargets.cmake	ÉÒÒÅ©4•… äö†Å©4Z
-X
-V/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_build_config.h.cmake	ÉÒÒÅ©4ˆŒ ôö†Å©4V
-T
-R/home/z/my-project/vygo/third_party/sdl3/include/build_config/SDL_revision.h.cmake	ÉÒÒÅ©4 …
- õö†Å©4

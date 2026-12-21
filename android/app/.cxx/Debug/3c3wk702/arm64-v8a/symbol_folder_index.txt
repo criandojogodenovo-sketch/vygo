@@ -1,1 +1,0 @@
-/home/z/my-project/vygo/android/app/build/intermediates/cxx/Debug/3c3wk702/obj/arm64-v8a
