@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# VYGO Android Diagnostic — dispatcher (Marco 5B.4)
+# Uso: ./tools/diagnostic/vygo-android-diagnostic <comando> [opções]
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONPATH="$DIR/python${PYTHONPATH:+:$PYTHONPATH}"
+export VYGO_DIAG_ROOT="$DIR"
+
+exec python3 -m vygodiag.cli "$@"

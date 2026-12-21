@@ -1,0 +1,8 @@
+# Fixture SINTÉTICO — parser de checkpoints. Cenário: chega a BOOT_005 e aborta no Vulkan.
+12-21 17:01:00.100  3100  3100 I VYGO : VYGO_BOOT_001 SDL_main: arranque VYGO Editor 0.1 (Android)
+12-21 17:01:00.180  3100  3100 I VYGO : pasta de ficheiros: /data/user/0/com.vygo.engine/files
+12-21 17:01:00.400  3100  3100 I VYGO : VYGO_BOOT_005 Inicializar runtime (SDL3+Vulkan)
+12-21 17:01:00.900  3100  3100 E VRE-032 RenderSystem: falha ao criar VkSurfaceKHR
+12-21 17:01:01.020  3100  3100 F libc  : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x8
+12-21 17:01:01.030  3100  3100 F DEBUG : backtrace:
+12-21 17:01:01.031  3100  3100 F DEBUG :   #00 pc 0000000000021a4e  libvygo-editor.so!vygo::vr::RenderSystem::Initialize()
