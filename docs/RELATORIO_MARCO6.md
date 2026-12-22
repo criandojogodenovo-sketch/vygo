@@ -112,8 +112,20 @@ Editor: **23/23** (15 existentes preservados + 8 novos):
 
 ## 6. Build e entrega (FASE 9)
 
-- **Desktop**: Release compilado e testado no sandbox (este relatório acompanha o push).
-- **Android arm64-v8a + x86_64**: gerado pela **CI do GitHub** (`.github/workflows/android.yml` — pipeline estabelecido do repo: assembleDebug, validação de assinatura/DT_NEEDED/símbolos/launchable-activity, artefacto `vygo-editor-debug-apk` publicado). O sandbox atual não tem toolchain Android (reciclado); **não foi feita validação física no Realme RMX3624** — afirmo apenas o que a CI validar.
+- **Desktop**: Release compilado e 100% testado no sandbox (ctest 8/8).
+- **Android arm64-v8a + x86_64**: APK debug compilado **localmente** com o
+  toolchain reposto no sandbox (SDK 34, NDK r28b, CMake 3.31.6, JDK 21) e
+  validado: launchable-activity `com.vygo.engine.MainActivity`, native-code
+  arm64-v8a+x86_64, DT_NEEDED (liblog/libandroid/libvulkan/…), símbolo
+  `SDL_main` — entregue como `download/vygo-editor-m6-debug.apk` (16.7MB).
+- **Push GitHub**: `main` atualizado (`34e0c36..9a38e6a`, commits `8486d00` +
+  `9a38e6a`). A CI (`.github/workflows/android.yml` e `build.yml`) dispara
+  automaticamente no push: compila, corre os testes e publica o APK como
+  artefacto descarregável — o APK corresponde exatamente ao commit final.
+- **Sem validação física no Realme RMX3624** — não acessível a partir do
+  sandbox; o comportamento touch/DPI/rotação é verificado por testes
+  unitários (23/23) + E2E lavapipe/xvfb + validação por regiões dos
+  screenshots.
 
 ---
 
