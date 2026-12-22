@@ -157,11 +157,11 @@ void EditorFrameHook(void*)
     if (const std::string pend = vygo::vp::AndroidTakePendingModelImport();
         !pend.empty())
     {
-        VYGO_STAGE("M7: import SAF pendente: %s", pend.c_str());
+        std::printf("[VYGO] M7: import SAF pendente: %s\n", pend.c_str());
         va::AssetResult r = g_app.assets.ImportModel(pend);
         if (!r.ok)
-            VYGO_STAGE("M7: import SAF falhou (controlado): %s",
-                       r.message.c_str());
+            std::fprintf(stderr, "[VYGO] M7: import SAF falhou (controlado): %s\n",
+                         r.message.c_str());
     }
 #endif
 

@@ -100,7 +100,10 @@ jobs:
           cmake --build build-asan -j"$(nproc)"
           cd build-asan && ctest --output-on-failure
         env:
-          LSAN_OPTIONS: "suppressions=$GITHUB_WORKSPACE/scripts/lsan_icd.supp"
+          # M7: $GITHUB_WORKSPACE não é expandido em env: (o ctest via ASan
+          # tentou abrir '.../tests/$GITHUB_WORKSPACE/...' literal). Usar a
+          # expressão do workflow.
+          LSAN_OPTIONS: "suppressions=${{ github.workspace }}/scripts/lsan_icd.supp"
 
   windows:
     name: Windows (MSVC)
