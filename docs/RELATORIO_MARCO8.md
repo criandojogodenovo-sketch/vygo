@@ -60,11 +60,26 @@ Separação obrigatório/opcional (FASE 3):
 - **ctest completo: 10/10 suítes (100%)** — sem regressões (m1..m8)
 - **E2E desktop (xvfb+lavapipe)**: "VYGO_BOOT_007 Vulkan ativo" — o caminho completo com o novo logging
 
-## 5. APK (FASE 5)
+## 5. APK (FASE 5) — validado
 
-- `assembleDebug` local: arm64-v8a + x86_64, validado (launchable, DT_NEEDED,
-  `SDL_main`); artefacto CI: `vygo-editor-debug-apk` (upload-artifact@v4, já no
-  workflow `android.yml`) — o push deste commit publica-o.
+- `assembleDebug` local: **arm64-v8a + x86_64**, `aapt dump badging` OK
+  (launchable-activity MainActivity), `DT_NEEDED` correto (liblog/libandroid/
+  libdl/libvulkan/libEGL), `SDL_main` presente, e a string nova
+  `vkCreateDevice config` embutida nos 2 ABIs (a correção está DENTRO do APK).
+- Commit: `51b52b9` (correção) + `6521b9f` (testes ambiente-conscientes).
+- Artefacto CI: `vygo-editor-debug-apk` (upload-artifact@v4 no android.yml).
+
+## 5b. Resultados CI
+
+- android (51b52b9): **SUCCESS** — APK publicado. Em 6521b9f houve uma falha
+  TRANSITÓRIA de resolução de dependências no runner
+  (kotlin-stdlib-jdk8:1.9.20 — o mesmo código passou no commit anterior);
+  re-run solicitado.
+- build (6521b9f): Linux gcc **SUCCESS** · Linux ASan+UBSan **SUCCESS** ·
+  Windows: `m8` agora **PASSA** (4/4 em runner sem GPU, como validado
+  localmente sem-ICD); resta apenas `assets 0xc0000409` — pré-existente
+  desde antes do M6 (declarado no relatório do M7; investigação para o
+  próximo marco).
 
 ## 6. Limitações (declaração explícita)
 
