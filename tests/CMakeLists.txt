@@ -54,3 +54,8 @@ add_test(NAME platform COMMAND vygo_test_platform)
 add_executable(vygo_test_m7 test_m7.cpp)
 target_link_libraries(vygo_test_m7 PRIVATE vygo_engine)
 add_test(NAME m7 COMMAND vygo_test_m7)
+
+# MARCO 8: correção vkCreateDevice (features suportadas vs pedidas)
+add_executable(vygo_test_m8 test_m8.cpp)
+target_link_libraries(vygo_test_m8 PRIVATE vygo_engine)
+add_test(NAME m8 COMMAND vygo_test_m8)

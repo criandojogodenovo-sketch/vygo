@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 #include <set>
 
 #if defined(__ANDROID__)
@@ -82,16 +83,42 @@ const char* VkResultToString(VkResult r) noexcept
     switch (r)
     {
         case VK_SUCCESS: return "VK_SUCCESS";
+        case VK_TIMEOUT: return "VK_TIMEOUT";
+        case VK_EVENT_SET: return "VK_EVENT_SET";
+        case VK_EVENT_RESET: return "VK_EVENT_RESET";
+        case VK_INCOMPLETE: return "VK_INCOMPLETE";
         case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
         case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
         case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
+        case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
+        case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
         case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
         case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
+        case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
         case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
-        case VK_INCOMPLETE: return "VK_INCOMPLETE";
         case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
-        default: return "VK_ERROR_(desconhecido)";
+        case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+        case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
+        case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
+        case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
+        case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
+        case VK_ERROR_INCOMPATIBLE_DISPLAY_KHR: return "VK_ERROR_INCOMPATIBLE_DISPLAY_KHR";
+        case VK_ERROR_VALIDATION_FAILED_EXT: return "VK_ERROR_VALIDATION_FAILED_EXT";
+        case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
+        case VK_ERROR_INVALID_EXTERNAL_HANDLE: return "VK_ERROR_INVALID_EXTERNAL_HANDLE";
+        case VK_ERROR_FRAGMENTATION: return "VK_ERROR_FRAGMENTATION";
+        case VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS: return "VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS";
+        case VK_PIPELINE_COMPILE_REQUIRED: return "VK_PIPELINE_COMPILE_REQUIRED";
+        default: break;
     }
+    // M8 FASE 2: nunca esconder o código numérico — o caso real do
+    // dispositivo foi VK_ERROR_FEATURE_NOT_PRESENT (-9) impresso como
+    // "(desconhecido)". Buffer estático: o contrato é single-thread no
+    // arranque e os chamadores copiam imediatamente (log/string).
+    static char unknown[48];
+    std::snprintf(unknown, sizeof(unknown),
+                  "VK_ERROR_(desconhecido %d)", static_cast<int>(r));
+    return unknown;
 }
 
 // ------------------------------------------------------------- initialization
@@ -384,12 +411,32 @@ bool RendererContext::CreateLogicalDevice()
     queueInfo.queueCount       = 1;
     queueInfo.pQueuePriorities = &priority;
 
-    // funcionalidades: M7 FIX B — wideLines para o pipeline de linhas
-    // (gizmos de 1px eram subpíxel em ecrãs de densidade 2.75x: linha
-    // invisível). A maioria dos GPUs suporta >=4.0 (limite consultado no
-    // CreateDevicePipeline/LinePipeline do RenderSystem).
-    VkPhysicalDeviceFeatures features{};
-    features.wideLines = VK_TRUE;
+    // M8 FASE 3: separação explícita obrigatório/opcional.
+    // OBRIGATÓRIO (nada para além do core: o renderer VYGO não exige
+    //   nenhuma feature para criar o device; wideLines/samplerAnisotropy
+    //   são usados só como OTIMIZAÇÃO nos pipelines).
+    // OPCIONAL: wideLines (M7 FIX B — gizmo de 2px em vez de 1px).
+    //   M8 CAUSA-RAIZ: o M7 ativava-a SEM consultar o suporte do driver.
+    //   vkCreateDevice devolve VK_ERROR_FEATURE_NOT_PRESENT (-9) quando
+    //   pEnabledFeatures pede algo não suportado (caso real: GPU Mali do
+    //   dispositivo reporta wideLines=false; lavapipe da CI suporta-a —
+    //   por isso a CI passou e o device físico falhou).
+    //   Correção: consultar vkGetPhysicalDeviceFeatures e pedir apenas o
+    //   suportado; sem wideLines o gizmo fica a 1px (clamp do
+    //   lineWidthRange) — degradação graciosa, nunca falha.
+    VkPhysicalDeviceFeatures supported{};
+    vkGetPhysicalDeviceFeatures(m_physical.handle, &supported);
+
+    VkPhysicalDeviceFeatures features{}; // zero = pedir só o suportado abaixo
+    if (supported.wideLines == VK_TRUE)
+    {
+        features.wideLines = VK_TRUE;
+    }
+    else
+    {
+        m_trace.notes.push_back(
+            "wideLines nao suportado pelo driver (gizmos a 1px; sem falha)");
+    }
 
     // swapchain é obrigatória para apresentar (marco 2) — verificar suporte
     const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
@@ -408,7 +455,20 @@ bool RendererContext::CreateLogicalDevice()
                 m_physical.name.c_str());
         return false;
     }
-    VR_LOGI("device extensions pedidas: VK_KHR_swapchain (features core/1.1, sem opcionais 1.2+)");
+
+    // M8 FASE 2: diagnóstico exato da configuração ANTES da chamada —
+    // se falhar, o logcat/terminal mostra exatamente o que foi enviado.
+    VR_LOGI("vkCreateDevice config: gpu='%s' api=%u.%u.%u driver=0x%x | "
+            "familia=%u filas=%u prioridade=1.0 | ext=1 [%s] | "
+            "features={wideLines=%u (suportada=%u)} | layers=0 | pNext=null",
+            m_physical.name.c_str(),
+            VK_VERSION_MAJOR(m_physical.apiVersion),
+            VK_VERSION_MINOR(m_physical.apiVersion),
+            VK_VERSION_PATCH(m_physical.apiVersion),
+            m_physical.driverVersion,
+            m_physical.graphicsQueueFamily, queueInfo.queueCount,
+            VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+            features.wideLines, supported.wideLines);
 
     VkDeviceCreateInfo ci{};
     ci.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -421,17 +481,23 @@ bool RendererContext::CreateLogicalDevice()
     VkResult r = vkCreateDevice(m_physical.handle, &ci, nullptr, &m_device);
     if (r != VK_SUCCESS)
     {
+        // M8 FASE 2: resultado numérico E simbólico + configuração enviada
         const std::string note =
-            std::string("vkCreateDevice falhou: ") + VkResultToString(r);
+            std::string("vkCreateDevice falhou: VkResult=") +
+            std::to_string(static_cast<int>(r)) + " (" + VkResultToString(r) + ")" +
+            " [gpu='" + m_physical.name + "'" +
+            " familia=" + std::to_string(m_physical.graphicsQueueFamily) +
+            " ext=VK_KHR_swapchain" +
+            " wideLines=" + std::to_string(features.wideLines) + "]";
         m_trace.notes.push_back(note);
-        VR_LOGE("%s (family=%u)", note.c_str(), m_physical.graphicsQueueFamily);
+        VR_LOGE("%s", note.c_str());
         return false;
     }
 
     volkLoadDevice(m_device);
     vkGetDeviceQueue(m_device, m_physical.graphicsQueueFamily, 0, &m_graphicsQueue);
-    VR_LOGI("vkCreateDevice ok; fila grafica familia=%u",
-            m_physical.graphicsQueueFamily);
+    VR_LOGI("vkCreateDevice ok (VkResult=%d); fila grafica familia=%u",
+            static_cast<int>(r), m_physical.graphicsQueueFamily);
     return true;
 }
 
