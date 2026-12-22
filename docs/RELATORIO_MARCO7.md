@@ -1,7 +1,7 @@
 # RELATÓRIO TÉCNICO — MARCO 7
 ## Auditoria Profunda, Correção e Estabilização da VYGO Engine
 
-Data: 2026-12-22 · Commit: `a88d915` · Branch: `main` (push efetuado)
+Data: 2026-12-22 · Commits: `a88d915`→`f56d6fe` · Branch: `main` (push efetuado)
 
 ---
 
@@ -74,9 +74,17 @@ scripts/m7_harness.sh (novo)
   - E2 android/arm64 device: **BLOCKED** (sem dispositivo físico no sandbox)
   - E3 android/emulador: **SKIPPED** (emulador indisponível; a CI android
     compila arm64+x86_64 e valida o APK)
-- **CI GitHub** (push `a88d915`): desktop (gcc/clang-ASan/MSVC/Windows) +
-  android — a validação final é a conclusão desses runs (o histórico deles
-  estava a falhar há 10 runs; este push contém as correções ASan/MSVC/greps).
+- **CI GitHub** (push `a88d915`→`f56d6fe`):
+  - android: **SUCCESS** (APK validado + artefacto publicado) — 2×
+  - Linux gcc + lavapipe: **SUCCESS** (falhava desde antes do M6)
+  - Linux clang ASan+UBSan: **SUCCESS** em `f56d6fe` (falhava há ~15 runs;
+    causa: fugas internas do ICD lavapipe em vkEnumeratePhysicalDevices —
+    stacks <unknown module> sem símbolos; solução: detect_leaks=0 nos
+    executáveis que tocam o ICD, ASan de acessos mantido)
+  - Windows MSVC: **assets 0xc0000409** — INVESTIGAÇÃO PENDENTE. Evidência:
+    falha IDÊNTICA já em `2a1fe3d` (21/12, antes do M6: assets 0xc0000409 +
+    scene_script SEGFAULT); no M7 a scene_script passou — resta apenas
+    assets. Não reproduzível em Linux; sem causa inventada. Marco 8.
 
 ---
 
