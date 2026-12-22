@@ -52,8 +52,9 @@ jobs:
           test -s editor_assets.ppm || { echo "ERRO: screenshot vazio"; exit 1; }
           grep -q "cena gravada" edassets.log || { echo "ERRO: cena nao gravada"; exit 1; }
           # reabrir: persistencia dos assets na cena
+          # M7: arranque cria 6 objetos (Cubo+CaixaA+CaixaB+Filho+MainCamera+Sun)
           xvfb-run -a ./build/runtime/vygo-editor --project CIAssetsProj --frames 10 --no-color | tee edassets2.log
-          grep -q "cena carregada: 5 objetos" edassets2.log || { echo "ERRO: cena com assets nao reabriu"; exit 1; }
+          grep -q "cena carregada: 6 objetos" edassets2.log || { echo "ERRO: cena com assets nao reabriu"; exit 1; }
 
       - name: Editor 3D completo (xvfb + lavapipe) — cria projeto, edita, grava cena
         run: |

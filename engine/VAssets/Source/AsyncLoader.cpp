@@ -44,7 +44,7 @@ void AsyncLoader::Shutdown()
     m_queue.clear();
     m_results.clear();
     m_cancelled.clear();
-    m_current = nullptr;
+    m_currentId = 0;
 }
 
 bool AsyncLoader::Enqueue(const std::string& path, bool isV3d, u32* outId)
@@ -119,7 +119,7 @@ usize AsyncLoader::PendingCount() const
 {
     std::lock_guard<std::mutex> lk(m_mu);
     usize n = m_queue.size();
-    if (m_current != nullptr) ++n;
+    if (m_currentId != 0) ++n;
     return n;
 }
 
@@ -130,10 +130,14 @@ u32 AsyncLoader::Pump(std::function<void(AsyncJob&)> onDone, u32 maxPerFrame)
     std::deque<AsyncJob> take;
     {
         std::lock_guard<std::mutex> lk(m_mu);
-        const usize want = (m_results.size() < maxPerFrame)
-            ? m_results.size() : maxPerFrame;
-        for (usize i = 0; i < want; ++i)
+        // M7 FIX I: NUNCA entregar Running. Antes, o front podia ser o
+        // job em execução (worker escreveria depois de ser movido =>
+        // heap-use-after-free). Só Done/Failed/Cancelled saem.
+        while (take.size() < maxPerFrame && !m_results.empty())
         {
+            AsyncJob& front = m_results.front();
+            if (front.state == AsyncJob::State::Running)
+                break; // está a ser escrito pela worker: esperar
             take.push_back(std::move(m_results.front()));
             m_results.pop_front();
         }
@@ -157,6 +161,7 @@ void AsyncLoader::Loop()
     while (true)
     {
         AsyncJob job;
+        u32 myId = 0;
         {
             std::unique_lock<std::mutex> lk(m_mu);
             m_cv.wait(lk, [&]
@@ -168,11 +173,13 @@ void AsyncLoader::Loop()
             job = std::move(m_queue.front());
             m_queue.pop_front();
             job.state = AsyncJob::State::Running;
-            // m_current aponta para o job dentro de results? guardamos
-            // ponteiro estável: colocamos job já em results (Running) e
-            // atualizamos no fim — assim Cancel vê-o.
+            // M7 FIX I: o job vai para results AGORA (Running) e a
+            // worker publica o resultado PROCURANDO POR ID no fim —
+            // Pump nunca entrega Running (ver acima). Sem ponteiro
+            // cruzado entre threads.
             m_results.push_back(std::move(job));
-            m_current = &m_results.back();
+            m_currentId = m_results.back().id;
+            myId = m_currentId;
         }
 
         // ---- trabalho de CPU (sem Vulkan; sem locks do projeto)
@@ -183,12 +190,20 @@ void AsyncLoader::Loop()
         std::string path;
         {
             std::lock_guard<std::mutex> lk(m_mu);
-            if (m_current != nullptr) path = m_current->path;
+            for (const AsyncJob& j : m_results)
+                if (j.id == myId) { path = j.path; break; }
         }
         if (m_owner != nullptr)
         {
             const std::string abs = m_owner->Resolve(path);
-            if (m_current != nullptr && m_current->isV3d)
+            // isV3d decidido no arranque do job (imutável pelo tipo)
+            bool isV3d = false;
+            {
+                std::lock_guard<std::mutex> lk(m_mu);
+                for (const AsyncJob& j : m_results)
+                    if (j.id == myId) { isV3d = j.isV3d; break; }
+            }
+            if (isV3d)
             {
                 auto m2 = std::make_shared<ImportedModel>();
                 V3dError ve = v3d::Load(abs, m2.get());
@@ -217,18 +232,20 @@ void AsyncLoader::Loop()
             error = "loader sem gestor";
         }
 
-        // ---- publicar resultado
+        // ---- publicar resultado (por id; sem ponteiros cruzados)
         {
             std::lock_guard<std::mutex> lk(m_mu);
-            if (m_current != nullptr)
+            for (AsyncJob& j : m_results)
             {
-                m_current->model = std::move(model);
-                m_current->error = std::move(error);
-                m_current->state = m_current->model
-                    ? AsyncJob::State::Done
-                    : AsyncJob::State::Failed;
-                m_current = nullptr;
+                if (j.id != myId) continue;
+                if (j.state != AsyncJob::State::Running) continue; // Cancel marcou
+                j.model = std::move(model);
+                j.error = std::move(error);
+                j.state = j.model ? AsyncJob::State::Done
+                                  : AsyncJob::State::Failed;
+                break;
             }
+            m_currentId = 0;
         }
     }
 }

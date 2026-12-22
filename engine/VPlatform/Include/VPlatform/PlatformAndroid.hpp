@@ -42,6 +42,18 @@ public:
 /// Abre o diálogo SAF (escolha da pasta de projetos). Desktop: no-op.
 void AndroidPickProjectsFolder();
 
+// ---- M7 FIX H: importação de modelos via SAF
+/// Abre o seletor SAF de .gltf/.glb. Desktop: no-op (usa o campo de texto).
+void AndroidPickModelFile();
+
+/// Caminho relativo pendente de import (escrito pela bridge java após
+/// copiar o ficheiro SAF para a pasta privada). Devolve e limpa.
+/// Desktop: sempre "".
+[[nodiscard]] std::string AndroidPendModelImport(const std::string& relPath);
+
+/// Consome o import pendente ("" se nada). Chamado pelo editor a cada frame.
+[[nodiscard]] std::string AndroidTakePendingModelImport();
+
 /// Logcat (tag VYGO) — usado pelo editor para diagnóstico de arranque.
 /// Desktop: no-op.
 void AndroidLog(const char* msg);

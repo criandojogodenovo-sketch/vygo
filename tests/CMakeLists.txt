@@ -49,3 +49,8 @@ add_test(NAME assets COMMAND vygo_test_assets
 add_executable(vygo_test_platform test_platform.cpp)
 target_link_libraries(vygo_test_platform PRIVATE vygo_engine)
 add_test(NAME platform COMMAND vygo_test_platform)
+
+# MARCO 7: harness de validação (unitários+integração+interação)
+add_executable(vygo_test_m7 test_m7.cpp)
+target_link_libraries(vygo_test_m7 PRIVATE vygo_engine)
+add_test(NAME m7 COMMAND vygo_test_m7)

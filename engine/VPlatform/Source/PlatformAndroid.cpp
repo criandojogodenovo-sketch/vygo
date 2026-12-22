@@ -30,6 +30,9 @@ std::string AndroidSavedTree() { return {}; }
 bool AndroidSafWrite(const std::string&, const std::string&) { return false; }
 std::string AndroidSafRead(const std::string&) { return {}; }
 void AndroidPickProjectsFolder() {}
+void AndroidPickModelFile() {}                      // M7 FIX H (desktop)
+std::string AndroidPendModelImport(const std::string&) { return {}; }
+std::string AndroidTakePendingModelImport() { return {}; }
 void AndroidLog(const char*) {}
 #endif
 

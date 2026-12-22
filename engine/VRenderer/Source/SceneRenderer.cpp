@@ -173,10 +173,17 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
     });
 
     // ---- gizmos do frame (linhas dinâmicas)
+    // M7 FIX B: id ESTÁVEL + UpdateDynamicMesh (reutiliza buffers) —
+    // antes: UploadMesh novo por frame = leak de 2 handles/frame
+    // (ASan/OOM gradual). Primeira vez: UploadMesh; depois: update.
     if (gizmos.LineCount() > 0 && m_rs != nullptr)
     {
         const GeneratedMesh gm = gizmos.BuildFrameMesh();
-        const int gizmoId = m_rs->UploadMesh(gm, "__gizmo_frame");
+        int gizmoId = m_rs->MeshId("__gizmo_frame");
+        if (gizmoId < 0)
+            gizmoId = m_rs->UploadMesh(gm, "__gizmo_frame");
+        else
+            m_rs->UpdateDynamicMesh(gizmoId, gm);
         if (gizmoId >= 0)
         {
             RenderItem gi;

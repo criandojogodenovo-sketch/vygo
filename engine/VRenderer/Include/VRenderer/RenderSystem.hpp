@@ -113,8 +113,17 @@ public:
     /// Registra geometria de CPU em GPU. Devolve meshId (>=0) ou -1.
     int UploadMesh(const GeneratedMesh& mesh, const std::string& name);
 
+    /// M7 FIX B: atualiza um mesh "dinâmico" (ex.: gizmos por frame) SEM
+    /// alocar buffers novos. Requer UploadMesh prévio com o mesmo nome.
+    /// Devolve meshId estável (ou -1 se inexistente). Sem isto, o gizmo
+    /// vazava um par de VkBuffer/VkDeviceMemory POR FRAME (OOM gradual).
+    void UpdateDynamicMesh(int meshId, const GeneratedMesh& mesh);
+
     /// Remove mesh de GPU.
     void DestroyMesh(int meshId);
+
+    /// M7 FIX B: largura de linha suportada pelo device (clamp do pedido).
+    [[nodiscard]] f32 MaxLineWidth() const { return m_maxLineWidth; }
 
     // ------------------------------------------------------- PBR (M4)
     /// Upload de mesh PBR com tangentes (VertexPNUT — preferido 5A.3).
@@ -297,6 +306,7 @@ private:
 
     std::vector<GpuMesh>   m_meshes;
     std::vector<FrameSync> m_frames;
+    f32 m_maxLineWidth = 1.0f; // M7 FIX B: limite do device (limits.lineWidthRange)
 
     // alvo offscreen (testes)
     VkImage        m_offscreenImage = VK_NULL_HANDLE;

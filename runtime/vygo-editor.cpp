@@ -58,6 +58,10 @@ struct EditorApp
 
 EditorApp g_app;
 
+// M7: ferramenta inicial (CLI --tool; evidência de gizmo nos screenshots
+// de referência do harness)
+ved::Tool g_startTool = ved::Tool::Select;
+
 // --------------------------------------------------------- raio do cursor
 
 /// Converte posição do rato em raio de mundo (câmara orbital).
@@ -146,6 +150,21 @@ void EditorFrameHook(void*)
     vr::RenderSystem* rs = g_app.runtime->Render();
     ved::EditorState& st = const_cast<ved::EditorState&>(g_app.editor.State());
 
+#if defined(VYGO_ANDROID)
+    // M7 FIX H: import SAF pendente (a bridge java copiou o ficheiro para
+    // Assets/Imported); importar AGORA com a AssetManager — falha controlada
+    // (AssetResult::Fail + popup), nunca crash.
+    if (const std::string pend = vygo::vp::AndroidTakePendingModelImport();
+        !pend.empty())
+    {
+        VYGO_STAGE("M7: import SAF pendente: %s", pend.c_str());
+        va::AssetResult r = g_app.assets.ImportModel(pend);
+        if (!r.ok)
+            VYGO_STAGE("M7: import SAF falhou (controlado): %s",
+                       r.message.c_str());
+    }
+#endif
+
     // sincronizar a ferramenta de navegação da toolbar com o runtime
     // (NavTool da UI -> CamNav do controller; enum espelhado 1:1)
     switch (g_app.ui.NavMode())
@@ -169,6 +188,21 @@ void EditorFrameHook(void*)
             (io.WantCaptureMouse || io.WantCaptureKeyboard);
         g_app.runtime->SetCameraInputSuppressed(
             uiCaptures || g_app.editor.ManipulationActive());
+
+        // M7 FIX F: teclado virtual Android. io.WantTextInput sobe quando
+        // um InputText tem foco; sem isto o IME nunca aparece (DragFloat
+        // não pede IME e o touch não tem Ctrl p/ staged input).
+        {
+            SDL_Window* win = static_cast<SDL_Window*>(
+                g_app.runtime->Platform()->NativeWindow().handle);
+            if (win != nullptr)
+            {
+                if (io.WantTextInput && !SDL_TextInputActive(win))
+                    SDL_StartTextInput(win);
+                else if (!io.WantTextInput && SDL_TextInputActive(win))
+                    SDL_StopTextInput(win);
+            }
+        }
 
         if (g_app.editor.State().gizmoDragging)
         {
@@ -605,14 +639,20 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
             }
             if (vo::VObject* cube = runtime.Scene().Find(cubeId))
             {
-                cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
-                cube->GetTransform()->scale = {1.2f, 1.2f, 1.2f};
+                // M7 FIX C: sem sobreposição com o asset demo (CaixaA/B
+                // em ±0.75x, 0.5y) — o Cubo vai para TRÁS e com escala 1
+                // (antes: (0,0.5,0) escala 1.2 engolia as caixas =>
+                // "cubos sobrepostos / transparente / triângulos")
+                cube->GetTransform()->position = {0.0f, 0.5f, -3.0f};
+                cube->GetTransform()->scale = {1.0f, 1.0f, 1.0f};
             }
             const vc::ObjectId childId =
                 runtime.Scene().CreateChild(cubeId, "Filho");
             if (vo::VObject* child = runtime.Scene().Find(childId))
             {
-                child->GetTransform()->position = {2.0f, 0.0f, 0.0f};
+                // M7 FIX C: posição relativa ao pai (0,0,-3) => mundo
+                // (0,0.5,-6+0.5*2): à frente do cubo, sem colisões
+                child->GetTransform()->position = {0.0f, -0.25f, -2.0f};
                 child->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
             }
             const vc::ObjectId camId =
@@ -639,6 +679,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
             g_app.editor.Select(cubeId);
         }
     }
+
+    // M7: ferramenta inicial do CLI (--tool) — depois da cena pronta
+    g_app.editor.SetTool(g_startTool);
 
     // ---- ImGui: contexto + tema + backends SDL3/Vulkan
     IMGUI_CHECKVERSION();
@@ -802,6 +845,16 @@ int main(int argc, char** argv)
                 std::fprintf(stderr, "--win: formato WxH (ex.: 1280x640)\n");
                 return 1;
             }
+        }
+        else if (std::strcmp(argv[i], "--tool") == 0 && i + 1 < argc)
+        {
+            // M7: ferramenta inicial (evidência de gizmo nos screenshots:
+            // --tool move|rotate|scale|select)
+            const std::string t = argv[++i];
+            if (t == "move") g_startTool = ved::Tool::Move;
+            else if (t == "rotate") g_startTool = ved::Tool::Rotate;
+            else if (t == "scale") g_startTool = ved::Tool::Scale;
+            else g_startTool = ved::Tool::Select;
         }
     }
     return VygoEditorRun(projectDir, frames,

@@ -167,7 +167,13 @@ public:
         // regista um aviso com o chamador (PC resolvível via addr2line).
         if (m_initialized)
         {
+            // M7 FIX J: _ReturnAddress() é o equivalente MSVC de
+            // __builtin_return_address(0) (erro C3861 na CI Windows M6).
+#if defined(_MSC_VER)
+            const void* callerPC = _ReturnAddress();
+#else
             const void* callerPC = __builtin_return_address(0);
+#endif
             const std::string caller = CallerName(desc);
             PLAT_LOGW("SDL3: Initialize() repetida por '%s' (chamador=%p) — janela id=%u reutilizada",
                       caller.c_str(), callerPC, m_windowId);
@@ -460,7 +466,12 @@ private:
             g_windowOwner = this; // janela é nossa a partir de agora
 
             const std::string caller = CallerName(desc);
+            // M7 FIX J: equivalente MSVC (CI Windows M6: C3861)
+#if defined(_MSC_VER)
+            const void* callerPC = _ReturnAddress();
+#else
             const void* callerPC = __builtin_return_address(0);
+#endif
             int pw = 0, ph = 0;
             SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
             PLAT_LOGW("SDL3: '%s' pediu uma 2.a janela (chamador=%s); a existente (id=%u, %dx%d) e' adotada/reutilizada",

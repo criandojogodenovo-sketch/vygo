@@ -384,8 +384,12 @@ bool RendererContext::CreateLogicalDevice()
     queueInfo.queueCount       = 1;
     queueInfo.pQueuePriorities = &priority;
 
-    // funcionalidades mínimas (nenhuma exigida no marco 2)
+    // funcionalidades: M7 FIX B — wideLines para o pipeline de linhas
+    // (gizmos de 1px eram subpíxel em ecrãs de densidade 2.75x: linha
+    // invisível). A maioria dos GPUs suporta >=4.0 (limite consultado no
+    // CreateDevicePipeline/LinePipeline do RenderSystem).
     VkPhysicalDeviceFeatures features{};
+    features.wideLines = VK_TRUE;
 
     // swapchain é obrigatória para apresentar (marco 2) — verificar suporte
     const char* deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};

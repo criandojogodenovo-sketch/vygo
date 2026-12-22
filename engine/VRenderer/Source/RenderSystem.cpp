@@ -146,6 +146,19 @@ bool RenderSystem::Initialize(RendererContext* ctx, IPlatformSurface* surface,
         return false;
     }
     RS_LOGI("render pass criado");
+
+    // M7 FIX B: limite de lineWidth do device (gizmos visíveis em DPI
+    // alto). limits.lineWidthRange[1] >= 1 sempre; wideLines ativado no
+    // RendererContext (features).
+    {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(m_ctx->PhysicalDevice().handle, &props);
+        m_maxLineWidth = props.limits.lineWidthRange[1];
+        if (m_maxLineWidth < 1.0f) m_maxLineWidth = 1.0f;
+        RS_LOGI("lineWidthRange[1]=%.1f (M7: linhas de gizmo usam o clamp)",
+                static_cast<double>(m_maxLineWidth));
+    }
+
     if (!CreatePipelines())
     {
         RS_LOGE("CreatePipelines falhou (shaders/layout/pipeline)");
@@ -641,6 +654,43 @@ int RenderSystem::UploadMesh(const GeneratedMesh& mesh, const std::string& name)
     return static_cast<int>(m_meshes.size() - 1);
 }
 
+void RenderSystem::UpdateDynamicMesh(int meshId, const GeneratedMesh& mesh)
+{
+    // M7 FIX B: atualização in-place de um mesh dinâmico (gizmos por
+    // frame). Reutiliza o par VkBuffer/VkDeviceMemory SEM alocar novo —
+    // antes, o SceneRenderer chamava UploadMesh por frame => vazamento
+    // de 2 handles/frame (diagnóstico ASan/OOM gradual do Marco 6).
+    if (meshId < 0 || static_cast<usize>(meshId) >= m_meshes.size()) return;
+    GpuMesh& m = m_meshes[static_cast<usize>(meshId)];
+    if (m.vertexBuffer == VK_NULL_HANDLE) return;
+
+    const VkDeviceSize need = mesh.vertices.size() * sizeof(VertexPNC);
+    if (need == 0) return;
+
+    // crescer o buffer implica realocar (raro: gizmos variam pouco);
+    // manter o tamanho atual se suficiente e copiar por cima
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(m_ctx->Device(), m.vertexBuffer, &req);
+    if (req.size < need)
+    {
+        // realocação (cresceu): destruir e criar maior com folga 2x
+        vkDestroyBuffer(m_ctx->Device(), m.vertexBuffer, nullptr);
+        vkFreeMemory(m_ctx->Device(), m.vertexMemory, nullptr);
+        const VkDeviceSize cap = need * 2;
+        if (!CreateBuffer(cap, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          &m.vertexBuffer, &m.vertexMemory))
+        {
+            m.vertexBuffer = VK_NULL_HANDLE; // próximo Update recria
+            return;
+        }
+    }
+    CopyBufferFixed(m.vertexMemory, need, mesh.vertices.data());
+    m.vertexCount = static_cast<u32>(mesh.vertices.size());
+    m_stats.meshesUploaded++; // contabiliza como upload dinâmico
+}
+
 void RenderSystem::DestroyMesh(int meshId)
 {
     if (meshId < 0 || static_cast<usize>(meshId) >= m_meshes.size()) return;
@@ -919,7 +969,15 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         m_stats.drawCalls++;
     }
 
-    // 2. linhas (grelha, eixos, futuros gizmos)
+    // 2. draws PBR (materiais do pipeline de assets) — após os sólidos
+    //    M7 FIX B: PBR ANTES das linhas — os gizmos (linhas) ficam por
+    //    CIMA de tudo (o modelo importado pintava por cima do gizmo)
+    if (m_frameTextures != nullptr)
+        DrawPbrItems(cmd, items, viewProj, m_frameTextures);
+
+    // 3. linhas POR ÚLTIMO (grelha, eixos, gizmos) — overlay de tudo.
+    //    M7 FIX B: vkCmdSetLineWidth com clamp do device (1px era
+    //    subpíxel em DPI ~2.75: gizmo invisível).
     bool boundLine = false;
     for (const RenderItem& item : items)
     {
@@ -931,6 +989,7 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         if (!boundLine)
         {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipeline);
+            vkCmdSetLineWidth(cmd, 2.0f < m_maxLineWidth ? 2.0f : m_maxLineWidth);
             boundLine = true;
         }
 
@@ -945,10 +1004,6 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         vkCmdDraw(cmd, mesh.vertexCount, 1, 0, 0);
         m_stats.drawCalls++;
     }
-
-    // draws PBR (materiais do pipeline de assets) — após os clássicos
-    if (m_frameTextures != nullptr)
-        DrawPbrItems(cmd, items, viewProj, m_frameTextures);
 
     // overlay do editor (ImGui): dentro do render pass, após a cena
     if (m_overlayFn != nullptr)

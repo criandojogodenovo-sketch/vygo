@@ -25,6 +25,7 @@
 #include <jni.h>
 #include <string>
 #include <filesystem>
+#include <mutex>
 #include <system_error>
 
 #if defined(__ANDROID__)
@@ -52,6 +53,7 @@ jmethodID g_mSavedTree = nullptr;
 jmethodID g_mPickFolder = nullptr;
 jmethodID g_mSafWrite = nullptr;
 jmethodID g_mSafRead = nullptr;
+jmethodID g_mPickModel = nullptr; // M7 FIX H
 
 /// Limpa uma exceção Java pendente — nunca se continua JNI com exceção ativa.
 void ClearPending(JNIEnv* env, const char* where)
@@ -408,5 +410,62 @@ Java_com_vygo_engine_MainActivity_nativeSetProjectsTree(
     {
         VYGO_LOG("nativeSetProjectsTree: %s", utf);
         env->ReleaseStringUTFChars(treeUri, utf);
+    }
+}
+
+// ----------------------------- M7 FIX H: import de modelos via SAF ------
+// Java copia o ficheiro SAF para <filesDir>/MeuProjeto/Assets/Imported e
+// chama nativePendingModelImport(relPath); o editor consome no próximo
+// frame (AndroidTakePendingModelImport) — nunca parse do content://.
+
+namespace
+{
+std::mutex g_pendingImportMu;
+std::string g_pendingImport;
+}
+
+std::string AndroidPendModelImport(const std::string& relPath)
+{
+    std::lock_guard<std::mutex> lk(g_pendingImportMu);
+    g_pendingImport = relPath;
+    VYGO_LOG("import pendente: %s", relPath.c_str());
+    return g_pendingImport;
+}
+
+std::string AndroidTakePendingModelImport()
+{
+    std::lock_guard<std::mutex> lk(g_pendingImportMu);
+    std::string out;
+    out.swap(g_pendingImport);
+    return out;
+}
+
+void AndroidPickModelFile()
+{
+    JNIEnv* env = nullptr;
+    jobject ctx = CurrentContext(env);
+    if (env == nullptr || ctx == nullptr) return;
+
+    jclass cls = MainClass(env, ctx);
+    jmethodID mid = ResolveMethod(env, cls, "pickModelFile",
+                                  "()V", &g_mPickModel);
+    if (mid != nullptr)
+    {
+        env->CallVoidMethod(ctx, mid);
+        ClearPending(env, "pickModelFile");
+    }
+    env->DeleteLocalRef(ctx);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vygo_engine_MainActivity_nativePendingModelImport(
+    JNIEnv* env, jobject /*thiz*/, jstring relPath)
+{
+    if (env == nullptr || relPath == nullptr) return;
+    const char* utf = env->GetStringUTFChars(relPath, nullptr);
+    if (utf != nullptr)
+    {
+        AndroidPendModelImport(std::string(utf));
+        env->ReleaseStringUTFChars(relPath, utf);
     }
 }

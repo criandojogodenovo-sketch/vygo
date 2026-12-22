@@ -83,8 +83,10 @@ private:
     std::deque<AsyncJob> m_queue;    // a processar (worker)
     std::deque<AsyncJob> m_results;  // prontos (main consome no Pump)
     std::vector<u32> m_cancelled;    // ids cancelados
-    AsyncJob* m_current = nullptr;   // em execução (propriedade da worker;
-                                     // lido pela main só sob mutex em Cancel)
+    // M7 FIX I: id (não ponteiro cru) do job em execução. O ponteiro
+    // cruzava threads: Pump podia mover/destruir o Running (front) e o
+    // write da worker era heap-use-after-free (ASan CI, M6).
+    u32 m_currentId = 0;             // 0 = nenhum em execução
 };
 
 } // namespace vygo::va

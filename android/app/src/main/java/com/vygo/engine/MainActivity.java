@@ -1,6 +1,7 @@
 package com.vygo.engine;
 
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
@@ -16,12 +17,27 @@ import org.libsdl.app.SDLActivity;
  */
 public class MainActivity extends SDLActivity {
     private static final int REQ_OPEN_PROJECT_DIR = 7001;
+    private static final int REQ_IMPORT_MODEL = 7002; // M7 FIX H
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // ecrã ligado durante edição; sem bloqueio acidental
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // M7 FIX E: arranque SEMPRE em landscape (requisito do editor) —
+        // o manifest mantém fullSensor para o utilizador poder rodar para
+        // portrait livremente; pedimos landscape apenas no arranque. Sem
+        // isto, o telemóvel sobre a mesa arrancava em portrait (sensor).
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // M7 FIX E: após o 1.º arranque, liberta para o sensor decidir
+        // (portrait disponível por rotação física; sem bloqueio em 180°)
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
     }
 
     @Override
@@ -61,12 +77,67 @@ public class MainActivity extends SDLActivity {
             }
             nativeSetProjectsTree(tree.toString());
         }
+        // M7 FIX H: modelo escolhido no SAF — copiar para a pasta privada
+        // do projeto (Assets/Imported) e notificar o nativo, que importa no
+        // próximo frame. NUNCA parsear do content:// direto (caminho
+        // desktop-like não existe em Android — causa do crash de import).
+        if (requestCode == REQ_IMPORT_MODEL && resultCode == RESULT_OK && data != null) {
+            Uri doc = data.getData();
+            if (doc == null) return;
+            String copied = null;
+            try {
+                String name = queryDisplayName(doc);
+                if (name == null || name.isEmpty()) name = "modelo.glb";
+                java.io.File dir = new java.io.File(getFilesDir(), "MeuProjeto/Assets/Imported");
+                if (!dir.exists() && !dir.mkdirs()) { name = null; }
+                if (name != null) {
+                    java.io.File dst = new java.io.File(dir, name);
+                    try (java.io.InputStream is = getContentResolver().openInputStream(doc);
+                         java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    copied = "Assets/Imported/" + name;
+                }
+            } catch (Exception e) {
+                android.util.Log.w("VYGO", "import SAF falhou: " + e);
+                copied = null;
+            }
+            if (copied != null) nativePendingModelImport(copied);
+        }
+    }
+
+    /** Nome de exibição do documento (SAF) — best effort. */
+    private String queryDisplayName(Uri doc) {
+        try (android.database.Cursor c = getContentResolver().query(
+                doc, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ci = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (ci >= 0) return c.getString(ci);
+            }
+        } catch (Exception e) { /* best effort */ }
+        return null;
     }
 
     /** Última pasta escolhida (guarda em prefs) — chamado do nativo. */
     public String getSavedProjectsTree() {
         return getSharedPreferences("vygo", MODE_PRIVATE)
                .getString("projectsTree", "");
+    }
+
+    /** M7 FIX H: abre o seletor de ficheiros SAF para importar .gltf/.glb. */
+    public void pickModelFile() {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "model/gltf+json", "model/gltf-binary",
+                    "application/octet-stream"});
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i, REQ_IMPORT_MODEL);
+        });
     }
 
     // ---------------------------------------------------- teclado/inputs
@@ -156,4 +227,7 @@ public class MainActivity extends SDLActivity {
 
     /** Chamado do C++ quando o utilizador escolhe a pasta SAF. */
     protected native void nativeSetProjectsTree(String treeUri);
+
+    /** Chamado do Java quando o modelo foi copiado para a pasta privada. */
+    protected native void nativePendingModelImport(String relPath);
 }

@@ -127,6 +127,11 @@ public:
         const std::shared_ptr<va::ImportedModel>& model,
         const std::string& assetPath);
 
+    // M7 FIX D: altura REAL da toolbar do layout corrente (medida no
+    // último Draw; PlacePanel/Snap ancoram nela — antes era fixa 96 e os
+    // painéis nasciam POR DENTRO da toolbar). PÚBLICO: o harness valida.
+    [[nodiscard]] f32 ToolbarHeight() const { return m_toolbarHeight; }
+
 private:
     void DrawToolbar();
     void DrawHierarchy();
@@ -144,6 +149,10 @@ private:
     void PlacePanel(const char* name, bool left, f32 w, f32 h);
     /// M6: separador Hierarquia/Inspector em portrait
     void DrawPortraitTabs();
+    /// M7: SameLine com wrap automático (largura da janela corrente);
+    /// items ficam sempre dentro do ecrã em qualquer DPI/orientação.
+    /// nextW: largura estimada do PRÓXIMO item (para decidir a quebra).
+    void SameLineWrap(f32 nextW);
 
     Editor* m_editor = nullptr;
     vs::SceneManager* m_scene = nullptr;
@@ -156,8 +165,10 @@ private:
     char m_importPath[512] = "Assets/Imported/duas_caixas.glb";
     char m_consoleFilter[128] = "";
     int m_consoleMinSeverity = 0; // 0=tudo 1=aviso 2=erro
+    bool m_consoleAutoScroll = true; // M7 FIX G: autoscroll do Terminal
     NavTool m_nav = NavTool::Orbit; // M6: ferramenta de navegação
     vo::CameraController* m_camera = nullptr; // M6: Foco/Reset
+    f32 m_toolbarHeight = 96.0f; // M7 FIX D: altura medida da toolbar
 };
 
 } // namespace vygo::ved

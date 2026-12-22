@@ -126,14 +126,15 @@ ImVec2 SafeSize()
 
 void EditorUI::PlacePanel(const char* name, bool left, f32 w, f32 h)
 {
-    // docka um painel lateral respeitando a safe area e a toolbar;
-    // devolve por SetNextWindowPos/Size SEM FirstUseEver (adaptativo
-    // real: recalcula em cada rotação/resize — nunca fica fora do ecrã)
+    // docka um painel lateral respeitando a safe area e a toolbar REAL
+    // (M7 FIX D: antes y+56 fixo — a toolbar mobile tinha 96 e os painéis
+    // nasciam POR DENTRO dela)
     const ImVec2 org = SafeOrigin();
     const ImVec2 sz = SafeSize();
+    const f32 tb = ToolbarHeight();
     const f32 x = left ? org.x + 4.0f : org.x + sz.x - w - 4.0f;
-    const f32 y = org.y + 56.0f; // abaixo da toolbar
-    const f32 hh = (h > 0.0f) ? h : (sz.y - 56.0f - 4.0f);
+    const f32 y = org.y + tb + 4.0f; // abaixo da toolbar medida
+    const f32 hh = (h > 0.0f) ? h : (sz.y - tb - 8.0f);
     ImGui::SetNextWindowPos(ImVec2(x, y));
     ImGui::SetNextWindowSize(ImVec2(w, hh), ImGuiCond_Always);
     (void)name;
@@ -143,11 +144,11 @@ void EditorUI::Draw()
 {
     if (m_editor == nullptr || m_scene == nullptr) return;
 
-    DrawToolbar();
+    DrawToolbar(); // atualiza ToolbarHeight() (M7 FIX D)
 
-    const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 sz = SafeSize();
     const ImVec2 org = SafeOrigin();
+    const f32 tb = ToolbarHeight();
 
     switch (m_ui.layout)
     {
@@ -155,42 +156,54 @@ void EditorUI::Draw()
         // painéis dockados laterais, comportamento clássico preservado
         if (m_ui.showHierarchy)
         {
-            PlacePanel("Hierarquia", true, 290.0f, sz.y - 56.0f - 4.0f);
+            PlacePanel("Hierarquia", true, 290.0f, sz.y - tb - 8.0f);
             DrawHierarchy();
         }
         if (m_ui.showInspector)
         {
-            PlacePanel("Inspector", false, 320.0f, sz.y - 56.0f - 4.0f);
+            PlacePanel("Inspector", false, 320.0f, sz.y - tb - 8.0f);
             DrawInspector();
         }
         if (m_ui.showAssets)
         {
             ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y * 0.55f));
-            ImGui::SetNextWindowSize(ImVec2(290.0f, sz.y * 0.45f - 56.0f));
+            ImGui::SetNextWindowSize(ImVec2(290.0f, sz.y * 0.45f - tb));
             DrawAssetBrowser();
         }
-        if (m_ui.showConsole) DrawConsole();
+        if (m_ui.showConsole)
+        {
+            ImGui::SetNextWindowPos(ImVec2(org.x + 320.0f, org.y + sz.y * 0.55f));
+            ImGui::SetNextWindowSize(ImVec2(sz.x * 0.5f - 330.0f, sz.y * 0.45f - tb));
+            DrawConsole();
+        }
         break;
 
     case EditorLayout::MobileLandscape:
-        // experiência principal M6: hierarquia (esq) + inspector (dir)
-        // dockados com largura proporcional (28%), viewport central livre
+        // experiência principal M6/M7: hierarquia (esq) + inspector (dir)
+        // dockados com largura proporcional; viewport central livre
         if (m_ui.showHierarchy)
         {
             const f32 w = sz.x * 0.26f;
-            PlacePanel("Hierarquia", true, w, sz.y - 56.0f - 4.0f);
+            PlacePanel("Hierarquia", true, w, sz.y - tb - 8.0f);
             DrawHierarchy();
         }
         if (m_ui.showInspector)
         {
             const f32 w = sz.x * 0.30f;
-            PlacePanel("Inspector", false, w, sz.y - 56.0f - 4.0f);
+            PlacePanel("Inspector", false, w, sz.y - tb - 8.0f);
             DrawInspector();
+        }
+        if (m_ui.showAssets)
+        {
+            const f32 w = sz.x * 0.34f;
+            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y - 190.0f));
+            ImGui::SetNextWindowSize(ImVec2(w, 184.0f));
+            DrawAssetBrowser();
         }
         if (m_ui.showConsole)
         {
-            ImGui::SetNextWindowPos(ImVec2(org.x + sz.x * 0.28f, org.y + sz.y - 150.0f));
-            ImGui::SetNextWindowSize(ImVec2(sz.x * 0.44f, 144.0f));
+            ImGui::SetNextWindowPos(ImVec2(org.x + sz.x * 0.28f, org.y + sz.y - 170.0f));
+            ImGui::SetNextWindowSize(ImVec2(sz.x * 0.42f, 164.0f));
             DrawConsole();
         }
         break;
@@ -201,8 +214,8 @@ void EditorUI::Draw()
         DrawPortraitTabs();
         if (m_ui.showConsole)
         {
-            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y - 170.0f));
-            ImGui::SetNextWindowSize(ImVec2(sz.x - 8.0f, 164.0f));
+            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y - 190.0f));
+            ImGui::SetNextWindowSize(ImVec2(sz.x - 8.0f, 184.0f));
             DrawConsole();
         }
         break;
@@ -291,18 +304,38 @@ void EditorUI::ResetView()
     m_camera->ResetView();
 }
 
+// M7 FIX D: largura de um botão (antes de o desenhar) — usada pelo wrap
+f32 ButtonWidth(const char* label)
+{
+    const ImVec2 fp = ImGui::GetStyle().FramePadding;
+    return ImGui::CalcTextSize(label).x + fp.x * 2.0f;
+}
+
+void EditorUI::SameLineWrap(f32 nextW)
+{
+    // M7 FIX D: fica na linha se o próximo item couber; senão muda de
+    // linha (wrap). Base: último item + espaçamento vs margem direita.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const f32 lastRight = ImGui::GetItemRectMax().x;
+    const f32 right = ImGui::GetWindowWidth() - st.WindowPadding.x;
+    if (lastRight + st.ItemSpacing.x + nextW <= right)
+        ImGui::SameLine();
+    // else: sem SameLine => próximo item desce para a linha seguinte
+}
+
 void EditorUI::DrawToolbar()
 {
     const EditorState& st = m_editor->State();
 
     // toolbar no topo da área utilizável (safe area): M6 usa WorkPos/
-    // WorkSize do viewport (Android: notch/bares) e cresce com o DPI
+    // WorkSize; M7: altura MEDIDA do frame anterior (converge no frame 2;
+    // o conteúdo é idêntico por frame) — antes era fixa e cortava em DPI
+    // alto ou deixava painéis a nascer por dentro dela.
     const ImVec2 org = SafeOrigin();
     const ImVec2 sz = SafeSize();
     const bool mobile = (m_ui.layout != EditorLayout::Desktop);
-    const f32 barH = mobile ? 96.0f : 52.0f; // mobile: 2 linhas (ferramentas + navegação)
     ImGui::SetNextWindowPos(org);
-    ImGui::SetNextWindowSize(ImVec2(sz.x, barH));
+    ImGui::SetNextWindowSize(ImVec2(sz.x, m_toolbarHeight));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
@@ -314,158 +347,113 @@ void EditorUI::DrawToolbar()
         ImGui::PopStyleVar(2);
         return;
     }
+    (void)mobile; // M7: mesmas linhas em ambas; wrap decide a quebra
 
-    // linha 1 — ferramentas de edição (Q/W/E/R intactos como atalhos)
-    struct ToolBtn { Tool tool; const char* label; const char* key; };
+    // ---- linha(s) 1: ferramentas de edição (Q/W/E/R intactos)
+    struct ToolBtn { Tool tool; const char* label; };
     const ToolBtn tools[] = {
-        {Tool::Select, "Selecionar (Q)", "Q"},
-        {Tool::Move,   "Mover (W)",      "W"},
-        {Tool::Rotate, "Rodar (E)",      "E"},
-        {Tool::Scale,  "Escalar (R)",    "R"},
+        {Tool::Select, "Selecionar (Q)"},
+        {Tool::Move,   "Mover (W)"},
+        {Tool::Rotate, "Rodar (E)"},
+        {Tool::Scale,  "Escalar (R)"},
     };
-    if (mobile)
+    for (int i = 0; i < 4; ++i)
     {
-        // rótulo curto no telemóvel (sem redundância dos atalhos)
-        const char* shortLabels[4] = {"Sel", "Mover", "Rodar", "Esc"};
-        for (int i = 0; i < 4; ++i)
+        if (i > 0) SameLineWrap(ButtonWidth(tools[i].label));
+        const bool active = (st.tool == tools[i].tool);
+        if (active)
         {
-            const bool active = (st.tool == tools[i].tool);
-            if (active)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                                      ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-            }
-            if (ImGui::Button(shortLabels[i]))
-                m_editor->SetTool(tools[i].tool);
-            if (active) ImGui::PopStyleColor(2);
-            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,
+                                  ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
         }
-    }
-    else
-    {
-        for (const auto& tb : tools)
-        {
-            const bool active = (st.tool == tb.tool);
-            if (active)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                                      ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-            }
-            if (ImGui::Button(tb.label))
-                m_editor->SetTool(tb.tool);
-            if (active) ImGui::PopStyleColor(2);
-            ImGui::SameLine();
-        }
+        if (ImGui::Button(tools[i].label))
+            m_editor->SetTool(tools[i].tool);
+        if (active) ImGui::PopStyleColor(2);
     }
 
-    ImGui::SameLine(0, 12);
+    SameLineWrap(ButtonWidth(st.space == GizmoSpace::Global ? "Global" : "Local"));
     if (ImGui::Button(st.space == GizmoSpace::Global ? "Global" : "Local"))
         m_editor->SetSpace(st.space == GizmoSpace::Global ? GizmoSpace::Local
                                                           : GizmoSpace::Global);
-    ImGui::SameLine();
+    SameLineWrap(ButtonWidth("+ Objeto"));
     if (ImGui::Button("+ Objeto"))
         m_editor->CreateObject("Objeto");
-    ImGui::SameLine();
+    SameLineWrap(ButtonWidth("+ Filho"));
     if (ImGui::Button("+ Filho"))
         m_editor->CreateChild("Filho");
-    if (!mobile)
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Duplicar"))
-            m_editor->DuplicateSelected();
-        ImGui::SameLine();
-        if (ImGui::Button("Apagar"))
-            m_editor->DeleteSelected();
-        ImGui::SameLine(0, 12);
-        if (ImGui::Button("Desfazer"))
-            m_editor->Undo();
-        ImGui::SameLine();
-        if (ImGui::Button("Refazer"))
-            m_editor->Redo();
-    }
+    SameLineWrap(ButtonWidth("Duplicar"));
+    if (ImGui::Button("Duplicar"))
+        m_editor->DuplicateSelected();
+    SameLineWrap(ButtonWidth("Apagar"));
+    if (ImGui::Button("Apagar"))
+        m_editor->DeleteSelected();
+    SameLineWrap(ButtonWidth("Desfazer"));
+    if (ImGui::Button("Desfazer"))
+        m_editor->Undo();
+    SameLineWrap(ButtonWidth("Refazer"));
+    if (ImGui::Button("Refazer"))
+        m_editor->Redo();
 
-    // linha 2 (mobile) / mesma linha (desktop): navegação da câmara (M6)
-    if (mobile) ImGui::NewLine();
-    ImGui::SameLine(0, 12);
+    // ---- navegação da câmara (M6): mesmas linhas com wrap
+    SameLineWrap(ButtonWidth("Orbitar") + 8.0f); // separador visual extra
+    struct NavBtn { NavTool t; const char* label; };
+    const NavBtn navs[] = {{NavTool::Orbit, "Orbitar"},
+                            {NavTool::Pan,   "Pan"},
+                            {NavTool::Zoom,  "Zoom"}};
+    for (int i = 0; i < 3; ++i)
     {
-        struct NavBtn { NavTool t; const char* label; };
-        const NavBtn navs[] = {{NavTool::Orbit, "Orbitar"},
-                                {NavTool::Pan,   "Pan"},
-                                {NavTool::Zoom,  "Zoom"}};
-        for (const auto& nb : navs)
+        if (i > 0) SameLineWrap(ButtonWidth(navs[i].label));
+        const bool active = (m_nav == navs[i].t);
+        if (active)
         {
-            const bool active = (m_nav == nb.t);
-            if (active)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Button,
-                                      ImVec4(0.20f, 0.42f, 0.85f, 1.0f));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
-            }
-            if (ImGui::Button(nb.label))
-                m_nav = nb.t;
-            if (active) ImGui::PopStyleColor(2);
-            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button,
+                                  ImVec4(0.20f, 0.42f, 0.85f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
         }
+        if (ImGui::Button(navs[i].label))
+            m_nav = navs[i].t;
+        if (active) ImGui::PopStyleColor(2);
     }
-    ImGui::SameLine();
+    SameLineWrap(ButtonWidth("Foco (F)"));
     if (ImGui::Button("Foco (F)"))
         FocusSelected();
-    ImGui::SameLine();
+    SameLineWrap(ButtonWidth("Vista (Home)"));
     if (ImGui::Button("Vista (Home)"))
         ResetView();
 
-    // toggles de painéis (mobile: só ícones compactos)
-    ImGui::SameLine(0, 12);
-    if (mobile)
-    {
-        if (ImGui::Button(m_ui.showHierarchy ? "H*" : "H"))
-            m_ui.showHierarchy = !m_ui.showHierarchy;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showInspector ? "I*" : "I"))
-            m_ui.showInspector = !m_ui.showInspector;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showAssets ? "A*" : "A"))
-            m_ui.showAssets = !m_ui.showAssets;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showConsole ? "C*" : "C"))
-            m_ui.showConsole = !m_ui.showConsole;
-    }
-    else
-    {
-        if (ImGui::Button(m_ui.showHierarchy ? "Hierarquia [x]" : "Hierarquia [ ]"))
-            m_ui.showHierarchy = !m_ui.showHierarchy;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showInspector ? "Inspector [x]" : "Inspector [ ]"))
-            m_ui.showInspector = !m_ui.showInspector;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
-            m_ui.showAssets = !m_ui.showAssets;
-        ImGui::SameLine();
-        if (ImGui::Button(m_ui.showConsole ? "Consola [x]" : "Consola [ ]"))
-            m_ui.showConsole = !m_ui.showConsole;
-    }
+    // ---- toggles de painéis
+    SameLineWrap(ButtonWidth("Hierarquia [x]") + 8.0f);
+    if (ImGui::Button(m_ui.showHierarchy ? "Hierarquia [x]" : "Hierarquia [ ]"))
+        m_ui.showHierarchy = !m_ui.showHierarchy;
+    SameLineWrap(ButtonWidth("Inspector [x]"));
+    if (ImGui::Button(m_ui.showInspector ? "Inspector [x]" : "Inspector [ ]"))
+        m_ui.showInspector = !m_ui.showInspector;
+    SameLineWrap(ButtonWidth("Assets [x]"));
+    if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
+        m_ui.showAssets = !m_ui.showAssets;
+    SameLineWrap(ButtonWidth("Terminal [x]"));
+    if (ImGui::Button(m_ui.showConsole ? "Terminal [x]" : "Terminal [ ]"))
+        m_ui.showConsole = !m_ui.showConsole;
 #if defined(VYGO_PLATFORM_SDL3) && !defined(VYGO_DESKTOP_ONLY)
-    // 5B FASE 4: projetos na árvore SAF escolhida pelo utilizador
-    // (no desktop é no-op transparente; em Android abre o diálogo)
-    if (!mobile)
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Pasta SAF…"))
-            vygo::vp::AndroidPickProjectsFolder();
-    }
+    SameLineWrap(ButtonWidth("Pasta SAF…"));
+    if (ImGui::Button("Pasta SAF…"))
+        vygo::vp::AndroidPickProjectsFolder();
 #endif
 
-    // estado à direita (desktop; em mobile a toolbar está cheia)
-    if (!mobile)
+    // estado à direita
+    SameLineWrap(120.0f);
     {
         char info[64];
         std::snprintf(info, sizeof(info), "%u objetos",
                       static_cast<unsigned>(m_scene->ObjectCount()));
-        ImGui::SameLine(0, 12);
         ImGui::TextDisabled("%s", info);
     }
+
+    // M7 FIX D: ALTURA REAL do conteúdo -> próxima frame (e PlacePanel/
+    // Snap ancoram nela). CursorPosY inclui tudo o que foi desenhado.
+    const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+    m_toolbarHeight = ImGui::GetCursorPosY() + pad.y + 2.0f;
 
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -946,9 +934,17 @@ void EditorUI::DrawAssetBrowser()
         if (!m_importFn(m_importUser, p))
             ImGui::OpenPopup("Erro Import");
     }
+#if defined(VYGO_PLATFORM_SDL3) && defined(__ANDROID__)
+    // M7 FIX H: em Android o caminho do campo é FS desktop-like — o
+    // seletor SAF copia para Assets/Imported e o import corre no próximo
+    // frame (consumo do pendente no hook do editor).
+    ImGui::SameLine();
+    if (ImGui::Button("Escolher ficheiro…"))
+        vygo::vp::AndroidPickModelFile();
+#endif
     if (ImGui::BeginPopupModal("Erro Import", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::TextUnformatted("Falhou a importar (ver consola/erros).");
+        ImGui::TextUnformatted("Falhou a importar (ver Terminal).");
         if (ImGui::Button("OK")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -1052,10 +1048,11 @@ void EditorUI::DrawMaterialSection(vo::VObject* obj)
 
 void EditorUI::DrawConsole()
 {
-    // M6: sem posicionamento interno — o Draw() do layout docka a consola
-    // conforme o ecrã (antes: FirstUseEver com frações de DisplaySize que
-    // ficavam fora do ecrã ao rodar)
-    if (!ImGui::Begin("Consola", &m_ui.showConsole))
+    // M7 FIX G: TERMINAL de diagnóstico. Título "Terminal" (o "Debug"
+    // visto no device era a fallback window do ImGui — eliminada em
+    // FIX A). Autoscroll configurável + Limpar REAL (limpa o ring) +
+    // origem (canal/código) + timestamps + níveis.
+    if (!ImGui::Begin("Terminal", &m_ui.showConsole))
     {
         ImGui::End();
         return;
@@ -1066,11 +1063,17 @@ void EditorUI::DrawConsole()
     ImGui::SetNextItemWidth(110);
     ImGui::Combo("##sev", &m_consoleMinSeverity, sevNames, 3);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(-60);
-    ImGui::InputTextWithHint("##filtro", "filtrar (ex.: assets, VRE, luz)",
+    ImGui::SetNextItemWidth(-160);
+    ImGui::InputTextWithHint("##filtro", "filtrar (ex.: assets, VRT, luz)",
                              m_consoleFilter, sizeof(m_consoleFilter));
     ImGui::SameLine();
-    if (ImGui::Button("Limpar")) m_consoleFilter[0] = '\0';
+    ImGui::Checkbox("Auto", &m_consoleAutoScroll);
+    ImGui::SameLine();
+    if (ImGui::Button("Limpar"))
+    {
+        m_consoleFilter[0] = '\0';
+        if (m_diag != nullptr) m_diag->ClearRing(); // M7: limpa o ring REAL
+    }
     ImGui::Separator();
 
     vd::Severity minSev = (m_consoleMinSeverity == 0)
@@ -1089,17 +1092,22 @@ void EditorUI::DrawConsole()
         return;
     }
 
-    // registos (mais recentes no fim; mostrar fim primeiro)
+    // contagem visível (para autoscroll correto)
+    int visibleCount = 0;
     const auto& recs = ring->Records();
     if (recs.empty())
     {
         ImGui::TextDisabled("(sem registos)");
     }
+
+    ImGui::BeginChild("##term", ImVec2(0, 0), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     for (const vd::Record& r : recs)
     {
         if (r.severity < minSev) continue;
         if (hasFilter && r.message.find(filter) == std::string::npos &&
             r.detail.find(filter) == std::string::npos) continue;
+        ++visibleCount;
 
         ImVec4 col{0.62f, 0.64f, 0.68f, 1.0f};
         const char* tag = "INFO ";
@@ -1116,31 +1124,47 @@ void EditorUI::DrawConsole()
         ImGui::TextWrapped("%s%s%s", r.message.c_str(),
                             r.detail.empty() ? "" : " — ",
                             r.detail.c_str());
-        // navegação para ficheiro:linha (se disponível e existente)
+        // origem (ficheiro:linha) quando disponível
         if (r.source.file != nullptr && r.source.line > 0)
         {
             ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Text, {0.45f, 0.5f, 0.9f, 1.0f});
             ImGui::Text("%s:%d", r.source.file, r.source.line);
             ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered() &&
-                ImGui::IsMouseDoubleClicked(0))
-            {
-                // abrir no editor de texto do sistema (best effort; xdg-open)
-                char cmd[1024];
-                std::snprintf(cmd, sizeof(cmd), "xdg-open %s 2>/dev/null &",
-                              r.source.file);
-                if (std::system(cmd) != 0) {}
-            }
         }
     }
+    // autoscroll para o fim (default ligado)
+    if (m_consoleAutoScroll && ImGui::GetScrollY() >=
+        ImGui::GetScrollMaxY() - 40.0f)
+        ImGui::SetScrollHereY(1.0f);
+    ImGui::EndChild();
 
+    (void)visibleCount;
     ImGui::End();
 }
 
 void EditorUI::DrawSnapSettings()
 {
+    // M7 FIX A: janela PRÓPRIA. Antes: widgets sem Begin/End caíam na
+    // fallback "Debug##Default" do ImGui (imgui.cpp NewFrame: 400x400,
+    // quase o ecrã lógico de um telemóvel) — engolia WantCaptureMouse e
+    // matava seleção/gizmos/câmara ("painel Debug" reportado no device).
     if (m_editor == nullptr) return;
+
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const bool mobile = (m_ui.layout != EditorLayout::Desktop);
+    const f32 w = mobile ? 240.0f : 260.0f;
+    const f32 h = 150.0f;
+    ImGui::SetNextWindowPos(
+        ImVec2(org.x + sz.x - w - 8.0f, org.y + ToolbarHeight() + 8.0f));
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+    if (!ImGui::Begin("Snap", nullptr, ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::End();
+        return;
+    }
+
     ved::Editor::SnapSettings& snap = m_editor->SnapMut();
     ImGui::Checkbox("Snap", &snap.enabled);
     if (snap.enabled)
@@ -1151,6 +1175,7 @@ void EditorUI::DrawSnapSettings()
         ImGui::SliderFloat("Escala", &snap.scaleStep, 0.05f, 1.0f, "%.2f");
         ImGui::Unindent();
     }
+    ImGui::End();
 }
 
 } // namespace vygo::ved

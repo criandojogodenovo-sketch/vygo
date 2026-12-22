@@ -204,6 +204,9 @@ public:
     /// Acesso ao ring buffer (para o editor / testes).
     [[nodiscard]] const RingBufferSink* Ring() const { return m_ring.get(); }
 
+    /// M7 FIX G: limpa o ring (botão Limpar do Terminal do editor).
+    void ClearRing() { if (m_ring) m_ring->Clear(); }
+
     /// Tempo/frame atuais para carimbar registos (atualizado pelo runtime).
     void Stamp(f64 timestamp, u64 frame) { m_now = timestamp; m_frame = frame; }
 
