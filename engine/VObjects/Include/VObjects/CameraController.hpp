@@ -14,10 +14,17 @@
 namespace vygo::vo
 {
 
+/// Modo de navegação ativo (MARCO 6: ferramentas Pan/Zoom da toolbar).
+/// Orbit é o clássico (arrastar = orbitar). Pan/Zoom mudam o que um
+/// arrasto primário (1 dedo / botão esquerdo) faz — nunca o significado
+/// do botão direito/meio (pan) nem da roda/pinch (zoom), que se mantêm.
+enum class CamNav : u8 { Orbit, Pan, Zoom };
+
 /// Estado lógico de input necessário ao controller (preenchido pela
 /// plataforma; desacopla o controller do SDL).
 struct CameraInput
 {
+    CamNav mode = CamNav::Orbit;  // ferramenta de navegação ativa (M6)
     f32 orbitDX = 0.0f;   // delta de arrasto orbital (px)
     f32 orbitDY = 0.0f;
     f32 panDX = 0.0f;     // delta de arrasto pan (px)
@@ -57,6 +64,26 @@ public:
 
     /// Matriz de projeção perspetiva (Vulkan: Y flip + depth 0..1).
     [[nodiscard]] vc::math::Mat4 ProjectionMatrix(f32 aspect) const;
+
+    // ------------------------------------------------- MARCO 6: navegação
+    /// Enquadrar o alvo: distância proporcional ao tamanho passado
+    /// (raio da esfera envolvente do objeto), com margem. Não altera
+    /// yaw/pitch (mantém o ângulo de visão corrente).
+    void FocusOn(const vc::math::Vec3& center, f32 radius)
+    {
+        m_target = center;
+        // ~2.4x o raio: enquadra sem exagero (margem de 30%)
+        SetDistance(radius > 1e-4f ? radius * 2.4f : 3.0f);
+    }
+
+    /// Vista inicial do editor (PresetEditor sem alterar near/far/fov).
+    void ResetView()
+    {
+        m_target = {0.0f, 0.5f, 0.0f};
+        m_distance = 6.0f;
+        m_yaw = vc::math::Radians(45.0f);
+        m_pitch = vc::math::Radians(30.0f);
+    }
 
     /// Configuração inicial agradável para o viewport do editor.
     void PresetEditor()

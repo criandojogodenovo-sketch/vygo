@@ -13,6 +13,9 @@
 #include "VObjects/CameraController.hpp"
 #include "VAssets/AssetManager.hpp"
 #include "VEditor/EditorUI.hpp"
+// M6: fonte TTF embutida (Include/VEditor/vygo_editor_font.h, gerada por
+// scripts/gen_editor_font.py) — ImGui escalável por DPI
+#include "VEditor/vygo_editor_font.h"
 
 #if defined(VYGO_PLATFORM_SDL3)
 #include <imgui.h>
@@ -58,35 +61,36 @@ EditorApp g_app;
 // --------------------------------------------------------- raio do cursor
 
 /// Converte posição do rato em raio de mundo (câmara orbital).
+/// MARCO 6: o input (rato/toque sintético) chega em PONTOS LÓGICOS da
+/// janela (SDL_GetMouseState/touch->mouse usam window->w/h). A UI e este
+/// raio têm de usar o MESMO espaço — dividir pontos lógicos pelos px
+/// físicos da swapchain desviava o raio por ~DPI (2.6x num telemóvel):
+/// era a 2.ª causa do "objeto salta ao arrastar" (Android/HiDPI).
+/// Delega em ved::ScreenPointToRay (função pura, testável em VTEST).
 ved::Ray CursorRay(int mouseX, int mouseY)
 {
-    using namespace vygo::vc::math;
-
     vr::RenderSystem* rs = g_app.runtime->Render();
     vo::CameraController& cam = g_app.runtime->EditorCamera();
     if (rs == nullptr) return {};
 
-    const f32 w = static_cast<f32>(rs->Width());
-    const f32 h = static_cast<f32>(rs->Height());
+    // dimensões LÓGICAS da janela (mesmo espaço do input do backend)
+    int lw = 0, lh = 0;
+    if (g_app.runtime->Platform() != nullptr &&
+        g_app.runtime->Platform()->NativeWindow().handle != nullptr)
+    {
+        SDL_GetWindowSize(static_cast<SDL_Window*>(
+            g_app.runtime->Platform()->NativeWindow().handle), &lw, &lh);
+    }
+    if (lw <= 0 || lh <= 0) { lw = static_cast<int>(rs->Width());
+                              lh = static_cast<int>(rs->Height()); }
 
-    // NDC (Vulkan: Y para baixo já está correto com a projeção com flip)
-    const f32 ndcX = (static_cast<f32>(mouseX) / w) * 2.0f - 1.0f;
-    const f32 ndcY = (static_cast<f32>(mouseY) / h) * 2.0f - 1.0f;
-
-    const Mat4 viewProj = cam.ProjectionMatrix(rs->Aspect()) * cam.ViewMatrix();
-    const Mat4 invVP = Mat4::Inverse(viewProj);
-
-    // dois pontos em clip space (near/far em NDC z=0/1 — profundidade Vulkan)
-    const Vec4 nearPt = invVP * Vec4(ndcX, ndcY, 0.0f, 1.0f);
-    const Vec4 farPt  = invVP * Vec4(ndcX, ndcY, 1.0f, 1.0f);
-
-    Vec3 p0{nearPt.x / nearPt.w, nearPt.y / nearPt.w, nearPt.z / nearPt.w};
-    Vec3 p1{farPt.x / farPt.w, farPt.y / farPt.w, farPt.z / farPt.w};
-
-    ved::Ray ray;
-    ray.origin = p0;
-    ray.dir = (p1 - p0).Normalized();
-    return ray;
+    const vc::math::Mat4 viewProj =
+        cam.ProjectionMatrix(static_cast<f32>(lw) / static_cast<f32>(lh)) *
+        cam.ViewMatrix();
+    return ved::ScreenPointToRay(static_cast<f32>(mouseX),
+                                 static_cast<f32>(mouseY),
+                                 static_cast<f32>(lw), static_cast<f32>(lh),
+                                 viewProj);
 }
 
 // -------------------------------------------------------------- overlay UI
@@ -120,6 +124,14 @@ bool EditorSDLEventHook(void*, const void* sdlEvent)
 }
 
 /// Frame do editor: UI + gizmos + input. Chamado pelo hook do runtime.
+/// MARCO 6 — ordem e arbitragem:
+///   1. NewFrame dos backends (antes de consultar WantCaptureMouse —
+///      sem isto o estado ficava um frame atrasado);
+///   2. o input pertence à UI? => câmara suprimida;
+///   3. drag ativo? => câmara suprimida (o mesmo dedo nunca manipula E
+///      orbita: era a causa do "cubo salta ao arrastar");
+///   4. fora da UI: hover de gizmo; clique = seleciona (nunca transforma);
+///   5. ViewportUp termina a operação sem perder a transformação.
 void EditorFrameHook(void*)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -131,39 +143,53 @@ void EditorFrameHook(void*)
         ImGui_ImplSDL3_NewFrame();
     }
 
-    // ---- gizmos: raio do cursor sobre o viewport
     vr::RenderSystem* rs = g_app.runtime->Render();
     ved::EditorState& st = const_cast<ved::EditorState&>(g_app.editor.State());
 
+    // sincronizar a ferramenta de navegação da toolbar com o runtime
+    // (NavTool da UI -> CamNav do controller; enum espelhado 1:1)
+    switch (g_app.ui.NavMode())
+    {
+        case ved::NavTool::Orbit: g_app.runtime->SetCameraNavMode(vo::CamNav::Orbit); break;
+        case ved::NavTool::Pan:   g_app.runtime->SetCameraNavMode(vo::CamNav::Pan);   break;
+        case ved::NavTool::Zoom:  g_app.runtime->SetCameraNavMode(vo::CamNav::Zoom);  break;
+    }
+
     if (rs != nullptr)
     {
+        // posição em pontos lógicos (mesmo espaço da UI e do CursorRay)
         float mx = 0.0f, my = 0.0f;
         SDL_GetMouseState(&mx, &my);
         const ved::Ray ray = CursorRay(static_cast<int>(mx), static_cast<int>(my));
 
-        // drag ativo?
+        // M6: a UI tem o input (painel/janela tocados)? A câmara fica
+        // suprimida — NÃO basta "não clicar": o arrasto sobre um painel
+        // era lido como órbita (bug "painéis mexem a viewport").
+        const bool uiCaptures = !g_app.noUI &&
+            (io.WantCaptureMouse || io.WantCaptureKeyboard);
+        g_app.runtime->SetCameraInputSuppressed(
+            uiCaptures || g_app.editor.ManipulationActive());
+
         if (g_app.editor.State().gizmoDragging)
         {
             g_app.editor.UpdateGizmoDrag(ray);
-            if (!io.MouseDown[0]) g_app.editor.EndGizmoDrag();
+            if (!io.MouseDown[0]) g_app.editor.ViewportUp(); // soltou
         }
         else
         {
             g_app.editor.UpdateGizmoHover(ray);
 
-            // clique no viewport (não sobre UI): picking de objeto/gizmo
-            if (ImGui::IsMouseClicked(0) && !io.WantCaptureMouse)
+            // clique no viewport (não sobre UI): seleciona / agarra alça
+            if (!g_app.noUI && ImGui::IsMouseClicked(0) && !io.WantCaptureMouse)
             {
                 if (!g_app.editor.BeginGizmoDrag(ray))
-                {
-                    // picking de objeto
-                    const vc::ObjectId hit = g_app.editor.PickObject(ray);
-                    if (hit != vc::kInvalidObjectId) g_app.editor.Select(hit);
-                }
+                    g_app.editor.ViewportDown(ray); // só seleciona
             }
+            // no desktop a câmara precisa do clique SEM o arrasto da UI:
+            // WantCaptureMouse=false => o PumpCameraInput processa
         }
 
-        // atalhos de ferramenta
+        // atalhos de ferramenta (Q/W/E/R — significados desktop intactos)
         if (!io.WantCaptureKeyboard)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Q)) g_app.editor.SetTool(ved::Tool::Select);
@@ -183,11 +209,42 @@ void EditorFrameHook(void*)
                 g_app.editor.SetSpace(st.space == ved::GizmoSpace::Global
                                           ? ved::GizmoSpace::Local
                                           : ved::GizmoSpace::Global);
+            // M6: F = enquadrar seleção; Home = vista inicial
+            if (ImGui::IsKeyPressed(ImGuiKey_F)) g_app.ui.FocusSelected();
+            if (ImGui::IsKeyPressed(ImGuiKey_Home)) g_app.ui.ResetView();
+
+            // M6: setas — nudge do objeto selecionado (passo 0.1, Shift
+            // 1.0): X/Y em Select, X/Z nas ferramentas de transformação
+            // (convenção de editores 3D: nudge lateral no plano da vista).
+            {
+                const ImGuiKey arrowKeys[4] = {ImGuiKey_LeftArrow, ImGuiKey_RightArrow,
+                                               ImGuiKey_UpArrow,   ImGuiKey_DownArrow};
+                bool anyArrow = false;
+                for (ImGuiKey k : arrowKeys)
+                    if (ImGui::IsKeyDown(k)) { anyArrow = true; break; }
+                if (anyArrow)
+                {
+                    const f32 step = io.KeyShift ? 1.0f : 0.1f;
+                    vc::math::Vec3 d{0, 0, 0};
+                    if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  d.x -= step;
+                    if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) d.x += step;
+                    const bool selTool = (st.tool == ved::Tool::Select);
+                    if (ImGui::IsKeyDown(ImGuiKey_UpArrow))
+                        { if (selTool) d.y += step; else d.z += step; }
+                    if (ImGui::IsKeyDown(ImGuiKey_DownArrow))
+                        { if (selTool) d.y -= step; else d.z -= step; }
+                    if (vo::VObject* sel = g_app.editor.Selected())
+                    {
+                        auto* t = sel->GetTransform();
+                        t->position = t->position + d;
+                    }
+                }
+            }
         }
 
-        // cancelar drag (Esc)
+        // cancelar drag (Esc): devolve o TRS do início do agarre (M6)
         if (st.gizmoDragging && ImGui::IsKeyPressed(ImGuiKey_Escape))
-            g_app.editor.EndGizmoDrag(); // TODO: restaurar estado inicial exato
+            g_app.editor.CancelManipulation();
     }
 
     // ---- atualizar linhas de gizmo no SceneRenderer
@@ -200,10 +257,17 @@ void EditorFrameHook(void*)
             gizmos.AddWorldLine(line.a, line.b, line.color);
     }
 
-    // ---- desenhar a UI
+    // ---- desenhar a UI (layout em pontos lógicos: M6)
     if (!g_app.noUI)
     {
-        g_app.ui.UpdateLayout(rs ? rs->Width() : 1280);
+        int lw = 0, lh = 0;
+        if (g_app.runtime->Platform() != nullptr &&
+            g_app.runtime->Platform()->NativeWindow().handle != nullptr)
+            SDL_GetWindowSize(static_cast<SDL_Window*>(
+                g_app.runtime->Platform()->NativeWindow().handle), &lw, &lh);
+        if (lw <= 0) lw = static_cast<int>(rs ? rs->Width() : 1280);
+        if (lh <= 0) lh = static_cast<int>(rs ? rs->Height() : 720);
+        g_app.ui.UpdateLayout(static_cast<u32>(lw), static_cast<u32>(lh));
         ImGui::NewFrame();
         g_app.ui.Draw();
         ImGui::EndFrame();
@@ -316,8 +380,11 @@ void VYGOStagePrint(const char* fmt, ...)
 #if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
 
 /// Corpo partilhado desktop/Android (5B). Devolve exit code.
+/// M6: winW/winH opcionais (0 = default da plataforma) — usados pelos
+/// screenshots de referência em diferentes resoluções/orientações.
 static int VygoEditorRun(const std::string& projectArg, int frames,
-                         const char* screenshotOutArg, bool noUI)
+                         const char* screenshotOutArg, bool noUI,
+                         u32 winW = 0, u32 winH = 0)
 {
     std::string projectDir = projectArg;
     std::string screenshotOut = screenshotOutArg ? screenshotOutArg : "";
@@ -348,6 +415,12 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     desc.platform.windowWidth  = 1560;
     desc.platform.windowHeight = 860;
 #endif
+    // M6: override explícito (screenshots de referência / testes de layout)
+    if (winW > 0 && winH > 0)
+    {
+        desc.platform.windowWidth  = winW;
+        desc.platform.windowHeight = winH;
+    }
     desc.renderer.appName      = "VYGO Editor";
     desc.maxFrames = frames;
 
@@ -393,6 +466,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     // ---- editor core + UI
     g_app.editor.BindScene(&runtime.Scene());
     g_app.ui.Bind(&g_app.editor, &runtime.Scene());
+    g_app.ui.BindCamera(&runtime.EditorCamera()); // M6: Foco/Reset
 #if defined(VYGO_ANDROID)
     // 5B: modo touch — gizmos 1.8x, alvos maiores, sem dependência de rato
     g_app.editor.SetTouchMode(true);
@@ -573,6 +647,35 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr; // sem persistir layout (determinístico p/ CI)
 
+    // MARCO 6 — fonte escalável real (TTF embutido) + escala por DPI:
+    // a ProggyClean 13px fixa era ~5px físicos num telemóvel (ilegível)
+    // e os estilos "escalavam" espaçamentos sem escalar texto.
+    // FontScaleDpi multiplica o TAMANHO RASTERIZADO (nítido a qualquer
+    // escala — não é zoom de bitmap); ScaleAllSizes ajusta paddings/
+    // botões na mesma proporção. DisplayFramebufferScale deixa o backend
+    // SDL3 gerir (px físicos/DisplaySize).
+    {
+        ImGuiStyle& style = ImGui::GetStyle();
+        ImFontConfig cfg;
+        cfg.FontDataOwnedByAtlas = false; // o array é constexpr do binário
+        io.Fonts->AddFontFromMemoryTTF(
+            const_cast<unsigned char*>(vygo::ved::kEditorFontTtf),
+            static_cast<int>(vygo::ved::kEditorFontTtfSize),
+            16.0f, &cfg); // base 16px lógicos
+        style.FontSizeBase = 16.0f;
+
+        SDL_Window* win = static_cast<SDL_Window*>(
+            runtime.Platform()->NativeWindow().handle);
+        const f32 dpi = (win != nullptr) ? SDL_GetWindowDisplayScale(win)
+                                         : 1.0f;
+        // telemóvel (density ~2.75): texto ~44px físicos = ~16dp; desktop
+        // 1.0 fica igual ao anterior (compatibilidade preservada)
+        style.FontScaleDpi = (dpi > 1.0f) ? dpi : 1.0f;
+        style.ScaleAllSizes(style.FontScaleDpi);
+        VYGO_STAGE("M6 fonte/DPI: scale=%.2f (fonte base 16px)",
+                   static_cast<double>(style.FontScaleDpi));
+    }
+
     ved::EditorUI_InitTheme();
 
     ImGui_ImplSDL3_InitForVulkan(static_cast<SDL_Window*>(
@@ -680,6 +783,7 @@ int main(int argc, char** argv)
     std::string screenshotOut;
     int frames = -1;
     bool noUI = false;
+    u32 winW = 0, winH = 0; // M6: --win WxH (screenshots de referência)
     for (int i = 1; i < argc; ++i)
     {
         if (std::strcmp(argv[i], "--project") == 0 && i + 1 < argc)
@@ -690,10 +794,19 @@ int main(int argc, char** argv)
             screenshotOut = argv[++i];
         else if (std::strcmp(argv[i], "--no-ui") == 0)
             noUI = true;
+        else if (std::strcmp(argv[i], "--win") == 0 && i + 1 < argc)
+        {
+            if (std::sscanf(argv[++i], "%ux%u", &winW, &winH) != 2
+                || winW < 320 || winH < 240 || winW > 7680 || winH > 4320)
+            {
+                std::fprintf(stderr, "--win: formato WxH (ex.: 1280x640)\n");
+                return 1;
+            }
+        }
     }
     return VygoEditorRun(projectDir, frames,
                          screenshotOut.empty() ? nullptr : screenshotOut.c_str(),
-                         noUI);
+                         noUI, winW, winH);
 }
 
 #else // ANDROID (5B): entry pela SDLActivity; raiz gravável via JNI
@@ -714,7 +827,8 @@ int main(int argc, char** argv)
 #endif // !VYGO_ANDROID
 
 #else // !WITH_EDITOR
-static int VygoEditorRun(const std::string&, int, const char*, bool)
+static int VygoEditorRun(const std::string&, int, const char*, bool,
+                         u32 = 0, u32 = 0)
 {
     std::fprintf(stderr, "VYGO Editor requer VYGO_WITH_EDITOR\n");
     return 1;

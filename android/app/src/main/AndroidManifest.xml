@@ -18,11 +18,14 @@
         android:allowBackup="true"
         android:theme="@style/Theme.VYGO">
 
-        <!-- Editor: landscape obrigatório -->
+        <!-- M6: editor adaptativo — landscape é a experiência principal,
+             portrait suportado. fullSensor deixa o sistema/sensor decidir
+             (sensorLandscape bloqueava o portrait); configChanges evita
+             recriar a Activity ao rodar (a SDL reage ao resize). -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask">
@@ -35,7 +38,7 @@
         <activity
             android:name="org.libsdl.app.SDLActivity"
             android:exported="false"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode"
             android:hardwareAccelerated="true" />
     </application>

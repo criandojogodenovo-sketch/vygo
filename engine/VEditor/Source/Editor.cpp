@@ -257,8 +257,10 @@ void Editor::UpdateGizmoHover(const Ray& cursorRay)
     VObject* sel = Selected();
     if (sel == nullptr || m_state.tool == Tool::Select) return;
 
+    // M6: picking e desenho partilham a MESMA convenção de espaço
     const GizmoPick p = m_gizmo.Pick(m_state.tool, cursorRay,
-                                     sel->WorldMatrix(), m_state.touchMode);
+                                     sel->WorldMatrix(), m_state.touchMode,
+                                     m_state.space);
     m_state.gizmoHoverAxis = p.hovered ? p.axis : -1;
 }
 
@@ -268,7 +270,8 @@ bool Editor::BeginGizmoDrag(const Ray& cursorRay)
     if (sel == nullptr) return false;
 
     const GizmoPick p = m_gizmo.Pick(m_state.tool, cursorRay,
-                                     sel->WorldMatrix(), m_state.touchMode);
+                                     sel->WorldMatrix(), m_state.touchMode,
+                                     m_state.space);
     if (!p.hovered) return false;
 
     auto* t = sel->GetTransform();
@@ -334,6 +337,39 @@ std::vector<Gizmo::Line> Editor::BuildGizmoLines(const Vec3& camPos) const
     if (sel == nullptr || m_state.tool == Tool::Select) return {};
     return m_gizmo.BuildLines(m_state.tool, sel->WorldMatrix(),
                               m_state.gizmoHoverAxis, m_state.space, camPos);
+}
+
+// ------------------------------------------- M6/FASE 4: estados do viewport
+
+bool Editor::ViewportDown(const Ray& cursorRay)
+{
+    // um toque no viewport: primeiro SELECIONA (nunca transforma);
+    // a manipulação só começa se o arrasto partir de uma alça do gizmo.
+    const vc::ObjectId hit = PickObject(cursorRay);
+    if (hit != vc::kInvalidObjectId) Select(hit);
+    return (Selected() != nullptr);
+}
+
+void Editor::ViewportUp()
+{
+    // terminar drag ativo SEM perder a transformação aplicada
+    if (m_state.gizmoDragging) EndGizmoDrag();
+}
+
+void Editor::CancelManipulation()
+{
+    if (!m_state.gizmoDragging) return;
+    // devolve o TRS do instante do agarre (Esc durante o drag)
+    VObject* sel = Selected();
+    if (sel != nullptr)
+    {
+        auto* t = sel->GetTransform();
+        t->position = m_dragStart.position;
+        t->rotation = m_dragStart.rotation;
+        t->scale = m_dragStart.scale;
+    }
+    m_gizmo.EndDrag();
+    m_state.gizmoDragging = false;
 }
 
 // ------------------------------------------------------------------- undo

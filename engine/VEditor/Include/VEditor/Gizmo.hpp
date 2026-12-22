@@ -3,6 +3,15 @@
 // Picking por raycast (linha-raio vs eixo/círculo), arrasto com projeção
 // em espaço local/global, desenho via GizmoLayer (linhas overlay).
 // A interação é real: transforma o VTransform do objeto selecionado.
+//
+// MARCO 6:
+//  - tamanho consistente com a distância da câmara (sizeScale): o gizmo
+//    tem o mesmo tamanho aparente no ecrã a qualquer zoom;
+//  - códigos de manipulador estendidos: 0..2 = eixos; 3..5 = planos de
+//    movimento (XY, YZ, ZX) para Move; 6 = escala uniforme (centro) para
+//    Scale;
+//  - picking e desenho usam a MESMA convenção de espaço (Global ou Local),
+//    corrigindo o desacordo prévio (pick Local vs draw Global).
 
 #pragma once
 
@@ -29,23 +38,37 @@ struct Ray
     vc::math::Vec3 dir; // normalizado
 };
 
+/// MARCO 6: ponto de ecrã (px no espaço da vista) -> raio de mundo.
+/// Função PURA (testável): invariante à escala (o mesmo raio em px
+/// físicos ou pontos lógicos, desde que viewW/H usem o mesmo espaço).
+/// viewProj = Projection(aspect da vista) * View.
+[[nodiscard]] Ray ScreenPointToRay(f32 px, f32 py, f32 viewW, f32 viewH,
+                                   const vc::math::Mat4& viewProj);
+
 /// Resultado do picking de um gizmo.
+/// axis: 0=X 1=Y 2=Z (eixos); 3=XY 4=YZ 5=ZX (planos, Move);
+///       6 = escala uniforme no centro (Scale).
 struct GizmoPick
 {
     bool  hovered = false;   // algum manipulador sob o cursor
-    int   axis = -1;         // 0=X, 1=Y, 2=Z (-1 nenhum)
+    int   axis = -1;         // código do manipulador (-1 nenhum)
     f32   distance = 0.0f;   // distância ao ponto de interseção (ordenação)
 };
 
 /// Configuração de sensibilidade (ajustável por input rato/toque).
 struct GizmoStyle
 {
-    f32 axisLength     = 1.2f;   // comprimento dos eixos (mundo)
+    f32 axisLength     = 1.2f;   // comprimento dos eixos à distância de referência
     f32 pickRadius     = 0.14f;  // raio de picking do eixo (mundo; ~11px a 6u)
     f32 rotateRadius   = 1.1f;   // raio dos círculos de rotação
     f32 rotatePickArc  = 0.14f;  // espessura de picking do círculo
     f32 scaleBoxSize   = 0.12f;  // caixa na ponta do eixo de escala
     f32 touchScale     = 1.8f;   // multiplicador de alvos em toque (dedo)
+    // ---- MARCO 6 -----------------------------------------------------
+    f32 referenceDistance = 6.0f; // distância onde os valores acima são 1:1
+    f32 planeHandleMin    = 0.30f; // início do manipulador de plano (fração do eixo)
+    f32 planeHandleMax    = 0.78f; // fim do manipulador de plano
+    f32 uniformRadius     = 0.24f; // raio de picking da escala uniforme (centro)
 };
 
 /// Estado de interação do gizmo (um por editor).
@@ -57,12 +80,17 @@ public:
     // ------------------------------------------------------------ picking
 
     /// Testa hover dos manipuladores da ferramenta sobre o objeto alvo.
-    /// viewProj: para validação de profundidade; ray: raio do cursor.
+    /// ray: raio do cursor; space: espaço do gizmo (M6: igual ao desenho).
+    /// O tamanho dos alvos escala com a distância da câmara ao objeto
+    /// (aprox. pela origem do raio, no near plane) para manter o tamanho
+    /// aparente no ecrã constante (M6).
     [[nodiscard]] GizmoPick Pick(Tool tool, const Ray& ray,
                                  const vc::math::Mat4& objectWorld,
-                                 bool touchMode) const;
+                                 bool touchMode,
+                                 GizmoSpace space = GizmoSpace::Global) const;
 
     /// Inicia um arrasto (após Pick com hovered). Guarda estado inicial.
+    /// axis: 0..2 eixo; 3..5 plano (Move); 6 uniforme (Scale).
     void BeginDrag(Tool tool, int axis, const Ray& ray,
                    const vc::math::Vec3& objPos, const vc::math::Quat& objRot,
                    const vc::math::Vec3& objScale, GizmoSpace space);
@@ -83,7 +111,10 @@ public:
     // ----------------------------------------------------------- desenho
 
     /// Gera as linhas do gizmo (para GizmoLayer/RenderSystem) — cores
-    /// XYZ clássicas com destaque do eixo ativo/hovered.
+    /// XYZ clássicas com destaque do manipulador ativo/hovered.
+    /// MARCO 6: setas (chevrons) nas pontas dos eixos Move, quadros de
+    /// plano entre eixos, cubo central para escala uniforme; tudo com
+    /// sizeScale por distância da câmara.
     struct Line { vc::math::Vec3 a, b, color; };
     [[nodiscard]] std::vector<Line> BuildLines(Tool tool,
                                                const vc::math::Mat4& objectWorld,
@@ -95,10 +126,15 @@ public:
 
     // helpers de picking expostos para testes
     [[nodiscard]] static f32 RayAxisDistance(const Ray& ray,
-                                             const vc::math::Vec3& axisOrigin,
-                                             const vc::math::Vec3& axisDir,
-                                             const vc::math::Vec3& axisEnd,
-                                             f32* outAlong = nullptr);
+                         const vc::math::Vec3& axisOrigin,
+                         const vc::math::Vec3& axisDir,
+                         const vc::math::Vec3& axisEnd,
+                         f32* outAlong = nullptr);
+
+    /// Fator de tamanho do gizmo à distância d (1:1 na referenceDistance).
+    /// Exposto para testes; intervalo [0.30, 4.0].
+    [[nodiscard]] static f32 SizeScaleForDistance(f32 cameraDistance,
+                                                  f32 referenceDistance);
 
 private:
     GizmoStyle m_style{};
@@ -115,7 +151,7 @@ private:
     vc::math::Vec3 m_dragPlanePos;   // ponto de referência no plano
     vc::math::Vec3 m_dragPlaneNormal;
     f32   m_dragStartT = 0.0f;       // parâmetro no eixo no início
-    vc::math::Vec3 m_startHitPoint;  // hit no início (rotate)
+    vc::math::Vec3 m_startHitPoint;  // hit no início (rotate/planos/uniforme)
     f32   m_startAngle = 0.0f;       // ângulo inicial no círculo (rotate)
 };
 

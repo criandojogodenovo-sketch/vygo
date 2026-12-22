@@ -101,6 +101,25 @@ public:
         m_editorHook = fn;
     }
 
+    // ---- MARCO 6: arbitragem de input ----
+    /// O editor chama isto (do hook) para suprimir a câmara neste frame:
+    /// true quando a UI captura o input ou um drag de gizmo está ativo.
+    /// Sem isto, o mesmo toque alimentava simultaneamente a manipulação
+    /// e a órbita (bug "painéis mexem a viewport" / "objeto salta").
+    /// Flag por frame: PumpCameraInput consome-a e repõe a false.
+    void SetCameraInputSuppressed(bool suppressed)
+    {
+        m_cameraSuppressed = suppressed;
+    }
+
+    /// MARCO 6: ferramenta de navegação ativa (Orbit/Pan/Zoom da toolbar).
+    /// Só altera o comportamento do ARRASTO PRIMÁRIO; os modificadores
+    /// desktop (botão direito/meio = pan, roda = zoom) nunca mudam.
+    void SetCameraNavMode(vo::CamNav mode)
+    {
+        m_cameraNavMode = mode;
+    }
+
     /// Relatório textual de estado (para arranque e testes).
     [[nodiscard]] std::string StatusReport() const;
 
@@ -128,6 +147,15 @@ private:
     // hook do editor: chamado por frame no ciclo principal
     void* m_editorHookUser = nullptr;
     void (*m_editorHook)(void*) = nullptr;
+
+    // M6: câmara suprimida neste frame (UI/drag ativo)
+    bool m_cameraSuppressed = false;
+    // M6: ferramenta de navegação (Orbit/Pan/Zoom) da toolbar
+    vo::CamNav m_cameraNavMode = vo::CamNav::Orbit;
+    // M6: estado do pinch/pan de 2 dedos — por instância (não static):
+    // statics eram partilhados entre sessões e nunca eram limpos
+    f32  m_pinchLastDist = -1.0f;
+    f32  m_pinchLastCx = 0.0f, m_pinchLastCy = 0.0f;
 };
 
 } // namespace vygo::vrt

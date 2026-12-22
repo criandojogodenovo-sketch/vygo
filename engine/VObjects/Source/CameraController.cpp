@@ -9,28 +9,45 @@ namespace vygo::vo
 
 void CameraController::Update(const CameraInput& in, f32 dt)
 {
-    // ---- órbita (botão esquerdo arrastado)
-    if (in.orbitDX != 0.0f || in.orbitDY != 0.0f)
+    // ---- M6: um arrasto PRIMÁRIO (1 dedo / botão esquerdo) chega sempre
+    // pelo canal orbitDX/DY; o seu significado depende da ferramenta de
+    // navegação ativa (CamNav). Os modificadores clássicos do desktop
+    // NUNCA mudam de significado: panDX/DY (botão direito/meio, shift,
+    // 2 dedos) = pan; zoomDelta (roda/pinch) = zoom.
+    const bool primary = (in.orbitDX != 0.0f || in.orbitDY != 0.0f);
+
+    if (primary && in.mode == CamNav::Orbit)
     {
         m_yaw   -= in.orbitDX * m_orbitSpeed;
         m_pitch += in.orbitDY * m_orbitSpeed;
         m_pitch = ClampPitch(m_pitch);
     }
 
-    // ---- pan (move o alvo no plano da câmara)
-    if (in.panDX != 0.0f || in.panDY != 0.0f)
+    // ---- pan: explícito (panDX/DY) ou primário em modo Pan
+    const bool pan = (in.panDX != 0.0f || in.panDY != 0.0f) ||
+                     (primary && in.mode == CamNav::Pan);
+    if (pan)
     {
+        // canal explícito tem prioridade; senão o primário faz de pan
+        const f32 dx = (in.panDX != 0.0f || in.panDY != 0.0f)
+                            ? in.panDX : in.orbitDX;
+        const f32 dy = (in.panDX != 0.0f || in.panDY != 0.0f)
+                            ? in.panDY : in.orbitDY;
         const vc::math::Vec3 fwd = (m_target - EyePosition()).Normalized();
         const vc::math::Vec3 right = vc::math::Vec3::Cross(fwd, vc::math::Vec3::Up()).Normalized();
         const vc::math::Vec3 up = vc::math::Vec3::Cross(right, fwd).Normalized();
         const f32 scale = m_distance * m_panSpeed;
-        m_target = m_target + right * (-in.panDX * scale) + up * (in.panDY * scale);
+        m_target = m_target + right * (-dx * scale) + up * (dy * scale);
     }
 
-    // ---- zoom (roda / pinch)
-    if (in.zoomDelta != 0.0f)
+    // ---- zoom: roda/pinch (zoomDelta) + arrasto vertical na ferramenta Zoom
+    // (subir o dedo = aproximar; 0.025/px ≈ 40% de dolly por 100 px)
+    f32 zoom = in.zoomDelta;
+    if (primary && in.mode == CamNav::Zoom)
+        zoom += -in.orbitDY * 0.025f;
+    if (zoom != 0.0f)
     {
-        m_distance = ClampDistance(m_distance * (1.0f - in.zoomDelta * m_zoomSpeed * 100.0f));
+        m_distance = ClampDistance(m_distance * (1.0f - zoom * m_zoomSpeed * 100.0f));
     }
 
     // ---- movimento livre (WASD + QE) — move alvo no plano da câmara

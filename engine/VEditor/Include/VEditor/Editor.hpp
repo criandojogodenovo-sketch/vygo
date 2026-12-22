@@ -154,6 +154,25 @@ public:
     /// Termina drag (grava undo).
     void EndGizmoDrag();
 
+    /// MARCO 6 — FASE 4: máquina de estados de interação do viewport.
+    /// Um toque no painel da UI NÃO entra aqui (o chamador só chama quando
+    /// o input não é da UI). Um toque no viewport seleciona; só quando o
+    /// dedo/rato desloca (> slop) é que a manipulação começa. Estados:
+    ///   Idle -> ViewportDown -> (slop superado + sobre alça) Dragging
+    ///   Idle -> ViewportDown -> (slop superado, sem alça) -> câmara
+    /// ViewportUp termina o que estiver ativo SEM perder a transformação.
+    bool ViewportDown(const Ray& cursorRay);
+    void ViewportUp();
+    /// true enquanto um drag está ativo (para a câmara se suprimir).
+    [[nodiscard]] bool ManipulationActive() const
+    {
+        return m_state.gizmoDragging;
+    }
+
+    /// Cancela uma manipulação ativa (Esc): devolve o TRS do início do
+    /// drag (raiz do "regressa à posição anterior" — M6).
+    void CancelManipulation();
+
     /// Linhas do gizmo do frame (para injetar na GizmoLayer do renderer).
     [[nodiscard]] std::vector<Gizmo::Line> BuildGizmoLines(
         const vc::math::Vec3& camPos) const;

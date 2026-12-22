@@ -12,7 +12,7 @@
 #include <string>
 
 namespace vygo::vs { class SceneManager; }
-namespace vygo::vo { class VObject; }
+namespace vygo::vo { class VObject; class CameraController; }
 namespace vygo::va { class AssetManager; struct ImportedModel; }
 namespace vygo::vr { class SceneRenderer; }
 namespace vygo::vd { class DiagnosticsHub; }
@@ -23,8 +23,20 @@ namespace vygo::ved
 /// Inicializa o contexto ImGui + tema VYGO (uma vez por processo).
 void EditorUI_InitTheme();
 
-/// Layout disponível (auto por dimensões da janela).
-enum class EditorLayout : u8 { Desktop, Compact };
+/// Layout disponível (M6: por dimensões LÓGICAS da janela e não por px
+/// físicos da swapchain — um telemóvel 1080p tem 2400px físicos e só
+/// ~400pt lógicos; decidir por físicos escolhia "Desktop" no telemóvel).
+enum class EditorLayout : u8
+{
+    Desktop,          // >= 1100pt de largura: painéis dockados laterais
+    MobileLandscape,  // telemóvel horizontal (experiência principal M6)
+    MobilePortrait,   // telemóvel vertical (painéis em separador)
+};
+
+/// Ferramenta de navegação da câmara (toolbar M6). Não é Tool: coexiste
+/// (Select/Move/... são ferramentas de EDIÇÃO; isto decide o que um
+/// arrasto primário faz na viewport vazia).
+enum class NavTool : u8 { Orbit, Pan, Zoom };
 
 /// Estado da UI (popups, inputs de texto, arrasto hierarquia).
 struct EditorUIState
@@ -40,6 +52,8 @@ struct EditorUIState
     vc::ObjectId renameTarget{vc::kInvalidObjectId};
     vc::ObjectId dragCandidate{vc::kInvalidObjectId}; // drag&drop hierarquia
     EditorLayout layout = EditorLayout::Desktop;
+    // M6: separador ativo em MobilePortrait (0=Hierarquia 1=Inspector)
+    int  portraitTab = 0;
 };
 
 /// Desenha o frame completo do editor (chamar entre ImGui::NewFrame/Render).
@@ -73,17 +87,37 @@ public:
         m_importFn = fn;
     }
 
-    /// Atualiza layout por tamanho de janela (compacto < 1100px de largura).
-    void UpdateLayout(u32 viewportWidth)
+    /// MARCO 6: layout por dimensões LÓGICAS da janela (pontos, não px
+    /// da swapchain). Landscape é a experiência principal no telemóvel;
+    /// portrait recorre a separadores para não tapar a viewport.
+    void UpdateLayout(u32 logicalW, u32 logicalH)
     {
-        m_ui.layout = (viewportWidth < 1100) ? EditorLayout::Compact
-                                             : EditorLayout::Desktop;
+        if (logicalW >= 1100)
+            m_ui.layout = EditorLayout::Desktop;
+        else if (logicalW >= logicalH)
+            m_ui.layout = EditorLayout::MobileLandscape;
+        else
+            m_ui.layout = EditorLayout::MobilePortrait;
     }
 
-    /// Desenha tudo: toolbar, hierarquia, inspector, assets, overlays.
+    /// Desenha tudo: toolbar, painéis (conforme layout), overlays.
     void Draw();
 
     [[nodiscard]] EditorUIState& UIState() { return m_ui; }
+
+    // ---- MARCO 6: navegação da câmara exposta à toolbar/hook ---------
+    /// Câmara orbital do runtime (para Foco/Reset; ligada pelo app).
+    void BindCamera(vo::CameraController* cam) { m_camera = cam; }
+
+    /// Ferramenta de navegação ativa (Orbit/Pan/Zoom). O hook lê-a a cada
+    /// frame e empurra-a para o Runtime (SetCameraNavMode).
+    [[nodiscard]] NavTool NavMode() const { return m_nav; }
+    void SetNavMode(NavTool t) { m_nav = t; }
+
+    /// Enquadrar o objeto selecionado (botão + atalho F).
+    void FocusSelected();
+    /// Voltar à vista inicial (botão + atalho Home).
+    void ResetView();
 
     /// Instância de um asset na cena (chamado pelo drop na hierarquia/
     /// viewport): cria VObjects por node do modelo com VMeshRenderer.
@@ -106,6 +140,10 @@ private:
     void DrawTransformEditor(vo::VObject* obj);
     void DrawComponentList(vo::VObject* obj);
     void DrawMaterialSection(vo::VObject* obj);
+    // M6: posiciona uma janela de painel conforme o layout/safe-area
+    void PlacePanel(const char* name, bool left, f32 w, f32 h);
+    /// M6: separador Hierarquia/Inspector em portrait
+    void DrawPortraitTabs();
 
     Editor* m_editor = nullptr;
     vs::SceneManager* m_scene = nullptr;
@@ -118,6 +156,8 @@ private:
     char m_importPath[512] = "Assets/Imported/duas_caixas.glb";
     char m_consoleFilter[128] = "";
     int m_consoleMinSeverity = 0; // 0=tudo 1=aviso 2=erro
+    NavTool m_nav = NavTool::Orbit; // M6: ferramenta de navegação
+    vo::CameraController* m_camera = nullptr; // M6: Foco/Reset
 };
 
 } // namespace vygo::ved

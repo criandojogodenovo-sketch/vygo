@@ -8,6 +8,7 @@
 
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
+#include "VObjects/CameraController.hpp" // M6: Foco/ResetView (uso por valor)
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AssetPath.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
@@ -105,50 +106,203 @@ void EditorUI_InitTheme()
 
 // ------------------------------------------------------------------- draw
 
+// M6: margem das safe areas (em unidades de estilo). O backend SDL3 já
+// expõe o interior utilizável via viewport->WorkPos/WorkSize (Android:
+// bares/notch), que o ImGui respeita para a janela principal — os
+// painéis dockados ancoram nele, ficando fora de bares e notch.
+namespace
+{
+ImVec2 SafeOrigin()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    return vp->WorkPos;
+}
+ImVec2 SafeSize()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    return vp->WorkSize;
+}
+} // namespace
+
+void EditorUI::PlacePanel(const char* name, bool left, f32 w, f32 h)
+{
+    // docka um painel lateral respeitando a safe area e a toolbar;
+    // devolve por SetNextWindowPos/Size SEM FirstUseEver (adaptativo
+    // real: recalcula em cada rotação/resize — nunca fica fora do ecrã)
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const f32 x = left ? org.x + 4.0f : org.x + sz.x - w - 4.0f;
+    const f32 y = org.y + 56.0f; // abaixo da toolbar
+    const f32 hh = (h > 0.0f) ? h : (sz.y - 56.0f - 4.0f);
+    ImGui::SetNextWindowPos(ImVec2(x, y));
+    ImGui::SetNextWindowSize(ImVec2(w, hh), ImGuiCond_Always);
+    (void)name;
+}
+
 void EditorUI::Draw()
 {
     if (m_editor == nullptr || m_scene == nullptr) return;
 
     DrawToolbar();
 
-    const bool compact = (m_ui.layout == EditorLayout::Compact);
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 sz = SafeSize();
+    const ImVec2 org = SafeOrigin();
 
-    // Desktop: hierarquia esquerda fixa, inspector direita fixa.
-    // Compact: painéis como janelas recolhíveis sobre o viewport.
-    if (m_ui.showHierarchy)
+    switch (m_ui.layout)
     {
-        if (!compact)
+    case EditorLayout::Desktop:
+        // painéis dockados laterais, comportamento clássico preservado
+        if (m_ui.showHierarchy)
         {
-            ImGui::SetNextWindowPos(ImVec2(8, 64), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(280, 480), ImGuiCond_FirstUseEver);
+            PlacePanel("Hierarquia", true, 290.0f, sz.y - 56.0f - 4.0f);
+            DrawHierarchy();
         }
-        DrawHierarchy();
-    }
-    if (m_ui.showInspector)
-    {
-        if (!compact)
+        if (m_ui.showInspector)
         {
-            const ImGuiIO& io = ImGui::GetIO();
-            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 308, 64),
-                                    ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(300, 480), ImGuiCond_FirstUseEver);
+            PlacePanel("Inspector", false, 320.0f, sz.y - 56.0f - 4.0f);
+            DrawInspector();
         }
-        DrawInspector();
+        if (m_ui.showAssets)
+        {
+            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y * 0.55f));
+            ImGui::SetNextWindowSize(ImVec2(290.0f, sz.y * 0.45f - 56.0f));
+            DrawAssetBrowser();
+        }
+        if (m_ui.showConsole) DrawConsole();
+        break;
+
+    case EditorLayout::MobileLandscape:
+        // experiência principal M6: hierarquia (esq) + inspector (dir)
+        // dockados com largura proporcional (28%), viewport central livre
+        if (m_ui.showHierarchy)
+        {
+            const f32 w = sz.x * 0.26f;
+            PlacePanel("Hierarquia", true, w, sz.y - 56.0f - 4.0f);
+            DrawHierarchy();
+        }
+        if (m_ui.showInspector)
+        {
+            const f32 w = sz.x * 0.30f;
+            PlacePanel("Inspector", false, w, sz.y - 56.0f - 4.0f);
+            DrawInspector();
+        }
+        if (m_ui.showConsole)
+        {
+            ImGui::SetNextWindowPos(ImVec2(org.x + sz.x * 0.28f, org.y + sz.y - 150.0f));
+            ImGui::SetNextWindowSize(ImVec2(sz.x * 0.44f, 144.0f));
+            DrawConsole();
+        }
+        break;
+
+    case EditorLayout::MobilePortrait:
+        // um painel de cada vez (separador em baixo); a viewport ocupa
+        // o ecrã inteiro atrás — nenhum painel a tapa permanentemente
+        DrawPortraitTabs();
+        if (m_ui.showConsole)
+        {
+            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y - 170.0f));
+            ImGui::SetNextWindowSize(ImVec2(sz.x - 8.0f, 164.0f));
+            DrawConsole();
+        }
+        break;
     }
-    if (m_ui.showAssets) DrawAssetBrowser();
-    if (m_ui.showConsole) DrawConsole();
+
     DrawSnapSettings();
     DrawAddComponentPopup();
+}
+
+void EditorUI::DrawPortraitTabs()
+{
+    // barra inferior fixa com separadores Hierarquia/Inspector + toggles
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const f32 barH = 44.0f;
+    ImGui::SetNextWindowPos(ImVec2(org.x, org.y + sz.y - barH));
+    ImGui::SetNextWindowSize(ImVec2(sz.x, barH));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+                         | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar
+                         | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##vygo-portrait-tabs", nullptr, fl))
+    {
+        if (ImGui::BeginTabBar("##ptabs", ImGuiTabBarFlags_None))
+        {
+            if (ImGui::BeginTabItem("Hierarquia"))
+            {
+                m_ui.portraitTab = 0;
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Inspector"))
+            {
+                m_ui.portraitTab = 1;
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Assets"))
+            {
+                m_ui.portraitTab = 2;
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+
+    // o painel ativo ocupa a parte de baixo (acima da barra de separadores)
+    const f32 panelH = sz.y * 0.42f;
+    const f32 y = org.y + sz.y - barH - panelH;
+    if (m_ui.portraitTab == 0 && m_ui.showHierarchy)
+    {
+        ImGui::SetNextWindowPos(ImVec2(org.x, y));
+        ImGui::SetNextWindowSize(ImVec2(sz.x, panelH));
+        DrawHierarchy();
+    }
+    else if (m_ui.portraitTab == 1 && m_ui.showInspector)
+    {
+        ImGui::SetNextWindowPos(ImVec2(org.x, y));
+        ImGui::SetNextWindowSize(ImVec2(sz.x, panelH));
+        DrawInspector();
+    }
+    else if (m_ui.portraitTab == 2 && m_ui.showAssets)
+    {
+        ImGui::SetNextWindowPos(ImVec2(org.x, y));
+        ImGui::SetNextWindowSize(ImVec2(sz.x, panelH));
+        DrawAssetBrowser();
+    }
+}
+
+void EditorUI::FocusSelected()
+{
+    if (m_camera == nullptr || m_editor == nullptr) return;
+    vo::VObject* sel = m_editor->Selected();
+    if (sel == nullptr) return;
+    // centro + raio aproximado da AABB de picking (meio-lado 0.5)
+    const auto& m = sel->WorldMatrix();
+    const vc::math::Vec4 c4 = m * vc::math::Vec4(0, 0, 0, 1);
+    const vc::math::Vec3 c{c4.x, c4.y, c4.z};
+    m_camera->FocusOn(c, 0.9f);
+}
+
+void EditorUI::ResetView()
+{
+    if (m_camera == nullptr) return;
+    m_camera->ResetView();
 }
 
 void EditorUI::DrawToolbar()
 {
     const EditorState& st = m_editor->State();
 
-    // toolbar: janela fina no topo do viewport (sem titlebar)
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, 52));
+    // toolbar no topo da área utilizável (safe area): M6 usa WorkPos/
+    // WorkSize do viewport (Android: notch/bares) e cresce com o DPI
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const bool mobile = (m_ui.layout != EditorLayout::Desktop);
+    const f32 barH = mobile ? 96.0f : 52.0f; // mobile: 2 linhas (ferramentas + navegação)
+    ImGui::SetNextWindowPos(org);
+    ImGui::SetNextWindowSize(ImVec2(sz.x, barH));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
@@ -161,12 +315,7 @@ void EditorUI::DrawToolbar()
         return;
     }
 
-    // identidade: nome VYGO
-    ImGui::TextUnformatted("VYGO");
-    ImGui::SameLine();
-    ImGui::TextDisabled("| %s", m_scene->Name().c_str());
-    ImGui::SameLine(0, 20);
-
+    // linha 1 — ferramentas de edição (Q/W/E/R intactos como atalhos)
     struct ToolBtn { Tool tool; const char* label; const char* key; };
     const ToolBtn tools[] = {
         {Tool::Select, "Selecionar (Q)", "Q"},
@@ -174,71 +323,149 @@ void EditorUI::DrawToolbar()
         {Tool::Rotate, "Rodar (E)",      "E"},
         {Tool::Scale,  "Escalar (R)",    "R"},
     };
-    for (const auto& tb : tools)
+    if (mobile)
     {
-        const bool active = (st.tool == tb.tool);
-        if (active)
+        // rótulo curto no telemóvel (sem redundância dos atalhos)
+        const char* shortLabels[4] = {"Sel", "Mover", "Rodar", "Esc"};
+        for (int i = 0; i < 4; ++i)
         {
-            ImGui::PushStyleColor(ImGuiCol_Button,
-                                  ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+            const bool active = (st.tool == tools[i].tool);
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+            }
+            if (ImGui::Button(shortLabels[i]))
+                m_editor->SetTool(tools[i].tool);
+            if (active) ImGui::PopStyleColor(2);
+            ImGui::SameLine();
         }
-        if (ImGui::Button(tb.label))
-            m_editor->SetTool(tb.tool);
-        if (active) ImGui::PopStyleColor(2);
-        ImGui::SameLine();
+    }
+    else
+    {
+        for (const auto& tb : tools)
+        {
+            const bool active = (st.tool == tb.tool);
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+            }
+            if (ImGui::Button(tb.label))
+                m_editor->SetTool(tb.tool);
+            if (active) ImGui::PopStyleColor(2);
+            ImGui::SameLine();
+        }
     }
 
-    ImGui::SameLine(0, 20);
+    ImGui::SameLine(0, 12);
     if (ImGui::Button(st.space == GizmoSpace::Global ? "Global" : "Local"))
         m_editor->SetSpace(st.space == GizmoSpace::Global ? GizmoSpace::Local
-                                                           : GizmoSpace::Global);
-    ImGui::SameLine(0, 20);
+                                                          : GizmoSpace::Global);
+    ImGui::SameLine();
     if (ImGui::Button("+ Objeto"))
         m_editor->CreateObject("Objeto");
     ImGui::SameLine();
     if (ImGui::Button("+ Filho"))
         m_editor->CreateChild("Filho");
-    ImGui::SameLine();
-    if (ImGui::Button("Duplicar"))
-        m_editor->DuplicateSelected();
-    ImGui::SameLine();
-    if (ImGui::Button("Apagar"))
-        m_editor->DeleteSelected();
-    ImGui::SameLine(0, 20);
-    if (ImGui::Button("Desfazer"))
-        m_editor->Undo();
-    ImGui::SameLine();
-    if (ImGui::Button("Refazer"))
-        m_editor->Redo();
+    if (!mobile)
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Duplicar"))
+            m_editor->DuplicateSelected();
+        ImGui::SameLine();
+        if (ImGui::Button("Apagar"))
+            m_editor->DeleteSelected();
+        ImGui::SameLine(0, 12);
+        if (ImGui::Button("Desfazer"))
+            m_editor->Undo();
+        ImGui::SameLine();
+        if (ImGui::Button("Refazer"))
+            m_editor->Redo();
+    }
 
-    // painéis (toggle) — em compacto sempre visíveis como botões
-    ImGui::SameLine(0, 20);
-    if (ImGui::Button(m_ui.showHierarchy ? "Hierarquia [x]" : "Hierarquia [ ]"))
-        m_ui.showHierarchy = !m_ui.showHierarchy;
+    // linha 2 (mobile) / mesma linha (desktop): navegação da câmara (M6)
+    if (mobile) ImGui::NewLine();
+    ImGui::SameLine(0, 12);
+    {
+        struct NavBtn { NavTool t; const char* label; };
+        const NavBtn navs[] = {{NavTool::Orbit, "Orbitar"},
+                                {NavTool::Pan,   "Pan"},
+                                {NavTool::Zoom,  "Zoom"}};
+        for (const auto& nb : navs)
+        {
+            const bool active = (m_nav == nb.t);
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button,
+                                      ImVec4(0.20f, 0.42f, 0.85f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+            }
+            if (ImGui::Button(nb.label))
+                m_nav = nb.t;
+            if (active) ImGui::PopStyleColor(2);
+            ImGui::SameLine();
+        }
+    }
     ImGui::SameLine();
-    if (ImGui::Button(m_ui.showInspector ? "Inspector [x]" : "Inspector [ ]"))
-        m_ui.showInspector = !m_ui.showInspector;
+    if (ImGui::Button("Foco (F)"))
+        FocusSelected();
     ImGui::SameLine();
-    if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
-        m_ui.showAssets = !m_ui.showAssets;
-    ImGui::SameLine();
-    if (ImGui::Button(m_ui.showConsole ? "Consola [x]" : "Consola [ ]"))
-        m_ui.showConsole = !m_ui.showConsole;
+    if (ImGui::Button("Vista (Home)"))
+        ResetView();
+
+    // toggles de painéis (mobile: só ícones compactos)
+    ImGui::SameLine(0, 12);
+    if (mobile)
+    {
+        if (ImGui::Button(m_ui.showHierarchy ? "H*" : "H"))
+            m_ui.showHierarchy = !m_ui.showHierarchy;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showInspector ? "I*" : "I"))
+            m_ui.showInspector = !m_ui.showInspector;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showAssets ? "A*" : "A"))
+            m_ui.showAssets = !m_ui.showAssets;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showConsole ? "C*" : "C"))
+            m_ui.showConsole = !m_ui.showConsole;
+    }
+    else
+    {
+        if (ImGui::Button(m_ui.showHierarchy ? "Hierarquia [x]" : "Hierarquia [ ]"))
+            m_ui.showHierarchy = !m_ui.showHierarchy;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showInspector ? "Inspector [x]" : "Inspector [ ]"))
+            m_ui.showInspector = !m_ui.showInspector;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showAssets ? "Assets [x]" : "Assets [ ]"))
+            m_ui.showAssets = !m_ui.showAssets;
+        ImGui::SameLine();
+        if (ImGui::Button(m_ui.showConsole ? "Consola [x]" : "Consola [ ]"))
+            m_ui.showConsole = !m_ui.showConsole;
+    }
 #if defined(VYGO_PLATFORM_SDL3) && !defined(VYGO_DESKTOP_ONLY)
     // 5B FASE 4: projetos na árvore SAF escolhida pelo utilizador
     // (no desktop é no-op transparente; em Android abre o diálogo)
-    ImGui::SameLine();
-    if (ImGui::Button("Pasta SAF…"))
-        vygo::vp::AndroidPickProjectsFolder();
+    if (!mobile)
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Pasta SAF…"))
+            vygo::vp::AndroidPickProjectsFolder();
+    }
 #endif
 
-    // estado à direita
-    char info[64];
-    std::snprintf(info, sizeof(info), "%u objetos",
-                  static_cast<unsigned>(m_scene->ObjectCount()));
-    ImGui::SameLine(io.DisplaySize.x - 90);
-    ImGui::TextDisabled("%s", info);
+    // estado à direita (desktop; em mobile a toolbar está cheia)
+    if (!mobile)
+    {
+        char info[64];
+        std::snprintf(info, sizeof(info), "%u objetos",
+                      static_cast<unsigned>(m_scene->ObjectCount()));
+        ImGui::SameLine(0, 12);
+        ImGui::TextDisabled("%s", info);
+    }
 
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -347,9 +574,11 @@ void EditorUI::DrawObjectNode(VObject* obj, int depth)
 
 void EditorUI::DrawHierarchy()
 {
-    const bool compact = (m_ui.layout == EditorLayout::Compact);
+    // M6: painéis dockados não colapsam (a posição é gerida pelo layout,
+    // não pelo utilizador) e sem título arrastável em mobile
+    const bool mobile = (m_ui.layout != EditorLayout::Desktop);
     ImGuiWindowFlags flags = ImGuiWindowFlags_None;
-    if (compact) flags |= ImGuiWindowFlags_NoCollapse;
+    if (mobile) flags |= ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
 
     if (!ImGui::Begin("Hierarquia", nullptr, flags))
     {
@@ -494,9 +723,10 @@ void EditorUI::DrawComponentList(VObject* obj)
 
 void EditorUI::DrawInspector()
 {
-    const bool compact = (m_ui.layout == EditorLayout::Compact);
+    // M6: idem DrawHierarchy (dock gerido pelo layout)
+    const bool mobile = (m_ui.layout != EditorLayout::Desktop);
     ImGuiWindowFlags flags = ImGuiWindowFlags_None;
-    if (compact) flags |= ImGuiWindowFlags_NoCollapse;
+    if (mobile) flags |= ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove;
 
     if (!ImGui::Begin("Inspector", nullptr, flags))
     {
@@ -536,7 +766,15 @@ void EditorUI::DrawAddComponentPopup()
 {
     if (!m_ui.showAddComponent) return;
 
-    ImGui::SetNextWindowSize(ImVec2(420, 380), ImGuiCond_FirstUseEver);
+    // M6: popup SEMPRE dentro da área utilizável — nunca pode ficar
+    // parcialmente fora do ecrã (era o caso em portrait: 420px > 360pt)
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const f32 w = (sz.x < 440.0f) ? sz.x - 8.0f : 420.0f;
+    const f32 h = (sz.y < 400.0f) ? sz.y - 8.0f : 380.0f;
+    ImGui::SetNextWindowPos(ImVec2(org.x + (sz.x - w) * 0.5f,
+                                   org.y + (sz.y - h) * 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
     if (!ImGui::Begin("Adicionar Componente", &m_ui.showAddComponent))
     {
         ImGui::End();
@@ -679,16 +917,10 @@ vc::ObjectId EditorUI::InstantiateModelToScene(
 
 void EditorUI::DrawAssetBrowser()
 {
-    // docked por baixo do ecrã (desktop) — FirstUseEver como os outros
-    const bool compact = (m_ui.layout == EditorLayout::Compact);
-    if (!compact)
-    {
-        const ImGuiIO& io = ImGui::GetIO();
-        ImGui::SetNextWindowPos(
-            ImVec2(8, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(
-            ImVec2(280, io.DisplaySize.y * 0.5f - 46), ImGuiCond_FirstUseEver);
-    }
+    // M6: sem posicionamento interno — o layout (Draw) é quem docka a
+    // janela (desktop: baixo-esq; portrait: separador; a versão anterior
+    // usava FirstUseEver com tamanhos fixos que ficavam fora do ecrã
+    // após rotação em telemóveis)
     if (!ImGui::Begin("Assets", &m_ui.showAssets))
     {
         ImGui::End();
@@ -820,14 +1052,9 @@ void EditorUI::DrawMaterialSection(vo::VObject* obj)
 
 void EditorUI::DrawConsole()
 {
-    // docked baixo-direita (FirstUseEver; 720p-friendly)
-    const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(
-        ImVec2(io.DisplaySize.x * 0.5f + 8, io.DisplaySize.y * 0.62f),
-        ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(
-        ImVec2(io.DisplaySize.x * 0.5f - 16, io.DisplaySize.y * 0.38f - 30),
-        ImGuiCond_FirstUseEver);
+    // M6: sem posicionamento interno — o Draw() do layout docka a consola
+    // conforme o ecrã (antes: FirstUseEver com frações de DisplaySize que
+    // ficavam fora do ecrã ao rodar)
     if (!ImGui::Begin("Consola", &m_ui.showConsole))
     {
         ImGui::End();
