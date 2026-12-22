@@ -392,31 +392,11 @@ std::string AndroidSafRead(const std::string& relPath)
     return out;
 }
 
-} // namespace vygo::vp
-
-// ------------------------------------------------------------- JNI exports
-
-/// MainActivity.nativeSetProjectsTree(String) — guarda o URI SAF escolhido
-/// (5B.1: antes era declarado em Java sem implementação nativa ->
-/// UnsatisfiedLinkError). A persistência em SharedPreferences é feita em Java
-/// antes da chamada; o nativo só regista o valor para o próximo acesso.
-extern "C" JNIEXPORT void JNICALL
-Java_com_vygo_engine_MainActivity_nativeSetProjectsTree(
-    JNIEnv* env, jobject /*thiz*/, jstring treeUri)
-{
-    if (env == nullptr || treeUri == nullptr) return;
-    const char* utf = env->GetStringUTFChars(treeUri, nullptr);
-    if (utf != nullptr)
-    {
-        VYGO_LOG("nativeSetProjectsTree: %s", utf);
-        env->ReleaseStringUTFChars(treeUri, utf);
-    }
-}
-
-// ----------------------------- M7 FIX H: import de modelos via SAF ------
+// --------------------- M7 FIX H: import de modelos via SAF --------------
 // Java copia o ficheiro SAF para <filesDir>/MeuProjeto/Assets/Imported e
-// chama nativePendingModelImport(relPath); o editor consome no próximo
-// frame (AndroidTakePendingModelImport) — nunca parse do content://.
+// chama nativePendingModelImport(relPath) [JNI exports abaixo]; o editor
+// consome no próximo frame (AndroidTakePendingModelImport) — nunca se
+// faz parse do content:// direto.
 
 namespace
 {
@@ -457,6 +437,27 @@ void AndroidPickModelFile()
     env->DeleteLocalRef(ctx);
 }
 
+} // namespace vygo::vp
+
+// ------------------------------------------------------------- JNI exports
+
+/// MainActivity.nativeSetProjectsTree(String) — guarda o URI SAF escolhido
+/// (5B.1: antes era declarado em Java sem implementação nativa ->
+/// UnsatisfiedLinkError). A persistência em SharedPreferences é feita em Java
+/// antes da chamada; o nativo só regista o valor para o próximo acesso.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vygo_engine_MainActivity_nativeSetProjectsTree(
+    JNIEnv* env, jobject /*thiz*/, jstring treeUri)
+{
+    if (env == nullptr || treeUri == nullptr) return;
+    const char* utf = env->GetStringUTFChars(treeUri, nullptr);
+    if (utf != nullptr)
+    {
+        VYGO_LOG("nativeSetProjectsTree: %s", utf);
+        env->ReleaseStringUTFChars(treeUri, utf);
+    }
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_vygo_engine_MainActivity_nativePendingModelImport(
     JNIEnv* env, jobject /*thiz*/, jstring relPath)
@@ -465,7 +466,7 @@ Java_com_vygo_engine_MainActivity_nativePendingModelImport(
     const char* utf = env->GetStringUTFChars(relPath, nullptr);
     if (utf != nullptr)
     {
-        AndroidPendModelImport(std::string(utf));
+        vygo::vp::AndroidPendModelImport(std::string(utf));
         env->ReleaseStringUTFChars(relPath, utf);
     }
 }

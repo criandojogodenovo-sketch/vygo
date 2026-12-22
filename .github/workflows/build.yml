@@ -79,12 +79,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake clang libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev mesa-vulkan-drivers xvfb
+      - name: Supressões LSan (fugas internas do ICD lavapipe)
+        run: |
+          mkdir -p scripts
+          cat > scripts/lsan_icd.supp <<'EOF'
+          # M7: LSan reporta fugas INTERNAS do driver Vulkan (lavapipe/
+          # llvmpipe) durante a enumeração — stacks em <unknown module> +
+          # libvulkan.so; NÃO são do código VYGO (presentes desde antes do
+          # M6; ver HARNESS_M7 e RELATORIO_MARCO7). Supressão por módulo:
+          # fugas do NOSSO código continuam detetadas (não é detect_leaks=0).
+          leak:libvulkan
+          leak:libVkLayer
+          leak:vulkan_lvp
+          leak:llvmpipe
+          EOF
       - name: Compilar e testar com sanitizers
         run: |
           cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
                  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSDL_WAYLAND=OFF
           cmake --build build-asan -j"$(nproc)"
           cd build-asan && ctest --output-on-failure
+        env:
+          LSAN_OPTIONS: "suppressions=$GITHUB_WORKSPACE/scripts/lsan_icd.supp"
 
   windows:
     name: Windows (MSVC)

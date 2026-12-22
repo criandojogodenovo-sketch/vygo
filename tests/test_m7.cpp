@@ -17,7 +17,8 @@
 
 #include <cstdio>
 #include <cstring>
-#include <ctime> // nanosleep (espera ativa do harness)
+#include <chrono>
+#include <thread> // sleep_for (portável MSVC; nanosleep não existe lá)
 
 using namespace vygo;
 
@@ -63,8 +64,8 @@ VTEST(m7_async_loader_pump_durante_running)
         }));
         if (delivered == 0)
         {
-            struct timespec ts{0, 2 * 1000 * 1000}; // 2ms
-            nanosleep(&ts, nullptr);
+            // espera ativa portável (MSVC não tem nanosleep)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
     VTEST_CHECK(delivered > 0);
