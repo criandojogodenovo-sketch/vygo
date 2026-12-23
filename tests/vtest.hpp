@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <string>
 #include <vector>
@@ -65,13 +67,42 @@ struct Registrar
 /// Executa todos os testes registados; devolve 0 se todos passarem.
 inline int RunAll(const char* suiteName)
 {
+#if defined(_MSC_VER)
+    // FASE1/F2 DIAG (crash 0xc0000409 na suite assets): o UCRT trata
+    // _IOLBF como buffer total quando o stdout é um pipe => um fail-fast
+    // mata o processo SEM flush e todo o output se perde (foi isso que
+    // fez o crash parecer "antes de qualquer teste"). Sem buffer, cada
+    // linha chega ao ctest no momento em que é impressa: a última linha
+    // escrita marca o sítio exacto do crash.
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    // std::terminate (excepção não apanhada, incl. em std::thread) corre
+    // ANTES do abort→fastfail: imprimir aqui revela a causa sem esconder
+    // o crash (o abort continua a acontecer).
+    std::set_terminate([]()
+    {
+        std::fputs("[diag] std::terminate chamado (excepção não apanhada)\n", stderr);
+        std::fflush(stderr);
+        std::abort();
+    });
+#endif
     std::printf("== VYGO testes: %s ==\n", suiteName);
     int passed = 0;
     for (const auto& t : Registry())
     {
         const int before = FailureCount();
         std::printf("  [.] %s\n", t.name.c_str());
+#if defined(_MSC_VER)
+        // DIAG: excepção a escapar do teste => FAIL impresso em vez de
+        // fastfail opaco. Linux/Android mantêm o comportamento anterior.
+        try { t.fn(); }
+        catch (const std::exception& e)
+        {
+            std::printf("    EXCECAO no teste: %s\n", e.what());
+            ++::vtest::FailureCount();
+        }
+#else
         t.fn();
+#endif
         if (FailureCount() == before) ++passed;
         else std::printf("  [x] %s\n", t.name.c_str());
     }
