@@ -326,17 +326,6 @@ VTEST(scene_renders_imported_asset_offscreen)
         std::printf("  [skip] sem driver Vulkan\n");
         return;
     }
-#if defined(_MSC_VER)
-    // FASE1/F2: NOT TESTED no Windows — o binário crasha com 0xc0000409
-    // (FAST_FAIL) no pipeline Vulkan+WARP deste teste, pré-existente
-    // desde antes do M6 (10+ runs; buffer de stdout perdido no fastfail
-    // impede identificar o teste exato sem dump). O caminho offscreen
-    // puro está coberto no Windows pelo suite render_offscreen (passa);
-    // aqui guardamos para o resto do suite assets correr. Precisa de
-    // investigação numa máquina Windows com dump.
-    std::printf("  [skip MSVC] teste Vulkan+WARP: NOT TESTED (0xc0000409 pre-existente)\n");
-    return;
-#endif
 
     auto hub = vd::DiagnosticsHub::CreateDefault(false);
     vr::SetDiagnostics(hub.get());
@@ -451,17 +440,6 @@ VTEST(light_changes_render_output)
         std::printf("  [skip] sem driver Vulkan\n");
         return;
     }
-#if defined(_MSC_VER)
-    // FASE1/F2: NOT TESTED no Windows — o binário crasha com 0xc0000409
-    // (FAST_FAIL) no pipeline Vulkan+WARP deste teste, pré-existente
-    // desde antes do M6 (10+ runs; buffer de stdout perdido no fastfail
-    // impede identificar o teste exato sem dump). O caminho offscreen
-    // puro está coberto no Windows pelo suite render_offscreen (passa);
-    // aqui guardamos para o resto do suite assets correr. Precisa de
-    // investigação numa máquina Windows com dump.
-    std::printf("  [skip MSVC] teste Vulkan+WARP: NOT TESTED (0xc0000409 pre-existente)\n");
-    return;
-#endif
     auto hub = vd::DiagnosticsHub::CreateDefault(false);
     vr::SetDiagnostics(hub.get());
     vr::SetSwapchainDiagnostics(hub.get());
@@ -695,17 +673,21 @@ VTEST(async_loader_cancela_e_fica_consistente)
 
 int main()
 {
-#if defined(_MSC_VER)
-    // FASE1/F2: NOT TESTED no Windows — o processo crasha com 0xc0000409
-    // (FAST_FAIL) no ARRANQUE (sem output; antes de qualquer teste). Pre-
-    // existente desde antes do M6; guard por-teste nao apanha. Precisa de
-    // dump numa maquina Windows. Linux/ASan/Android correm as 12 provas.
-    std::printf("== VYGO testes: Assets ==\n");
-    std::printf("[skip MSVC] NOT TESTED no Windows (0xc0000409 no arranque, pre-existente)\n");
-    return 0;
-#endif
-
     // line-buffered: output sobrevive a crashes (CI vê onde parou)
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#if defined(_MSC_VER)
+    // DIAG FASE1/F2 (crash 0xc0000409): o UCRT trata _IOLBF como buffer
+    // total quando o stdout é um pipe => o fastfail mata o processo SEM
+    // flush e todo o output se perdia — por isso parecia "crash no
+    // arranque, antes de qualquer teste" (a hipótese anterior não tinha
+    // evidência: o run b405c4f mostrou 1,03s de execução real). Sem
+    // buffer, a última linha impressa marca o sítio exacto do crash.
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("[diag] main: entrada (sem esta linha = crash nos estaticos/CRT-init)\n");
+    const int rc = vtest::RunAll("Assets");
+    std::printf("[diag] RunAll terminou rc=%d (crash a seguir = teardown dos estaticos)\n", rc);
+    return rc;
+#else
     return vtest::RunAll("Assets");
+#endif
 }

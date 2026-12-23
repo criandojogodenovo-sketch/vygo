@@ -44,6 +44,15 @@ add_dependencies(vygo_test_assets vygo_fixtures)
 add_test(NAME assets COMMAND vygo_test_assets
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# FASE1/F2 DIAG (Windows): crash 0xc0000409 na suite assets — gerar linker
+# map + PDB para simbolizar o dump WER (CI faz upload como artefacto).
+if(MSVC)
+    target_compile_options(vygo_test_assets PRIVATE /Zi)
+    target_link_options(vygo_test_assets PRIVATE
+        /DEBUG
+        "/MAP:$<TARGET_FILE_DIR:vygo_test_assets>/vygo_test_assets.map")
+endif()
+
 # 5B.7 (VRT-002): plataforma — dupla inicialização, uma janela; shutdown +
 # reabertura (Activity no mesmo processo); adoção de janela entre backends.
 add_executable(vygo_test_platform test_platform.cpp)
