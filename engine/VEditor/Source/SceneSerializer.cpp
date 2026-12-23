@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <filesystem>
 
 namespace vygo::ved
 {
@@ -48,8 +49,12 @@ bool WriteFileAtomic(const std::string& path, const std::string& content)
         f.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!f.good()) { f.close(); std::remove(tmp.c_str()); return false; }
     }
-    // rename atómico (POSIX) — substitui o destino se existir
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    // ETAPA 4 (MSVC CI): std::rename do UCRT falha com EEXIST quando o
+    // destino existe (o SaveScene do editor/testes regrava por cima);
+    // filesystem::rename faz REPLACE_EXISTING também no Windows
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 bool ReadFile(const std::string& path, std::string* out)

@@ -13,6 +13,7 @@
 
 #if defined(_WIN32)
 #include <direct.h> // _mkdir
+#include <filesystem>
 #define VYGO_MKDIR(p) ::_mkdir(p)
 #else
 #define VYGO_MKDIR(p) ::mkdir(p, 0755)
@@ -67,7 +68,10 @@ bool WriteFile(const std::string& path, const std::string& content)
         f.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!f.good()) { f.close(); std::remove(tmp.c_str()); return false; }
     }
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    // ETAPA 4 (MSVC CI): rename com substituição (ver SceneSerializer)
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 bool ReadFile(const std::string& path, std::string* out)

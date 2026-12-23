@@ -1763,7 +1763,17 @@ int RenderSystem::CreateMaterial(const GpuMaterial& desc, const TexturePool* tex
 
     m.valid = true;
     WriteMaterialUbo(m);
-    WriteMaterialDescriptors(m, textures);
+    // ETAPA 4 (raiz do SEGV na CI): descriptors não escritos (pool sem
+    // dummy) deixavam o material "válido" com um set NUNCA inicializado
+    // => primeiro draw PNU ligava descriptors lixo => SEGV no driver.
+    // Falhar controlado (o chamador decide o fallback).
+    if (!WriteMaterialDescriptors(m, textures))
+    {
+        vkDestroyBuffer(dev, m.ubo, nullptr);
+        vkFreeMemory(dev, m.uboMemory, nullptr);
+        m.valid = false;
+        return -1;
+    }
 
     if (!m_materialFree.empty())
     {
@@ -1849,7 +1859,12 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
         if (matId < 0 || matId >= static_cast<int>(m_materials.size()) ||
             !m_materials[matId].valid)
             matId = fallbackMat; // T1: fallback default
-        if (matId < 0) continue; // nem default: não desenhar (não lixo)
+        // ETAPA 4 (raiz do SEGV na CI): fallback inválido (set nunca
+        // escrito) também não se desenha — descriptors lixo matam o
+        // driver; não desenhar é honesto, desenhar lixo não é
+        if (matId < 0 || matId >= static_cast<int>(m_materials.size()) ||
+            !m_materials[matId].valid)
+            continue;
         const GpuMaterial& mat = m_materials[matId];
         const GpuMesh& mesh = m_meshes[it.meshId];
 

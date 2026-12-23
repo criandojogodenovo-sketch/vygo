@@ -173,7 +173,7 @@ std::string JsonStr(const std::string& s)
 }
 
 /// Ícone por tipo de objecto (mesma fonte do catálogo — ETAPA 3).
-std::string IconForObject(const vo::VObject* obj)
+std::string IconForObject(vo::VObject* obj)
 {
     if (obj == nullptr) return "empty";
     if (obj->FindComponent<vo::VCamera>() != nullptr) return "camera";
@@ -201,7 +201,7 @@ std::string IconForType(const ved::ObjectTypeDesc& t)
     return t.mesh[0] ? t.mesh : "empty";
 }
 
-void AppendObjectJson(std::string& out, const vo::VObject* obj,
+void AppendObjectJson(std::string& out, vo::VObject* obj,
                       bool selected)
 {
     out += "{\"id\":";
@@ -248,7 +248,7 @@ void ProcessCommand(const UiCommand& c)
 {
     if (g_cmds == nullptr || g_rt == nullptr) return;
     ved::Editor* ed = g_cmds->CoreEditor();
-    vs::SceneManager& scene = *g_rt->Scene();
+    vs::SceneManager& scene = g_rt->Scene();
 
     const auto objFromPacked = [&](i64 packed) -> vo::VObject*
     {
@@ -402,7 +402,7 @@ void BuildSnapshot()
 {
     if (g_rt == nullptr || g_cmds == nullptr) return;
     ved::Editor* ed = g_cmds->CoreEditor();
-    vs::SceneManager& scene = *g_rt->Scene();
+    vs::SceneManager& scene = g_rt->Scene();
     const ved::EditorState& st = ed->State();
 
     Snapshot s;
@@ -430,7 +430,7 @@ void BuildSnapshot()
     s.hierarchy += "]}";
 
     // inspector do seleccionado
-    if (const vo::VObject* sel = ed->Selected())
+    if (vo::VObject* sel = ed->Selected())
     {
         const auto* t = sel->GetTransform();
         const vc::math::Vec3 euler = t->rotation.ToEulerDegrees();

@@ -235,6 +235,11 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
             RT_LOGI("RT-07a render system pronto (%ux%u)", w, h);
             m_sceneRenderer = std::make_unique<vr::SceneRenderer>();
             m_sceneRenderer->Initialize(m_renderSystem.get());
+            // ETAPA 4 (raiz do SEGV na CI): pool de texturas com dummy —
+            // sem isto o material default do PBR fica com descriptors
+            // NUNCA escritos => primeiro draw PNU => SEGV no driver
+            // (lavapipe; o editor já o fazia — faltava ao Runtime)
+            m_sceneRenderer->textures.Initialize(m_renderSystem.get());
             m_editorCamera.PresetEditor();
             m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 13),
                            "render system pronto (viewport ativo)",
