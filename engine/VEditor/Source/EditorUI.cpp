@@ -14,6 +14,8 @@
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <cstdio>
+#include <filesystem>
+#include <system_error>
 #include <cstdlib>
 #include "VRenderer/SceneRenderer.hpp"
 #include "VRenderer/RenderSystem.hpp"
@@ -140,9 +142,37 @@ void EditorUI::PlacePanel(const char* name, bool left, f32 w, f32 h)
     (void)name;
 }
 
+/// FASE1/P1.7: como PlacePanel mas RESIZABLE (arrastar a borda) —
+/// o ImGui redimensiona a janela e copiamos a largura de volta para o
+/// estado persistente (clamp 200..520; o texto nunca fica cortado).
+void EditorUI::PlacePanelResizable(const char* name, bool left,
+                                   f32 storedW, f32 h, f32* outW)
+{
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const f32 tb = ToolbarHeight();
+    const f32 w = std::clamp(storedW, 200.0f, 520.0f);
+    const f32 x = left ? org.x + 4.0f : org.x + sz.x - w - 4.0f;
+    const f32 y = org.y + tb + 4.0f;
+    const f32 hh = (h > 0.0f) ? h : (sz.y - tb - 8.0f);
+    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(w, hh), ImGuiCond_FirstUseEver);
+    // após o Draw do painel o caller consulta a largura atual via
+    // UpdatePanelWidth(name, outW) — ver Draw()
+    (void)name; (void)outW;
+}
+
+// FASE1/P1.7: true quando um widget NUMÉRICO (DragFloat/Vec3) está
+// ativo neste frame — o runtime pede o teclado NUMÉRICO ao SDL/Android.
+namespace { bool g_numericFieldActive = false; }
+
+bool EditorUI::NumericFieldActive() { return g_numericFieldActive; }
+void EditorUI::ResetNumericField() { g_numericFieldActive = false; }
+
 void EditorUI::Draw()
 {
     if (m_editor == nullptr || m_scene == nullptr) return;
+    ResetNumericField(); // P1.7: widgets marcam durante o Draw
 
     DrawToolbar(); // atualiza ToolbarHeight() (M7 FIX D)
 
@@ -154,16 +184,22 @@ void EditorUI::Draw()
     {
     case EditorLayout::Desktop:
         // painéis dockados laterais, comportamento clássico preservado
+        // FASE1/P1.7: larguras REDIMENSIONÁVEIS (SetNextWindowSize com
+        // FirstUseEver + flags de resize) e persistidas em layout.json
         if (m_ui.showHierarchy)
         {
-            PlacePanel("Hierarquia", true, 290.0f, sz.y - tb - 8.0f);
+            PlacePanelResizable("Hierarquia", true, m_desktopHierW,
+                                sz.y - tb - 8.0f, &m_desktopHierW);
             DrawHierarchy();
         }
         if (m_ui.showInspector)
         {
-            PlacePanel("Inspector", false, 320.0f, sz.y - tb - 8.0f);
+            PlacePanelResizable("Inspector", false, m_desktopInspW,
+                                sz.y - tb - 8.0f, &m_desktopInspW);
             DrawInspector();
         }
+        if (m_ui.showHierarchy)
+            DrawHierarchy(); // largura capturada internamente (P1.7)
         if (m_ui.showAssets)
         {
             ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y * 0.55f));
@@ -284,8 +320,10 @@ void EditorUI::DrawLandscapeMobile()
     // toque: alvos >= 44px (guia Android); texto legível
     const f32 railW = 46.0f;             // barra-fina por painel lateral
     const f32 bottomBarH = 46.0f;        // barra de tabs inferior
-    const f32 sideW = sz.x * 0.30f;      // largura aberta (máx 30%)
-    const f32 bottomH = sz.y * 0.34f;    // altura aberta (máx 34%)
+    // FASE1/P1.7: larguras/alturas REDIMENSIONÁVEIS por arrasto (frações
+    // persistidas; clamp evita texto cortado e painéis fora do ecrã)
+    const f32 sideW = sz.x * m_sidePanelFrac;
+    const f32 bottomH = sz.y * m_bottomPanelFrac;
 
     // ---------------- painel inferior: barra de tabs (Assets|Terminal)
     // estado aberto/fechado partilhado: m_bottomTab (-1 = fechado)
@@ -392,6 +430,116 @@ void EditorUI::DrawLandscapeMobile()
         }
         ImGui::End();
     }
+
+    // FASE1/P1.7: DIVISORES de redimensionamento (arrasto). Faixa de 12px
+    // centrada na borda do painel — alvo de toque >= 44px de altura
+    // (usamos a altura toda do painel). Frações com clamp (texto nunca
+    // cortado: mínimo garante ~5 colunas de texto; máximo deixa viewport
+    // usável). Estado gravado via m_layoutDirty => SavePanelLayout.
+    ImGuiWindowFlags divFlags = ImGuiWindowFlags_NoTitleBar
+        | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse
+        | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDecoration;
+    const f32 panelTop = org.y + tb + 4.0f;
+    const f32 panelH = sz.y - tb - bottomBarH - 12.0f;
+    auto dragDividerX = [&](const char* id, f32 edgeX, f32* frac,
+                            f32 sign, f32 minFrac, f32 maxFrac)
+    {
+        ImGui::SetNextWindowPos(ImVec2(edgeX - 6.0f, panelTop));
+        ImGui::SetNextWindowSize(ImVec2(12.0f, panelH));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.35f);
+        if (ImGui::Begin(id, nullptr, divFlags))
+        {
+            ImGui::InvisibleButton("##div", ImVec2(12.0f, panelH));
+            ImGui::PopStyleVar(); ImGui::PopStyleColor();
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0))
+            {
+                const f32 dx = ImGui::GetIO().MouseDelta.x * sign;
+                *frac = std::clamp(*frac + dx / sz.x, minFrac, maxFrac);
+                m_layoutDirty = true;
+            }
+        }
+        else { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+        ImGui::End();
+    };
+    if (m_ui.showHierarchy)
+        dragDividerX("##vygo-div-left", org.x + railW + 4.0f + sideW,
+                     &m_sidePanelFrac, +1.0f, 0.18f, 0.45f);
+    if (m_ui.showInspector)
+        dragDividerX("##vygo-div-right", org.x + sz.x - railW - sideW,
+                     &m_sidePanelFrac, -1.0f, 0.18f, 0.45f);
+    // divisor horizontal do painel inferior
+    if (m_bottomTab >= 0)
+    {
+        const f32 edgeY = org.y + sz.y - bottomBarH
+                        - (bottomH - bottomBarH);
+        ImGui::SetNextWindowPos(ImVec2(org.x, edgeY - 6.0f));
+        ImGui::SetNextWindowSize(ImVec2(sz.x, 12.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.35f);
+        if (ImGui::Begin("##vygo-div-bottom", nullptr, divFlags))
+        {
+            ImGui::InvisibleButton("##divh", ImVec2(sz.x, 12.0f));
+            ImGui::PopStyleVar(); ImGui::PopStyleColor();
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0))
+            {
+                const f32 dy = -ImGui::GetIO().MouseDelta.y;
+                m_bottomPanelFrac = std::clamp(
+                    m_bottomPanelFrac + dy / sz.y, 0.18f, 0.55f);
+                m_layoutDirty = true;
+            }
+        }
+        else { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+        ImGui::End();
+    }
+}
+
+// ------------------------------------------- FASE1/P1.7: layout persistente
+
+void EditorUI::SavePanelLayout(const std::string& projectRoot)
+{
+    if (projectRoot.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(projectRoot + "/Settings", ec);
+    std::FILE* f = std::fopen((projectRoot + "/Settings/layout.json").c_str(),
+                              "w");
+    if (f == nullptr) return;
+    std::fprintf(f,
+        "{\n"
+        "  \"sidePanelFrac\": %.4f,\n"
+        "  \"bottomPanelFrac\": %.4f,\n"
+        "  \"desktopHierW\": %.1f,\n"
+        "  \"desktopInspW\": %.1f\n"
+        "}\n",
+        m_sidePanelFrac, m_bottomPanelFrac, m_desktopHierW, m_desktopInspW);
+    std::fclose(f);
+    m_layoutDirty = false;
+}
+
+void EditorUI::LoadPanelLayout(const std::string& projectRoot)
+{
+    if (projectRoot.empty()) return;
+    std::FILE* f = std::fopen((projectRoot + "/Settings/layout.json").c_str(),
+                              "r");
+    if (f == nullptr) return; // 1ª execução: defaults
+    char buf[512] = {};
+    const usize n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    float side = 0, bottom = 0, hierW = 0, inspW = 0;
+    if (std::sscanf(buf,
+                    " { \"sidePanelFrac\" : %f , \"bottomPanelFrac\" : %f ,"
+                    " \"desktopHierW\" : %f , \"desktopInspW\" : %f }",
+                    &side, &bottom, &hierW, &inspW) >= 2)
+    {
+        // valores do arquivo com clamp (defesa contra edição manual)
+        if (side >= 0.18f && side <= 0.45f) m_sidePanelFrac = side;
+        if (bottom >= 0.18f && bottom <= 0.55f) m_bottomPanelFrac = bottom;
+        if (hierW >= 200.0f && hierW <= 520.0f) m_desktopHierW = hierW;
+        if (inspW >= 200.0f && inspW <= 520.0f) m_desktopInspW = inspW;
+    }
+    m_layoutDirty = false;
 }
 
 void EditorUI::FocusSelected()
@@ -399,11 +547,33 @@ void EditorUI::FocusSelected()
     if (m_camera == nullptr || m_editor == nullptr) return;
     vo::VObject* sel = m_editor->Selected();
     if (sel == nullptr) return;
-    // centro + raio aproximado da AABB de picking (meio-lado 0.5)
+    // FASE1/P1.5: raio REAL do objeto — AABB local (provider de bounds,
+    // fallback builtin 0.5) transformada pela world matrix; antes era
+    // um fixo 0.9 (modelos grandes ficavam de fora, pequenos demais).
     const auto& m = sel->WorldMatrix();
     const vc::math::Vec4 c4 = m * vc::math::Vec4(0, 0, 0, 1);
     const vc::math::Vec3 c{c4.x, c4.y, c4.z};
-    m_camera->FocusOn(c, 0.9f);
+    vc::math::Vec3 half{0.5f, 0.5f, 0.5f};
+    if (const auto* mr = sel->FindComponent<vo::VMeshRenderer>())
+    {
+        const vc::math::Vec3 he =
+            m_editor->MeshHalfExtentsFor(mr->meshName);
+        if (he.x > 0.0f && he.y > 0.0f && he.z > 0.0f) half = he;
+    }
+    vc::math::Vec3 mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
+    for (int corner = 0; corner < 8; ++corner)
+    {
+        const vc::math::Vec4 p = m * vc::math::Vec4(
+            (corner & 1) ? half.x : -half.x,
+            (corner & 2) ? half.y : -half.y,
+            (corner & 4) ? half.z : -half.z, 1.0f);
+        mn.x = std::min(mn.x, p.x); mx.x = std::max(mx.x, p.x);
+        mn.y = std::min(mn.y, p.y); mx.y = std::max(mx.y, p.y);
+        mn.z = std::min(mn.z, p.z); mx.z = std::max(mx.z, p.z);
+    }
+    const vc::math::Vec3 ext = (mx - mn) * 0.5f;
+    const f32 radius = std::max({ext.x, ext.y, ext.z, 0.1f});
+    m_camera->FocusOn(c, radius * 1.4f); // margem de enquadramento
 }
 
 void EditorUI::ResetView()
@@ -620,6 +790,15 @@ void EditorUI::DrawObjectNode(VObject* obj, int depth)
         reinterpret_cast<void*>(static_cast<uintptr_t>(obj->Id().Packed())),
         flags, "%s", obj->Name().c_str());
 
+    // FASE1/P0.3: a seleção chegou por TOQUE no viewport — centrar o nó
+    // na janela da hierarquia (o painel pode estar scrolled fora do ecrã)
+    if (m_scrollHierarchyToSelection &&
+        m_editor->State().selected == obj->Id())
+    {
+        ImGui::SetItemDefaultFocus(); // scroll até ao item
+        m_scrollHierarchyToSelection = false;
+    }
+
     // clique => seleciona (não na seta)
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) &&
         !ImGui::IsItemToggledOpen())
@@ -729,6 +908,22 @@ void EditorUI::DrawHierarchy()
         ImGui::EndDragDropTarget();
     }
 
+    // FASE1/P0.3: seleção MUDOU desde o último frame (toque no viewport,
+    // clique na hierarquia, undo, apagar…) => centrar o novo item no
+    // painel. m_lastSeenSelection distinto de "sem seleção anterior".
+    {
+        const vc::ObjectId cur = m_editor->State().selected;
+        if (cur.Packed() != m_lastSeenSelection.Packed())
+        {
+            // scroll apenas quando JÁ havia estado observado antes (não
+            // no arranque) e a nova seleção é válida (toque/clique)
+            m_scrollHierarchyToSelection =
+                m_lastSeenValid && (cur != vc::kInvalidObjectId);
+            m_lastSeenSelection = cur;
+            m_lastSeenValid = true;
+        }
+    }
+
     if (m_scene->ObjectCount() == 0)
     {
         ImGui::TextDisabled("(cena vazia — cria um objeto na barra superior)");
@@ -736,6 +931,14 @@ void EditorUI::DrawHierarchy()
 
     for (VObject* root : m_scene->Roots())
         DrawObjectNode(root, 0);
+
+    // FASE1/P1.7: capturar a largura ATUAL (o utilizador pode ter
+    // redimensionado a janela) para o estado persistente (só desktop).
+    if (m_ui.layout == EditorLayout::Desktop)
+    {
+        const f32 w = std::clamp(ImGui::GetWindowWidth(), 200.0f, 520.0f);
+        if (std::abs(w - m_desktopHierW) > 1.0f) { m_desktopHierW = w; m_layoutDirty = true; }
+    }
 
     ImGui::End();
 }
@@ -750,6 +953,7 @@ bool DragVec3(const char* label, Vec3* v, f32 speed, f32 min, f32 max)
 {
     f32 vals[3] = {v->x, v->y, v->z};
     const bool changed = ImGui::DragFloat3(label, vals, speed, min, max, "%.2f");
+    if (ImGui::IsItemActive()) g_numericFieldActive = true;
     if (changed)
     {
         const bool valid = std::isfinite(vals[0]) && std::isfinite(vals[1])
@@ -822,8 +1026,11 @@ void EditorUI::DrawComponentList(VObject* obj)
         if (ImGui::TreeNode("VCamera"))
         {
             ImGui::DragFloat("FOV", &cam->fovYDegrees, 0.5f, 10.0f, 170.0f);
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
             ImGui::DragFloat("Near", &cam->nearPlane, 0.01f, 0.001f, 10.0f);
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
             ImGui::DragFloat("Far", &cam->farPlane, 0.5f, 1.0f, 10000.0f);
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
             if (ImGui::Button("Definir como camera ativa"))
                 m_scene->SetActiveCamera(obj->Id());
             if (ImGui::Button("Remover VCamera"))
@@ -873,6 +1080,13 @@ void EditorUI::DrawInspector()
     ImGui::Separator();
     DrawComponentList(sel);
     DrawMaterialSection(sel);
+
+    // FASE1/P1.7: capturar largura atual (resize do utilizador) — persiste
+    if (m_ui.layout == EditorLayout::Desktop)
+    {
+        const f32 w = std::clamp(ImGui::GetWindowWidth(), 200.0f, 520.0f);
+        if (std::abs(w - m_desktopInspW) > 1.0f) { m_desktopInspW = w; m_layoutDirty = true; }
+    }
     ImGui::End();
 }
 

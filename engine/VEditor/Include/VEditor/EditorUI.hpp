@@ -78,6 +78,17 @@ public:
     /// Liga diagnósticos para a consola (5A.6).
     void BindDiagnostics(vd::DiagnosticsHub* diag) { m_diag = diag; }
 
+    /// FASE1/P1.7: true se um campo NUMÉRICO (DragFloat/Vec3) está ativo
+    /// neste frame — o runtime pede o teclado numérico ao SDL/Android.
+    [[nodiscard]] static bool NumericFieldActive();
+    /// P1.7: true se os tamanhos mudaram e é preciso gravar.
+    [[nodiscard]] bool LayoutDirty() const { return m_layoutDirty; }
+    /// P1.7: grava/carrega tamanhos de painel (Settings/layout.json).
+    void SavePanelLayout(const std::string& projectRoot);
+    void LoadPanelLayout(const std::string& projectRoot);
+    /// P1.7: repõe a flag por frame (o Draw chama no início).
+    static void ResetNumericField();
+
     /// Callback: o utilizador pediu importação (path relativo ao projeto).
     /// Implementado pela app (mostra file dialog ou importa de pasta).
     using ImportFn = bool (*)(void* user, const std::string& path);
@@ -167,6 +178,15 @@ private:
     ImportFn m_importFn = nullptr;
     EditorUIState m_ui{};
     char m_importPath[512] = "Assets/Imported/duas_caixas.glb";
+
+    // FASE1/P0.3: scroll da hierarquia até à seleção (toque no viewport
+    // com painel fora do ecrã). A flag compara a seleção com a última
+    // conhecida no draw da hierarquia (cobrem-se clique E toque).
+    bool m_scrollHierarchyToSelection = false;
+    // começa em kInvalidObjectId "desconhecido": o 1º frame não faz
+    // scroll (a cena abre com o arranque, não com uma seleção nova)
+    vc::ObjectId m_lastSeenSelection{0xFFFF'FFFFu, 0u};
+    bool m_lastSeenValid = false; // false => primeiro frame observado
     char m_consoleFilter[128] = "";
     int m_consoleMinSeverity = 0; // 0=tudo 1=aviso 2=erro
     bool m_consoleAutoScroll = true; // M7 FIX G: autoscroll do Terminal
@@ -174,6 +194,20 @@ private:
     vo::CameraController* m_camera = nullptr; // M6: Foco/Reset
     f32 m_toolbarHeight = 96.0f; // M7 FIX D: altura medida da toolbar
     int m_bottomTab = -1; // M9/FASE B: -1 fechado; 0 Assets; 1 Terminal
+
+    // FASE1/P1.7: painéis redimensionáveis POR ARRASTO com tamanho
+    // GRAVADO (Settings/layout.json do projeto). Frações do ecrã =>
+    // DPI/orientação-proof; clamp para o texto nunca cortar.
+    float m_sidePanelFrac = 0.30f;   // largura painéis laterais (0.18..0.45)
+    float m_bottomPanelFrac = 0.34f; // altura painel inferior (0.18..0.55)
+    float m_desktopHierW = 290.0f;   // desktop: larguras em px (200..520)
+    float m_desktopInspW = 320.0f;
+    bool  m_layoutDirty = false;     // dirty => gravar no fim do frame
+
+
+    /// P1.7: painel resizable (desktop) + sincronização da largura.
+    void PlacePanelResizable(const char* name, bool left, f32 storedW,
+                             f32 h, f32* outW);
 };
 
 } // namespace vygo::ved

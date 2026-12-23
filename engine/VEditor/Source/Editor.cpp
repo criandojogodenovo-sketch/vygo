@@ -383,8 +383,11 @@ bool Editor::ViewportDown(const Ray& cursorRay)
 {
     // um toque no viewport: primeiro SELECIONA (nunca transforma);
     // a manipulação só começa se o arrasto partir de uma alça do gizmo.
+    // FASE1/P0.3: tocar no VAZIO desseleciona (o destaque da hierarquia
+    // acompanha — sem isto a seleção antiga ficava "presa").
     const vc::ObjectId hit = PickObject(cursorRay);
     if (hit != vc::kInvalidObjectId) Select(hit);
+    else ClearSelection();
     return (Selected() != nullptr);
 }
 

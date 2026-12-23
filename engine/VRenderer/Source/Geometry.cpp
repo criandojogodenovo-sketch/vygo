@@ -43,67 +43,96 @@ GeneratedMesh MakeCube(f32 r, f32 g, f32 b)
     return m;
 }
 
-// T5: cápsula unitária — 2 hemisférios + cinta, eixo Y, normais suaves
-// (posição normalizada nas calotas). Malha fechada única serve PNC.
+// T5/FASE1-P1.6: cápsula unitária — 2 hemisférios + cinta, eixo Y,
+// normais suaves. Malha FECHADA: pólos de 1 vértice (as calotas antigas
+// geravam um anel de raio ~0 => 20 vértices coincidentes + arestas
+// degeneradas cnt=1 — "triângulos soltos") e TODOS os anéis ligados por
+// bandas consecutivas. Winding: MESMA convenção do MakeCube (CCW visto
+// de fora; regressões f1_winding_capsula_igual_cubo e
+// f1_capsula_malha_fechada).
 GeneratedMesh MakeCapsule(f32 r, f32 g, f32 b)
 {
     GeneratedMesh m;
     const f32 radius = 0.25f;   // raio
     const f32 cylHalf = 0.25f;  // meia-altura da cinta (altura total 1)
     const int segments = 20;    // divisões em volta
-    const int rings = 6;        // anéis por hemisfério
+    const int ringsPerCap = 5;  // anéis por hemisfério (polos à parte)
 
-    auto pushV = [&](f32 x, f32 y, f32 z)
+    auto pushV = [&](f32 x, f32 y, f32 z) -> u32
     {
         const f32 len = std::sqrt(x * x + y * y + z * z);
         const f32 inv = (len > 1e-6f) ? 1.0f / len : 0.0f;
         m.vertices.push_back({x, y, z, x * inv, y * inv, z * inv, r, g, b});
+        return static_cast<u32>(m.vertices.size() - 1);
     };
 
-    // perfil de anéis (y, raio): calota superior (phi 0..90°), calota
-    // inferior (phi 90..180°) — a cinta é a ligação entre os extremos
-    // (y=±cylHalf, raio=radius).
+    // perfil ÚNICO de anéis do topo para o fundo (exclui os polos):
+    //  - topo: phi de 90/rings .. 90° (perto do polo -> equador)
+    //  - fundo: phi de 90+90/rings .. <180° (equator -> perto do polo)
     struct Ring { f32 y; f32 rad; };
-    std::vector<Ring> ringsList;
-    for (int i = 0; i <= rings; ++i)
+    std::vector<Ring> prof;
+    for (int i = 1; i <= ringsPerCap; ++i)
     {
-        const f32 t = static_cast<f32>(i) / static_cast<f32>(rings);
-        const f32 phi = t * 1.5707963f;
-        ringsList.push_back({cylHalf + std::cos(phi) * radius,
-                             std::sin(phi) * radius});
+        const f32 phi = (static_cast<f32>(i) / ringsPerCap) * 1.5707963f;
+        prof.push_back({cylHalf + std::cos(phi) * radius,
+                        std::sin(phi) * radius});
     }
-    for (int i = 1; i <= rings; ++i)
+    for (int i = 1; i <= ringsPerCap; ++i)
     {
-        const f32 t = static_cast<f32>(i) / static_cast<f32>(rings);
-        const f32 phi = 1.5707963f + t * 1.5707963f;
-        ringsList.push_back({-cylHalf + std::cos(phi) * radius,
-                             std::sin(phi) * radius});
+        // i=ringsPerCap daria phi=180° => raio 0 (anel degenerado no
+        // polo — o mesmo bug corrigido no topo). Parar UM anel antes:
+        // o leque do polo inferior fecha a calota.
+        const f32 phi = 1.5707963f +
+            (static_cast<f32>(i) / ringsPerCap) * 1.5707963f;
+        if (std::sin(phi) < 1e-4f) break; // raio ~0: não gerar anel
+        prof.push_back({-cylHalf + std::cos(phi) * radius,
+                        std::sin(phi) * radius});
     }
+    const int R = static_cast<int>(prof.size()); // 2*ringsPerCap
 
-    const int R = static_cast<int>(ringsList.size());
+    // vértices: polo topo + anéis R[0..R-1] + polo fundo
+    const u32 poleTop = pushV(0.0f, cylHalf + radius, 0.0f);
+    std::vector<std::vector<u32>> ringIds(R, std::vector<u32>(segments));
     for (int ri = 0; ri < R; ++ri)
         for (int si = 0; si < segments; ++si)
         {
-            const f32 a = (static_cast<f32>(si) / static_cast<f32>(segments))
-                          * 6.2831853f;
-            pushV(std::cos(a) * ringsList[ri].rad, ringsList[ri].y,
-                  std::sin(a) * ringsList[ri].rad);
+            const f32 a = (static_cast<f32>(si) / segments) * 6.2831853f;
+            ringIds[ri][si] = pushV(std::cos(a) * prof[ri].rad, prof[ri].y,
+                                     std::sin(a) * prof[ri].rad);
         }
+    const u32 poleBot = pushV(0.0f, -cylHalf - radius, 0.0f);
 
-    // índices entre anéis vizinhos (CCW visto de fora)
+    // ---- leque do polo superior (winding = convenção do cubo)
+    for (int si = 0; si < segments; ++si)
+    {
+        const int s2 = (si + 1) % segments;
+        m.indices.push_back(poleTop);
+        m.indices.push_back(ringIds[0][s2]);
+        m.indices.push_back(ringIds[0][si]);
+    }
+    // ---- bandas entre anéis consecutivos (topo -> fundo)
     for (int ri = 0; ri + 1 < R; ++ri)
         for (int si = 0; si < segments; ++si)
         {
             const int s2 = (si + 1) % segments;
-            const u32 a = static_cast<u32>(ri * segments + si);
-            const u32 b = static_cast<u32>(ri * segments + s2);
-            const u32 c = static_cast<u32>((ri + 1) * segments + s2);
-            const u32 d = static_cast<u32>((ri + 1) * segments + si);
+            const u32 a = ringIds[ri][si];
+            const u32 b = ringIds[ri][s2];
+            const u32 c = ringIds[ri + 1][s2];
+            const u32 d = ringIds[ri + 1][si];
             m.indices.push_back(a); m.indices.push_back(b);
             m.indices.push_back(c);
             m.indices.push_back(a); m.indices.push_back(c);
             m.indices.push_back(d);
         }
+    // ---- leque do polo inferior (ordem INVERSA à do topo: visto de
+    // -Y os anéis percorrem no sentido oposto — winding verificado)
+    for (int si = 0; si < segments; ++si)
+    {
+        const int s2 = (si + 1) % segments;
+        m.indices.push_back(poleBot);
+        m.indices.push_back(ringIds[R - 1][si]);
+        m.indices.push_back(ringIds[R - 1][s2]);
+    }
     return m;
 }
 

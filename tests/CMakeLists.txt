@@ -71,3 +71,9 @@ add_test(NAME android9 COMMAND vygo_test_android9)
 add_executable(vygo_test_m10 test_m10.cpp)
 target_link_libraries(vygo_test_m10 PRIVATE vygo_engine)
 add_test(NAME m10 COMMAND vygo_test_m10)
+
+# FASE 1: estabilização — rotate por eixos, import crash, seleção,
+# move/scale, winding/fechamento, SUBOPTIMAL, layout persistente
+add_executable(vygo_test_fase1 test_fase1.cpp)
+target_link_libraries(vygo_test_fase1 PRIVATE vygo_engine)
+add_test(NAME fase1 COMMAND vygo_test_fase1)

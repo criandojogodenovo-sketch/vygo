@@ -76,7 +76,7 @@ jobs:
         run: |
           echo "==================== PLATAFORMA: LINUX ===================="
           echo "LINUX: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
-          echo "(gcc + CTest completo + Vulkan lavapipe + E2E janela real)"
+          echo "(gcc + CTest completo [m10+fase1] + Vulkan lavapipe + E2E janela real)"
           echo "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
           echo "WINDOWS: NOT TESTED neste workflow (ver job 'Windows (MSVC)')"
           echo "==========================================================="

@@ -299,18 +299,39 @@ void EditorFrameHook(void*)
         g_app.runtime->SetCameraInputSuppressed(
             uiCaptures || g_app.editor.ManipulationActive());
 
-        // M7 FIX F: teclado virtual Android. io.WantTextInput sobe quando
-        // um InputText tem foco; sem isto o IME nunca aparece (DragFloat
-        // não pede IME e o touch não tem Ctrl p/ staged input).
+        // M7 FIX F + FASE1/P1.7: teclado virtual Android.
+        // - 1 toque num campo abre o teclado (io.WantTextInput sobe com o
+        //   foco; DragFloat incluído via WantTextInput do ImGui 1.92);
+        // - campo NUMÉRICO (DragFloat/DragVec3 do Inspector) => teclado
+        //   NUMÉRICO (SDL_TEXTINPUT_TYPE_NUMBER; Android: inputType
+        //   numérico real);
+        // - o backend ImGui já faz SDL_SetTextInputArea com a posição do
+        //   campo => o teclado NÃO o tapa (a janela desloca/pan).
         {
             SDL_Window* win = static_cast<SDL_Window*>(
                 g_app.runtime->Platform()->NativeWindow().handle);
             if (win != nullptr)
             {
+                const bool wantNum = ved::EditorUI::NumericFieldActive();
                 if (io.WantTextInput && !SDL_TextInputActive(win))
-                    SDL_StartTextInput(win);
+                {
+                    SDL_PropertiesID props = SDL_CreateProperties();
+                    SDL_SetPointerProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
+                        (void*)(intptr_t)(wantNum
+                            ? SDL_TEXTINPUT_TYPE_NUMBER
+                            : SDL_TEXTINPUT_TYPE_TEXT));
+                    // Android: inputType explícito (2 = TYPE_CLASS_NUMBER)
+                    // — sobrepõe-se ao type genérico no Android.
+                    SDL_SetNumberProperty(
+                        props, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
+                        wantNum ? 0x00001202 : 0x00000001); // number|decimal
+                    SDL_StartTextInputWithProperties(win, props);
+                    SDL_DestroyProperties(props);
+                }
                 else if (!io.WantTextInput && SDL_TextInputActive(win))
+                {
                     SDL_StopTextInput(win);
+                }
             }
         }
 
@@ -416,6 +437,11 @@ void EditorFrameHook(void*)
         g_app.ui.Draw();
         ImGui::EndFrame();
         ImGui::Render();
+
+        // FASE1/P1.7: painéis redimensionados => gravar (por frame só
+        // quando mudou — m_layoutDirty; barato: um ficheiro pequeno)
+        if (g_app.ui.LayoutDirty())
+            g_app.ui.SavePanelLayout(g_app.project.rootDir);
     }
 }
 
@@ -740,6 +766,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
             g_app.editor.Select(cubeId);
         }
     }
+
+    // FASE1/P1.7: tamanhos de painel persistidos (Settings/layout.json)
+    g_app.ui.LoadPanelLayout(g_app.project.rootDir);
 
     // M7: ferramenta inicial do CLI (--tool) — depois da cena pronta
     g_app.editor.SetTool(g_startTool);

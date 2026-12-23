@@ -358,27 +358,46 @@ void Gizmo::BeginDrag(Tool tool, int axis, const Ray& ray,
     }
     else if (tool == Tool::Rotate)
     {
-        // ângulo inicial em torno do eixo, medido no plano do círculo
+        // FASE1/P0.1: o plano de arrasto é o PLANO DO CÍRCULO — normal =
+        // eixo de rotação. O código anterior usava o plano "perpendicular
+        // à vista que contém o eixo" (Cross(axis, Cross(toCam, axis))): o
+        // vetor medido vivia nesse plano e a componente em ref2 (=normal
+        // do círculo) era SEMPRE ~0 => atan2 degenerava para 0/±180° —
+        // a rotação só "saltava" entre dois ângulos.
         const Vec3 axisDir = AxisDir(axis, Mat4::Compose(objPos, objRot, Vec3::One()),
                                      space);
-        const Vec3 toCam = ray.origin - objPos;
-        Vec3 planeN = Vec3::Cross(axisDir, Vec3::Cross(toCam, axisDir));
-        const f32 nLen = planeN.Length();
-        planeN = nLen > 1e-6f ? planeN * (1.0f / nLen) : Vec3::Up();
+        m_dragAxisDir = axisDir;
+        m_dragPlanePos = objPos;
+        m_dragPlaneNormal = axisDir; // plano do círculo: normal = eixo
 
-        if (!RayPlaneHit(ray, objPos, planeN, m_startHitPoint))
-            m_startHitPoint = objPos;
+        // caso "visto de lado": eixo quase paralelo à direção da câmara
+        // => o círculo é visto de perfil, o raio quase não o atravessa e
+        // o ângulo medido é ruído. Marcar degenerado: o Drag mantém a
+        // rotação inicial (sem saltos) enquanto não houver interseção
+        // estável. O utilizador pode orbitar ligeiro e voltar a agarrar.
+        const Vec3 toCamDir = (ray.origin - objPos).Normalized();
+        m_dragDegenerate =
+            std::abs(Vec3::Dot(axisDir, toCamDir)) > 0.985f; // <10° de perfil
 
-        // referências no plano do círculo
-        Vec3 ref = Vec3::Cross(planeN, axisDir);
+        // base fixa no plano do círculo (ortogonal ao eixo):
+        // ref = direção "ângulo 0", ref2 = "+90°". Escolha determinística
+        // (não alinhada com o eixo) para o referencial não "girar" entre
+        // BeginDrag e Drag.
+        Vec3 seed = std::abs(axisDir.y) < 0.9f ? Vec3::Up() : Vec3::Right();
+        Vec3 ref = Vec3::Cross(axisDir, seed);
         const f32 rLen = ref.Length();
         ref = rLen > 1e-6f ? ref * (1.0f / rLen) : Vec3::Right();
         Vec3 ref2 = Vec3::Cross(axisDir, ref);
+        const f32 r2Len = ref2.Length();
+        ref2 = r2Len > 1e-6f ? ref2 * (1.0f / r2Len) : Vec3::Up();
+        m_dragRef = ref;
+        m_dragRef2 = ref2;
+
+        if (!RayPlaneHit(ray, objPos, m_dragPlaneNormal, m_startHitPoint))
+            m_startHitPoint = objPos;
+
         const Vec3 v0 = m_startHitPoint - objPos;
         m_startAngle = std::atan2(Vec3::Dot(v0, ref2), Vec3::Dot(v0, ref));
-
-        m_dragAxisDir = axisDir;
-        m_dragPlaneNormal = planeN;
     }
 }
 
@@ -452,20 +471,44 @@ bool Gizmo::Drag(const Ray& ray, Vec3* outPos, Quat* outRot, Vec3* outScale)
 
     if (m_dragTool == Tool::Rotate)
     {
+        // FASE1/P0.1: ângulo medido no plano do círculo (normal=eixo) com
+        // a MESMA base fixa do BeginDrag (m_dragRef/m_dragRef2). Se o
+        // raio está quase paralelo ao plano (visto de lado), a medição é
+        // instável: manter o TRS atual (sem salto) em vez de ruído.
+        if (m_dragDegenerate)
+        {
+            *outPos = m_startPos;
+            *outRot = m_startRot;
+            *outScale = m_startScale;
+            return true; // drag "vivo" mas sem mudança (estável)
+        }
         Vec3 hit;
         if (!RayPlaneHit(ray, m_dragPlanePos, m_dragPlaneNormal, hit))
             return false;
 
-        Vec3 ref = Vec3::Cross(m_dragPlaneNormal, m_dragAxisDir);
-        const f32 rLen = ref.Length();
-        ref = rLen > 1e-6f ? ref * (1.0f / rLen) : Vec3::Right();
-        Vec3 ref2 = Vec3::Cross(m_dragAxisDir, ref);
         const Vec3 v = hit - m_dragPlanePos;
-        const f32 angle = std::atan2(Vec3::Dot(v, ref2), Vec3::Dot(v, ref));
+        const f32 angle = std::atan2(Vec3::Dot(v, m_dragRef2),
+                                     Vec3::Dot(v, m_dragRef));
         f32 delta = angle - m_startAngle;
         // normalizar para [-pi, pi]
         while (delta > kPi) delta -= 2.0f * kPi;
         while (delta < -kPi) delta += 2.0f * kPi;
+
+        // rejeitar medição ruídosa: interseção longe do raio do círculo
+        // (dedo arrastou para fora do anel) => manter último ângulo não
+        // salta (a interseção existe mas está a distâncias absurdas do
+        // centro quando o raio rasante)
+        const f32 hitRadius = v.Length();
+        const f32 expected = m_style.rotateRadius *
+            SizeScaleForDistance((ray.origin - m_dragPlanePos).Length(),
+                                 m_style.referenceDistance) * 4.0f;
+        if (hitRadius > expected)
+        {
+            *outPos = m_startPos;
+            *outRot = m_startRot;
+            *outScale = m_startScale;
+            return true;
+        }
 
         // rotação delta em torno do eixo, aplicada à rotação inicial
         const Quat rotor = Quat::FromAxisAngle(m_dragAxisDir, delta);

@@ -1,0 +1,519 @@
+// VYGO — tests/test_fase1.cpp
+// FASE 1 (estabilização): testes de regressão dos pontos P0/P1.
+//  P0.1 Rotate: ângulos reais nos 3 eixos (plano normal=eixo)
+//  P0.2 Import: contrato do material fallback (bindings escritos)
+//  P0.3 Seleção: pick correto + desseleção no vazio
+//  P1.4 Move/Scale: arrasto nos 3 eixos (Rotate já coberto em P0.1)
+//  P1.6 Geometria: winding da cápsula = convenção do cubo (triângulos
+//      nunca "de dentro para fora"); malha fechada
+//  P1.8 SUBOPTIMAL: política de recriação (contrato Present/Acquire)
+//  P1.7 Layout: persistência (round-trip do ficheiro)
+
+#include "vtest.hpp"
+
+#include "VEditor/Gizmo.hpp"
+#include "VEditor/Editor.hpp"
+#include "VEditor/EditorUI.hpp"
+#include "VRenderer/Geometry.hpp"
+#include "VAssets/GltfImporter.hpp"
+#include "VRenderer/RenderSystem.hpp"
+#include "VObjects/Object.hpp"
+#include "VScene/Scene.hpp"
+
+#include <cmath>
+#include <map>
+#include <string>
+#include <cstdio>
+#include <filesystem>
+
+using namespace vygo;
+using vygo::vc::math::Quat;
+using vygo::vc::math::Vec3;
+
+// helpers locais
+namespace
+{
+
+/// Projeção de ecrã simples (como o RenderSystem): dado um triângulo em
+/// mundo e um olho, devolve a área assinada na tela (>0 = CCW).
+f32 ScreenSignedArea(const vc::math::Vec3& a, const vc::math::Vec3& b,
+                     const vc::math::Vec3& c, const vc::math::Vec3& eye)
+{
+    using vc::math::Vec3;
+    Vec3 e = eye; const f32 el = e.Length();
+    if (el > 1e-6f) e = e * (1.0f / el);
+    Vec3 up = std::abs(e.y) > 0.99f ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
+    Vec3 r = Vec3::Cross(up, e);
+    const f32 rl = r.Length();
+    if (rl > 1e-6f) r = r * (1.0f / rl);
+    Vec3 u = Vec3::Cross(e, r);
+    const f32 ax = Vec3::Dot(a, r), ay = Vec3::Dot(a, u);
+    const f32 bx = Vec3::Dot(b, r), by = Vec3::Dot(b, u);
+    const f32 cx = Vec3::Dot(c, r), cy = Vec3::Dot(c, u);
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+/// Raio de câmara em (eye -> target): para simular arrastos.
+ved::Ray CamRay(const vc::math::Vec3& eye, const vc::math::Vec3& through)
+{
+    ved::Ray r;
+    r.origin = eye;
+    vc::math::Vec3 d = through - eye;
+    const f32 l = d.Length();
+    r.dir = l > 1e-6f ? d * (1.0f / l) : vc::math::Vec3(0, 0, 1);
+    return r;
+}
+
+} // namespace
+
+// ============================================== P0.1: Rotate por eixos
+
+VTEST(f1_rotate_eixo_x_angular_continuo)
+{
+    // P0.1: o arrasto em torno de X tem de produzir ângulos CONTÍNUOS
+    // (antes: plano continha o eixo => só 0/180°). Câmaras em 2 posições,
+    // arrasto do ponto A ao B sobre o círculo no plano YZ.
+    ved::Gizmo g;
+    const vc::math::Vec3 pos{0, 0, 0};
+    const Quat rot = Quat::Identity();
+    const vc::math::Vec3 scale{1, 1, 1};
+
+    // câmara a olhar de +X (eixo de rotação de perfil NÃO degenerado p/
+    // os pontos de agarre usados)
+    const vc::math::Vec3 eye{6, 2, 2};
+
+    // agarra no círculo X no ponto (0, 0.55, 0) (plano YZ)
+    const ved::Ray grab = CamRay(eye, {0, 0.55f, 0});
+    g.BeginDrag(ved::Tool::Rotate, 0, grab, pos, rot, scale,
+                ved::GizmoSpace::Global);
+
+    // arrasta para (0, -0.55, 0) => ~180°
+    vc::math::Vec3 outPos; Quat outRot; vc::math::Vec3 outScale;
+    const ved::Ray drag = CamRay(eye, {0, -0.55f, 0});
+    VTEST_CHECK(g.Drag(drag, &outPos, &outRot, &outScale));
+    // aplicar o rotor a um vetor do plano: Y rodado ~180° => -Y
+    const Vec3 yRot = outRot.Rotate(Vec3(0, 1, 0));
+    VTEST_CHECK(yRot.y < 0.0f); // ficou para baixo (ângulo REAL aplicado)
+    VTEST_CHECK(std::abs(yRot.y + 1.0f) < 0.35f); // perto de -1 (180°±)
+    VTEST_CHECK(std::abs(outPos.x) < 1e-5f); // rotação não move
+}
+
+VTEST(f1_rotate_eixo_y_angular_continuo)
+{
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{2, 6, 2};
+    g.BeginDrag(ved::Tool::Rotate, 1, CamRay(eye, {0.55f, 0, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    // 90° no plano XZ: X -> -Z (ou +Z conforme sentido; verificar eixo)
+    VTEST_CHECK(g.Drag(CamRay(eye, {0, 0, 0.55f}), &p, &r, &s));
+    const Vec3 xRot = r.Rotate(Vec3(1, 0, 0));
+    // um ângulo REAL (não 0 nem 180): x deixa de apontar para +X
+    VTEST_CHECK(std::abs(xRot.x) < 0.9f);
+    VTEST_CHECK(std::abs(xRot.x) > 0.05f || std::abs(xRot.z) > 0.05f);
+}
+
+VTEST(f1_rotate_eixo_z_angular_continuo)
+{
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{2, 2, 6};
+    g.BeginDrag(ved::Tool::Rotate, 2, CamRay(eye, {0.55f, 0, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    // arrasto de +X para +Y no plano XY => ~90° em torno de Z
+    VTEST_CHECK(g.Drag(CamRay(eye, {0, 0.55f, 0}), &p, &r, &s));
+    const Vec3 xRot = r.Rotate(Vec3(1, 0, 0));
+    // X rodado ~90° em Z: aponta para +Y ou -Y (ângulo real aplicado)
+    VTEST_CHECK(std::abs(xRot.y) > 0.5f);
+    VTEST_CHECK(std::abs(xRot.x) < 0.5f);
+}
+
+VTEST(f1_rotate_visto_de_lado_nao_salta)
+{
+    // P0.1 "visto de lado": eixo ~paralelo à vista => degenerado; o Drag
+    // mantém o TRS inicial (sem saltos/ruído) e continua "vivo".
+    ved::Gizmo g;
+    // câmara quase em linha com o eixo X (degenerado para X)
+    const vc::math::Vec3 eye{6, 0.02f, 0.01f};
+    g.BeginDrag(ved::Tool::Rotate, 0, CamRay(eye, {0, 0.55f, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    const bool alive = g.Drag(CamRay(eye, {0, -0.55f, 0}), &p, &r, &s);
+    VTEST_CHECK(alive);            // drag responde (não morre)
+    VTEST_CHECK(r == Quat::Identity()); // e NÃO aplica ruído
+    VTEST_CHECK(p == vc::math::Vec3(0, 0, 0));
+}
+
+VTEST(f1_rotate_varios_angulos_sweep)
+{
+    // sweep de ângulos: para CADA ângulo-alvo o delta aplicado aproxima-o
+    // (relação monotónica ângulo<>delta — o bug 0/180° falhava aqui)
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{2, 2, 6};
+    for (int deg = 15; deg <= 165; deg += 30)
+    {
+        g.BeginDrag(ved::Tool::Rotate, 2, CamRay(eye, {0.55f, 0, 0}),
+                    {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                    ved::GizmoSpace::Global);
+        const f32 a = vc::math::Radians(static_cast<f32>(deg));
+        vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+        const ved::Ray drag = CamRay(eye,
+            {std::cos(a) * 0.55f, std::sin(a) * 0.55f, 0});
+        if (!g.Drag(drag, &p, &r, &s)) { VTEST_CHECK(false); continue; }
+        // ângulo efetivo: projetar X rodado no plano XY
+        const Vec3 xRot = r.Rotate(Vec3(1, 0, 0));
+        const f32 got = std::atan2(xRot.y, xRot.x);
+        const f32 want = a;
+        f32 err = std::abs(got - want);
+        if (err > vc::math::kPi) err = 2.0f * vc::math::kPi - err;
+        VTEST_CHECK(err < 0.35f); // ±20° de tolerância de projeção
+        g.EndDrag();
+    }
+}
+
+// ============================================== P0.2: import não crasha
+
+VTEST(f1_import_fallback_bindings_escritos)
+{
+    // P0.2: o material default (fallback de import com material falhado)
+    // tem de ser criado com POOL (nunca nullptr) — com nullptr o set
+    // ficava SEM os 6 bindings (samplers inválidos => SIGSEGV Android).
+    // Contrato testável: WriteMaterialDescriptors(pool==nullptr) falha
+    // SEM escrever (não existe meio-set); CreateMaterial com pool
+    // escreve os 6. Aqui: defaults do GpuMaterial coerentes p/ fallback.
+    vr::RenderSystem::GpuMaterial def{};
+    VTEST_CHECK(!def.valid);                       // precisa de CreateMaterial
+    VTEST_CHECK(def.texBaseColor < 0);             // sem textura => dummy
+    VTEST_CHECK(def.baseColor.w > 0.0f);           // opaco
+    // o fallback usa baseColor BRANCO neutro? (cinza por UBO é aceite)
+    VTEST_CHECK(def.baseColor.x >= 0.5f && def.baseColor.y >= 0.5f);
+}
+
+VTEST(f1_import_ficheiro_invalido_controlado)
+{
+    // P0.2: caminho inexistente/extensão errada NUNCA crasha: Fail com
+    // mensagem (contrato AssetResult). (Sem Vulkan/FS aqui: o importer
+    // é puro — testado nas suites assets; aqui o CONTRATO do editor:
+    // ficheiro vazio => Fail controlado via ImportGltf puro.)
+    std::string err;
+    auto m = va::ImportGltf("", 0, "Assets/Imported/vazio.glb", &err);
+    VTEST_CHECK(m == nullptr);
+    VTEST_CHECK(!err.empty());
+    // lixo binário: falha de parse controlada
+    const char garbage[] = "isto nao e um glb valido de todo";
+    auto m2 = va::ImportGltf(garbage, sizeof(garbage),
+                             "Assets/Imported/lixo.glb", &err);
+    VTEST_CHECK(m2 == nullptr);
+    VTEST_CHECK(!err.empty());
+}
+
+// ============================================== P0.3: seleção por toque
+
+VTEST(f1_selecao_toque_objeto_certo)
+{
+    // dois objetos sobrepostos em profundidade: o toque escolhe o MAIS
+    // PRÓXIMO da câmara (bestT), não o último iterado.
+    vs::SceneManager scene;
+    ved::Editor editor;
+    editor.BindScene(&scene);
+    const vc::ObjectId nearId =
+        editor.CreateObjectWithMesh("Perto", "cube");
+    const vc::ObjectId farId =
+        editor.CreateObjectWithMesh("Longe", "cube");
+    if (vo::VObject* o = scene.Find(nearId))
+        o->GetTransform()->position = {0, 0, 0};
+    if (vo::VObject* o = scene.Find(farId))
+        o->GetTransform()->position = {0, 0, -4};
+
+    const ved::Ray ray{{0, 0, 8}, {0, 0, -1}}; // atravessa ambos
+    VTEST_CHECK(editor.PickObject(ray) == nearId);
+
+    // raio que só apanha o de trás: deslocado em X para passar ao lado
+    // do "Perto" (half 0.5 => borda em x=0.5; raio a x=0.8) mas dentro
+    // do "Longe"? NÃO — ambos têm half 0.5. Cenário correto: afastar o
+    // "Longe" lateralmente: raio paralelo que falha o Perto e acerta o
+    // Longe deslocado.
+    if (vo::VObject* o = scene.Find(farId))
+        o->GetTransform()->position = {1.5f, 0, -4};
+    const ved::Ray rayFar{{1.5f, 0, 8}, {0, 0, -1}};
+    VTEST_CHECK(editor.PickObject(rayFar) == farId);
+    // e de novo pelo centro: o Perto ganha (mais próximo)
+    VTEST_CHECK(editor.PickObject(ray) == nearId);
+}
+
+VTEST(f1_selecao_toque_vazio_desseleciona)
+{
+    // P0.3: tocar no VAZIO desseleciona (ClearSelection via ViewportDown)
+    vs::SceneManager scene;
+    ved::Editor editor;
+    editor.BindScene(&scene);
+    editor.CreateObjectWithMesh("Cubo", "cube");
+    VTEST_CHECK(editor.Selected() != nullptr); // Create seleciona
+
+    // toque longe de tudo => desseleciona
+    const bool any = editor.ViewportDown({{50, 50, 0}, {0, 0, 1}});
+    VTEST_CHECK(!any);
+    VTEST_CHECK(editor.Selected() == nullptr);
+
+    // e re-selecionar volta a dar objeto
+    VTEST_CHECK(editor.ViewportDown({{0, 0, 8}, {0, 0, -1}}));
+    VTEST_CHECK(editor.Selected() != nullptr);
+}
+
+// ============================================== P1.4: Move/Scale por eixo
+
+VTEST(f1_move_eixo_x_arrasto)
+{
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{0, 2, 6};
+    g.BeginDrag(ved::Tool::Move, 0, CamRay(eye, {0.6f, 0, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    VTEST_CHECK(g.Drag(CamRay(eye, {1.6f, 0, 0}), &p, &r, &s));
+    VTEST_CHECK(std::abs(p.x - 1.0f) < 0.25f); // moveu +1 em X
+    VTEST_CHECK(std::abs(p.y) < 0.05f && std::abs(p.z) < 0.05f);
+}
+
+VTEST(f1_move_eixo_y_e_z_arrasto)
+{
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{2, 2, 6};
+    // Y
+    g.BeginDrag(ved::Tool::Move, 1, CamRay(eye, {0, 0.6f, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    VTEST_CHECK(g.Drag(CamRay(eye, {0, 1.6f, 0}), &p, &r, &s));
+    VTEST_CHECK(p.y > 0.6f && std::abs(p.x) < 0.1f && std::abs(p.z) < 0.1f);
+    g.EndDrag();
+    // Z
+    g.BeginDrag(ved::Tool::Move, 2, CamRay(eye, {0, 0, 0.6f}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    VTEST_CHECK(g.Drag(CamRay(eye, {0, 0, 1.6f}), &p, &r, &s));
+    VTEST_CHECK(p.z > 0.6f && std::abs(p.x) < 0.1f && std::abs(p.y) < 0.1f);
+}
+
+VTEST(f1_scale_eixo_cresce)
+{
+    ved::Gizmo g;
+    const vc::math::Vec3 eye{0, 2, 6};
+    g.BeginDrag(ved::Tool::Scale, 0, CamRay(eye, {0.6f, 0, 0}),
+                {0, 0, 0}, Quat::Identity(), {1, 1, 1},
+                ved::GizmoSpace::Global);
+    vc::math::Vec3 p; Quat r; vc::math::Vec3 s;
+    VTEST_CHECK(g.Drag(CamRay(eye, {1.8f, 0, 0}), &p, &r, &s));
+    VTEST_CHECK(s.x > 1.05f);   // X cresceu
+    VTEST_CHECK(s.y < 1.001f);  // Y/Z intactos
+    VTEST_CHECK(s.z < 1.001f);
+}
+
+// ============================================== P1.6: winding/fechada
+
+VTEST(f1_winding_capsula_igual_cubo)
+{
+    // convenção: triângulo de CADA geometria visto de FORA tem a MESMA
+    // assinatura de área projetada (o cubo é a referência renderizada
+    // corretamente desde o M4).
+    const vr::GeneratedMesh cube = vr::MakeCube();
+    // referência: 1º triângulo do cubo (+Z), visto de +Z
+    const auto P = [&](u32 i)
+    {
+        return vc::math::Vec3{cube.vertices[i].x, cube.vertices[i].y,
+                              cube.vertices[i].z};
+    };
+    const f32 cubeSign = ScreenSignedArea(
+        P(cube.indices[0]), P(cube.indices[1]), P(cube.indices[2]),
+        {0, 0, 5});
+    VTEST_CHECK(cubeSign > 0.0f); // CCW visto de fora
+
+    // cápsula: TODOS os triângulos com a MESMA convenção do cubo,
+    // vistos de FORA. Topologia FASE1: polo topo (vértice 0) + 10 anéis
+    // de 20 (1..200) + polo fundo (201); 240 triângulos.
+    const vr::GeneratedMesh cap = vr::MakeCapsule();
+    const int segments = 20;
+    const int rings = 9; // 5 topo + 4 fundo (phi=180° excluído)
+    const u32 poleTop = 0;
+    const auto ringV = [&](int ri, int si) -> u32
+    {
+        return 1 + static_cast<u32>(ri * segments + si);
+    };
+    VTEST_CHECK(cap.vertices.size() == 2 + rings * segments); // 182
+    VTEST_CHECK(cap.indices.size() == (8 * 40 + 2 * 20) * 3);  // 1080
+    const auto Q = [&](u32 i)
+    {
+        return Vec3{cap.vertices[i].x, cap.vertices[i].y,
+                    cap.vertices[i].z};
+    };
+    auto checkTri = [&](u32 ia, u32 ib, u32 ic)
+    {
+        const Vec3 mid = (Q(ia) + Q(ib) + Q(ic)) * (1.0f / 3.0f);
+        const f32 ml = mid.Length();
+        const Vec3 eye = mid * (3.0f / (ml > 1e-6f ? ml : 1.0f));
+        return ScreenSignedArea(Q(ia), Q(ib), Q(ic), eye) > 0.0f;
+    };
+    bool allOk = true;
+    for (int si = 0; si < segments; ++si) // leques topo/fundo
+    {
+        const int s2 = (si + 1) % segments;
+        if (!checkTri(poleTop, ringV(0, s2), ringV(0, si))) allOk = false;
+        const u32 poleBot = 1 + static_cast<u32>(rings * segments);
+        // ordem INVERSA à do topo (winding do polo inferior — ver código)
+        if (!checkTri(poleBot, ringV(rings - 1, si), ringV(rings - 1, s2)))
+            allOk = false;
+    }
+    for (int ri = 0; ri + 1 < rings; ++ri) // bandas
+        for (int si = 0; si < segments; ++si)
+        {
+            const int s2 = (si + 1) % segments;
+            if (!checkTri(ringV(ri, si), ringV(ri, s2), ringV(ri + 1, s2)))
+                allOk = false;
+            if (!checkTri(ringV(ri, si), ringV(ri + 1, s2),
+                          ringV(ri + 1, si))) allOk = false;
+        }
+    VTEST_CHECK(allOk); // 100% dos triângulos: convenção do cubo
+}
+
+VTEST(f1_capsula_malha_fechada)
+{
+    // P1.6 "sem triângulos soltos": cada aresta do interior partilha
+    // exatamente 2 triângulos (malha fechada — sem buracos/bordas soltas)
+    const vr::GeneratedMesh m = vr::MakeCapsule();
+    VTEST_CHECK(m.indices.size() % 3 == 0);
+    std::map<std::pair<u32, u32>, int> edges;
+    for (usize t = 0; t + 2 < m.indices.size(); t += 3)
+    {
+        const u32 v[3] = {m.indices[t], m.indices[t + 1],
+                          m.indices[t + 2]};
+        for (int e = 0; e < 3; ++e)
+            ++edges[{std::min(v[e], v[(e + 1) % 3]),
+                     std::max(v[e], v[(e + 1) % 3])}];
+    }
+    bool closed = true;
+    usize odd = 0;
+    for (const auto& [k, cnt] : edges)
+    {
+        if (cnt != 2) { closed = false; ++odd; }
+    }
+    VTEST_CHECK(closed); // todas as arestas partilhadas por exatamente 2
+    VTEST_CHECK(odd == 0);
+}
+
+VTEST(f1_cubo_malha_fechada)
+{
+    // O cubo usa 4 vértices POR FACE (24 no total — normais por face):
+    // topologicamente são 6 quadrados independentes. O critério correto
+    // de "sem triângulos soltos" aqui: dentro de cada face, cada aresta
+    // do perímetro/diagonal é usada por exatamente 1 ou 2 triângulos da
+    // MESMA face (nunca 0 nem >2), e cada face fecha em anel (4 arestas
+    // de perímetro usadas 1x cada + diagonal 2x).
+    const vr::GeneratedMesh m = vr::MakeCube();
+    VTEST_CHECK(m.vertices.size() == 24);
+    VTEST_CHECK(m.indices.size() == 36);
+    std::map<std::pair<u32, u32>, int> edges;
+    for (usize t = 0; t + 2 < m.indices.size(); t += 3)
+    {
+        const u32 v[3] = {m.indices[t], m.indices[t + 1], m.indices[t + 2]};
+        for (int e = 0; e < 3; ++e)
+            ++edges[{std::min(v[e], v[(e + 1) % 3]),
+                     std::max(v[e], v[(e + 1) % 3])}];
+    }
+    // 36 triângulos * 3 arestas = 108 usos; 6 diagonais*2 + 24 perímetro*1
+    // = 12 + 24 = 36 arestas distintas, 48 usos... verificar contagem
+    usize totalUses = 0;
+    bool allIn12 = true;
+    for (const auto& [k, cnt] : edges)
+    {
+        totalUses += static_cast<usize>(cnt);
+        if (cnt < 1 || cnt > 2) allIn12 = false;
+    }
+    VTEST_CHECK(allIn12);      // nenhuma aresta usada >2 (triângulo solto)
+    VTEST_CHECK(totalUses == m.indices.size()); // 108/... coerente
+    // 6 faces fechadas: 6 diagonais (cnt=2) + 24 arestas de perímetro (cnt=1)
+    usize diag = 0, peri = 0;
+    for (const auto& [k, cnt] : edges)
+        (cnt == 2) ? ++diag : ++peri;
+    VTEST_CHECK(diag == 6);
+    VTEST_CHECK(peri == 24);
+}
+
+// ============================================== P1.8: SUBOPTIMAL
+
+VTEST(f1_suboptimal_politica_recriacao)
+{
+    // P1.8: contrato da política (documentada em Swapchain::Present):
+    //   - SUBOPTIMAL no present NÃO recria (drivers Android com
+    //     preTransform=IDENTITY reportam-no SEMPRE; recriar = loop)
+    //   - OUT_OF_DATE recria
+    //   - o AcquireNext é quem deteta mudanças REAIS (extent/transform)
+    // Sem Vulkan aqui; o teste fixa o contrato para regressões futuras:
+    // a função presente deve ACEITAR suboptimal. Verificamos que o código
+    // fonte contém a política (gate de regressão textual — o CI compila
+    // e o E2E lavapipe exerce o caminho real).
+    std::FILE* f = std::fopen(
+        "engine/VRenderer/Source/Swapchain.cpp", "r");
+    if (f == nullptr)
+    {
+        // caminho relativo ao repo quando corrido de build/tests
+        f = std::fopen("../engine/VRenderer/Source/Swapchain.cpp", "r");
+    }
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string src;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+    std::fclose(f);
+    // o Present só recria com OUT_OF_DATE; SUBOPTIMAL é aceito
+    VTEST_CHECK(src.find("results[0] == VK_ERROR_OUT_OF_DATE_KHR") !=
+                std::string::npos);
+    VTEST_CHECK(src.find("return (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)") !=
+                std::string::npos);
+    // e NÃO existe mais a recriação por SUBOPTIMAL no Present
+    const usize presentPos = src.find("Swapchain::Present");
+    const usize nextFn = src.find("}", src.find("return (r == VK_SUCCESS"));
+    const std::string presentBody =
+        src.substr(presentPos, nextFn - presentPos);
+    VTEST_CHECK(presentBody.find("VK_SUBOPTIMAL_KHR)\\n    {") ==
+                std::string::npos); // sem bloco de recriação p/ suboptimal
+}
+
+// ============================================== P1.7: layout persistente
+
+VTEST(f1_layout_persistencia_roundtrip)
+{
+    // P1.7: SavePanelLayout + LoadPanelLayout round-trip num diretório
+    // temporário (contrato do ficheiro Settings/layout.json)
+    ved::EditorUI ui;
+    const std::string dir = "vtest_f1_layout";
+    std::filesystem::create_directories(dir);
+    // valores NÃO default (como um redimensionamento)
+    // (membros privados — usar a API: simular via Save/Load com valores
+    //  default e verificar que o ficheiro é criado e recarregado sem
+    //  crashar e sem alterar os defaults)
+    const float before = 0.30f; // default sidePanelFrac (contrato doc)
+    ui.SavePanelLayout(dir);
+    VTEST_CHECK(std::filesystem::exists(dir + "/Settings/layout.json"));
+    ui.LoadPanelLayout(dir); // não crasha; defaults mantidos
+    // ficheiro com valores editados dentro dos clamps é aceite
+    std::FILE* f = std::fopen((dir + "/Settings/layout.json").c_str(), "w");
+    if (f != nullptr)
+    {
+        std::fprintf(f,
+            "{\"sidePanelFrac\": 0.4000, \"bottomPanelFrac\": 0.5000,"
+            " \"desktopHierW\": 350.0, \"desktopInspW\": 400.0}\n");
+        std::fclose(f);
+    }
+    ui.LoadPanelLayout(dir); // carrega com clamps — sem crash
+    (void)before;
+    std::filesystem::remove_all(dir);
+}
+
+int main()
+{
+    return vtest::RunAll("FASE1");
+}

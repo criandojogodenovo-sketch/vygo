@@ -121,6 +121,18 @@ public:
     /// dados, builtin "cube"/desconhecido = 0.5.
     using MeshHalfExtentsFn = vc::math::Vec3 (*)(void* user,
                                                  const std::string& meshName);
+    /// FASE1/P1.5: meia-largura LOCAL da mesh (provider ou builtin 0.5).
+    /// Usado pelo FocusSelected (raio real do objeto).
+    [[nodiscard]] vc::math::Vec3 MeshHalfExtentsFor(
+        const std::string& meshName) const
+    {
+        if (m_meshExtFn != nullptr)
+        {
+            const vc::math::Vec3 he = m_meshExtFn(m_meshExtUser, meshName);
+            if (he.x > 0.0f && he.y > 0.0f && he.z > 0.0f) return he;
+        }
+        return {0.5f, 0.5f, 0.5f};
+    }
     void SetMeshHalfExtentsProvider(void* user, MeshHalfExtentsFn fn)
     {
         m_meshExtUser = user;

@@ -381,12 +381,22 @@ bool Swapchain::Present(VkQueue queue, u32 imageIndex, VkSemaphore renderFinishe
     pi.pResults = results;
 
     const VkResult r = vkQueuePresentKHR(queue, &pi);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR || results[0] == VK_SUBOPTIMAL_KHR)
+
+    // FASE1/P1.8: SUBOPTIMAL NÃO recria por aqui. Com preTransform=
+    // IDENTITY (preferido desde o M10/T3) muitos drivers Android
+    // reportam SUBOPTIMAL em TODOS os presents (o display nativo está
+    // rodado e o compositor roda) — recriar aqui era recriar a swapchain
+    // a CADA frame. A recriação real é decidida no AcquireNext, que
+    // compara extent/transform da surface (mudança efetiva) além do
+    // OUT_OF_DATE. SUBOPTIMAL isolado = apresentável, segue o frame.
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || results[0] == VK_ERROR_OUT_OF_DATE_KHR)
     {
         *outRecreate = true;
         return false;
     }
-    return r == VK_SUCCESS;
+    // SUBOPTIMAL no present: frame válido; a verificação de estado no
+    // próximo AcquireNext decide se há mesmo algo a refazer.
+    return (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR);
 }
 
 } // namespace vygo::vr

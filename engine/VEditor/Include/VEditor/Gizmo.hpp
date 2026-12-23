@@ -153,6 +153,12 @@ private:
     f32   m_dragStartT = 0.0f;       // parâmetro no eixo no início
     vc::math::Vec3 m_startHitPoint;  // hit no início (rotate/planos/uniforme)
     f32   m_startAngle = 0.0f;       // ângulo inicial no círculo (rotate)
+    // FASE1/P0.1: base fixa do plano de rotação — referência (ref) e
+    // ortogonal (ref2) calculadas UMA VEZ no BeginDrag e reutilizadas no
+    // Drag (o ângulo é medido na MESMA base em ambos, sem desvio).
+    vc::math::Vec3 m_dragRef;        // 1ª direção de referência (ângulo 0)
+    vc::math::Vec3 m_dragRef2;       // 2ª direção (ângulo +90°)
+    bool  m_dragDegenerate = false;  // eixo ∥ vista: ângulo indisponível
 };
 
 } // namespace vygo::ved

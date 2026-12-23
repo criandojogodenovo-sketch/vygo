@@ -135,8 +135,10 @@ VTEST(m10_cena_inicial_minima)
 VTEST(m10_capsule_geometria_valida)
 {
     const vr::GeneratedMesh m = vr::MakeCapsule();
-    VTEST_CHECK(m.vertices.size() > 100);  // 14 anéis x 20 segmentos
-    VTEST_CHECK(m.indices.size() >= 6 * 12 * 20); // 12 faixas x 20 quads
+    VTEST_CHECK(m.vertices.size() == 182); // 9 anéis x 20 + 2 polos
+    // FASE1/P1.6: topologia com pólos de 1 vértice — 9 bandas (20 quads
+    // cada) + 2 leques (20 tris) = 9*120 + 120 = 1200 índices exatos
+    VTEST_CHECK(m.indices.size() == 1080); // 8 bandas + 2 leques
     // dimensões: raio 0.25, altura total 1 (y ∈ [-0.5, 0.5])
     f32 mnY = 1e9f, mxY = -1e9f, mnR = 1e9f, mxR = -1e9f;
     for (const auto& v : m.vertices)

@@ -1615,6 +1615,10 @@ bool RenderSystem::WriteMaterialDescriptors(GpuMaterial& m, const TexturePool* p
 
     // amostra as views dos slots presentes (ou view dummy da textura 0)
     const GpuTexture& dummy = pool->Get(0);
+    // FASE1/P0.2: pool SEM dummy (index 0 vazio) => não escrever um set
+    // com views VK_NULL_HANDLE (crash no driver). Falhar controladamente:
+    // o material fica inválido para o draw e o fallback decide.
+    if (dummy.view == VK_NULL_HANDLE) return false;
     const GpuTexture& tBase = (m.texBaseColor >= 0) ? pool->Get(m.texBaseColor) : dummy;
     const GpuTexture& tNorm = (m.texNormal >= 0) ? pool->Get(m.texNormal) : dummy;
     const GpuTexture& tMR    = (m.texMetalRough >= 0) ? pool->Get(m.texMetalRough) : dummy;
@@ -1743,12 +1747,22 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
 {
     if (m_pbrPipeline == VK_NULL_HANDLE || textures == nullptr) return;
 
-    // T1: fallback — se o material do item falhou (id<0/inválido),
-    // desenhar com o material DEFAULT (cinza fosco, sem texturas):
-    // o mesh PNUT deixa de ser lixo/nothing e continua visível.
+    // T1/FASE1-P0.2: fallback — se o material do item falhou (id<0/
+    // inválido), desenhar com o material DEFAULT (cinza fosco). CRÍTICO:
+    // o default é criado com o POOL DO FRAME (nunca nullptr). Com nullptr
+    // o WriteMaterialDescriptors não escrevia os 6 bindings => descriptor
+    // set incompleto => samplers inválidos => crash no driver Android
+    // (era a causa do "import GLB fecha a app": material falhava no
+    // rebind e o primeiro draw do fallback matava o processo).
     if (m_defaultMaterialId < 0)
-        m_defaultMaterialId = CreateMaterial(GpuMaterial{}, nullptr,
+        m_defaultMaterialId = CreateMaterial(GpuMaterial{}, textures,
                                              "default-fallback");
+    // segurança extra: se o default existir mas os descriptors não forem
+    // escritos (ex.: criado noutra altura sem pool), re-escrever com o
+    // pool atual (dummy 1x1 branco nos slots sem textura).
+    else if (m_defaultMaterialId < static_cast<int>(m_materials.size()) &&
+             m_materials[m_defaultMaterialId].valid)
+        RebindMaterial(m_defaultMaterialId, textures);
     const int fallbackMat = m_defaultMaterialId; // pode continuar -1
     // (se nem o default pôde ser criado, os itens sem material são
     //  saltados — nunca desenhados com pipeline errado)
