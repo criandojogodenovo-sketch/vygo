@@ -551,8 +551,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     // modelo (MeshData::bounds), builtin ficam a ±0.5. O provider evita
     // acoplar o VEditor ao VAssets.
     g_app.editor.SetMeshHalfExtentsProvider(
-        &g_app.assets, [](void* user, const std::string& meshName) -> Vec3
-        {
+        &g_app.assets, [](void* user, const std::string& meshName)
+                        -> vc::math::Vec3
+    {
             const auto* am = static_cast<va::AssetManager*>(user);
             const va::AssetHandle h = am->Find(meshName);
             if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
