@@ -673,21 +673,22 @@ VTEST(async_loader_cancela_e_fica_consistente)
 
 int main()
 {
-    // line-buffered: output sobrevive a crashes (CI vê onde parou)
-    setvbuf(stdout, nullptr, _IOLBF, 0);
-#if defined(_MSC_VER)
-    // DIAG FASE1/F2 (crash 0xc0000409): o UCRT trata _IOLBF como buffer
-    // total quando o stdout é um pipe => o fastfail mata o processo SEM
-    // flush e todo o output se perdia — por isso parecia "crash no
-    // arranque, antes de qualquer teste" (a hipótese anterior não tinha
-    // evidência: o run b405c4f mostrou 1,03s de execução real). Sem
-    // buffer, a última linha impressa marca o sítio exacto do crash.
+    // FASE1/F2 FIX — causa-raiz do crash 0xC0000409 (Windows/MSVC):
+    // a linha antiga era setvbuf(stdout, nullptr, _IOLBF, 0) (commit
+    // 600226b, "output line-buffered"). No UCRT, _IOLBF/_IOFBF com buffer
+    // NULL exige size >= 2; size=0 é PARÂMETRO INVÁLIDO => em Release o
+    // UCRT chama _invoke_watson => __fastfail(FAST_FAIL_FATAL_APP_EXIT=5)
+    // => exit 0xC0000409 na 1ª linha do main, antes de qualquer output —
+    // daí "crash no arranque sem output", atribuído erradamente ao
+    // CRT-init/Vulkan WARP. Evidência (dump WER + /MAP, run 51305394589,
+    // job Windows do PR #3): cadeia viva main+0x25 (retorno da 1ª setvbuf)
+    // -> setvbuf+0xCC (retorno da chamada de parâmetro-inválido 0x61C17,
+    // que grava EINVAL=0x16) -> _invoke_watson -> IsProcessorFeature
+    // Present(PF_FASTFAIL_AVAILABLE=0x17) -> int 29h com ecx=5. O glibc
+    // aceita a chamada antiga, por isso o Linux/ASan nunca crashou.
+    // _IONBF ignora size (válido no UCRT e no glibc) e cumpre MELHOR o
+    // objectivo original: output sobrevive a crashes (sem buffer, nada
+    // fica retido quando um fail-fast mata o processo).
     setvbuf(stdout, nullptr, _IONBF, 0);
-    std::printf("[diag] main: entrada (sem esta linha = crash nos estaticos/CRT-init)\n");
-    const int rc = vtest::RunAll("Assets");
-    std::printf("[diag] RunAll terminou rc=%d (crash a seguir = teardown dos estaticos)\n", rc);
-    return rc;
-#else
     return vtest::RunAll("Assets");
-#endif
 }
