@@ -293,6 +293,11 @@ int Runtime::Run()
 
         // 2. ciclo de vida (Android: pausa quando invisível)
         const vp::AppLifecycle lc = m_platform->Lifecycle();
+        // ETAPA 2 (autosave): WILL_ENTER_BACKGROUND => gravar AGORA,
+        // antes de o SO suspender o processo (pode ser o último CPU
+        // que a app recebe antes de ser morta pelo Android)
+        if (m_platform->ConsumeEnteringBackground())
+            NotifyGoingToBackground();
         if (lc == vp::AppLifecycle::Stopped || lc == vp::AppLifecycle::Terminated)
             running = false;
 
@@ -323,8 +328,17 @@ int Runtime::Run()
     }
 
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 22),
-                   "ciclo principal terminado", {}, std::to_string(frame) + " frames");
-    return 0;
+                   "ciclo principal terminado", {}, std::to_string(frame) + " frames");    return 0;
+}
+
+// ETAPA 2 (autosave): o bridge Android (onPause da Activity) ou o
+// evento WILL_ENTER_BACKGROUND do SDL chamam isto — o hook do editor
+// grava a cena antes de o processo poder ser morto. Idempotente por
+// evento (chamar a mais só repete o save, que é atómico).
+void Runtime::NotifyGoingToBackground()
+{
+    if (m_backgroundHook != nullptr)
+        m_backgroundHook(m_backgroundHookUser);
 }
 
 void Runtime::Shutdown()

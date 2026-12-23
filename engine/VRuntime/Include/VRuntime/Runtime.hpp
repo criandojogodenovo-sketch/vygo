@@ -101,6 +101,20 @@ public:
         m_editorHook = fn;
     }
 
+    /// ETAPA 2 (autosave): chamado UMA VEZ quando a app vai para
+    /// background (WILL_ENTER_BACKGROUND / Android onPause) — antes de
+    /// o SO poder matar o processo. O editor grava a cena aqui.
+    void SetBackgroundHook(void* user, void (*fn)(void*))
+    {
+        m_backgroundHookUser = user;
+        m_backgroundHook = fn;
+    }
+
+    /// ETAPA 2 (autosave): dispara o hook de background AGORA (chamado
+    /// também pelo bridge Android quando o onPause chega pela Activity
+    /// antes do evento SDL). Seguro chamar mais do que uma vez.
+    void NotifyGoingToBackground();
+
     // ---- MARCO 6: arbitragem de input ----
     /// O editor chama isto (do hook) para suprimir a câmara neste frame:
     /// true quando a UI captura o input ou um drag de gizmo está ativo.
@@ -147,6 +161,8 @@ private:
     // hook do editor: chamado por frame no ciclo principal
     void* m_editorHookUser = nullptr;
     void (*m_editorHook)(void*) = nullptr;
+    void* m_backgroundHookUser = nullptr;    // ETAPA 2: autosave
+    void (*m_backgroundHook)(void*) = nullptr; // ETAPA 2: autosave
 
     // M6: câmara suprimida neste frame (UI/drag ativo)
     bool m_cameraSuppressed = false;

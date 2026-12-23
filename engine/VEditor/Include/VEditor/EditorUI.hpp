@@ -20,6 +20,8 @@ namespace vygo::vd { class DiagnosticsHub; }
 namespace vygo::ved
 {
 
+class EditorCommands; // ETAPA 1: a UI ImGui consome a camada de comandos
+
 /// Inicializa o contexto ImGui + tema VYGO (uma vez por processo).
 void EditorUI_InitTheme();
 
@@ -67,6 +69,11 @@ public:
         m_editor = editor;
         m_scene = scene;
     }
+
+    /// ETAPA 1: liga a camada de comandos partilhada. Os botões
+    /// Desfazer/Refazer (e o estado "por guardar") passam por AQUI —
+    /// mesma política do Android (JNI). nullptr = comportamento antigo.
+    void BindCommands(EditorCommands* commands) { m_commands = commands; }
 
     /// Liga o gestor de assets (M4): painel de assets + import + materiais.
     void BindAssets(va::AssetManager* assets, vr::SceneRenderer* renderer)
@@ -171,6 +178,7 @@ private:
 
     Editor* m_editor = nullptr;
     vs::SceneManager* m_scene = nullptr;
+    EditorCommands* m_commands = nullptr; // ETAPA 1: undo/redo/save via comandos
     va::AssetManager* m_assets = nullptr;
     vr::SceneRenderer* m_sceneRenderer = nullptr;
     vd::DiagnosticsHub* m_diag = nullptr; // consola (5A.6)

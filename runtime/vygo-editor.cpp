@@ -6,6 +6,7 @@
 #include "VRuntime/Runtime.hpp"
 #include "VPlatform/PlatformAndroid.hpp"
 #include "VEditor/Editor.hpp"
+#include "VEditor/EditorCommands.hpp" // ETAPA 1: camada de comandos partilhada
 #include "VEditor/EditorUI.hpp"
 #include "VEditor/SceneSerializer.hpp"
 #include "VEditor/ProjectManager.hpp"
@@ -47,6 +48,7 @@ struct EditorApp
 {
     vrt::Runtime*     runtime = nullptr;
     ved::Editor       editor;
+    ved::EditorCommands commands; // ETAPA 1: ações partilhadas ImGui/Android
     ved::EditorUI     ui;
     ved::ProjectDesc  project;
     va::AssetManager  assets;
@@ -57,6 +59,19 @@ struct EditorApp
 };
 
 EditorApp g_app;
+
+// ETAPA 2 (autosave): app vai para background — gravar a cena AGORA
+// (WILL_ENTER_BACKGROUND / onPause). Chamado pelo Runtime quando a
+// plataforma o reporta; em Android pode ser a última CPU antes de o
+// SO matar o processo ("a cena perdeu-se ao sair").
+void EditorBackgroundSave()
+{
+    if (!g_app.projectOpen) return;
+    if (g_app.commands.SaveScene())
+        std::printf("[VYGO] autosave: cena gravada (background)\n");
+    else
+        std::fprintf(stderr, "[VYGO] autosave: falha ao gravar cena\n");
+}
 
 // M7: ferramenta inicial (CLI --tool; evidência de gizmo nos screenshots
 // de referência do harness)
@@ -633,10 +648,14 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     }
     VYGO_STAGE("VYGO_BOOT_007 Vulkan ativo: render system pronto (swapchain ok)");
 
-    // ---- editor core + UI
+    // ---- editor core + camada de comandos (ETAPA 1) + UI
     g_app.editor.BindScene(&runtime.Scene());
+    g_app.commands.BindScene(&runtime.Scene());
+    g_app.commands.BindEditor(&g_app.editor);
+    g_app.commands.BindCamera(&runtime.EditorCamera());
     g_app.ui.Bind(&g_app.editor, &runtime.Scene());
     g_app.ui.BindCamera(&runtime.EditorCamera()); // M6: Foco/Reset
+    g_app.ui.BindCommands(&g_app.commands); // ETAPA 1: undo/redo/menu +
 #if defined(VYGO_ANDROID)
     // 5B: modo touch — gizmos 1.8x, alvos maiores, sem dependência de rato
     g_app.editor.SetTouchMode(true);
@@ -667,6 +686,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     }
     else VYGO_STAGE("projeto aberto: %s", projectDir.c_str());
     g_app.projectOpen = true;
+    // ETAPA 1: comandos conhecem o projeto aberto (SaveScene/LoadScene
+    // resolvem "Scenes/Main.vscene" pela camada de projeto, nunca fixo)
+    g_app.commands.BindProject(&g_app.project);
 
     // ---- assets (M4): gestor ligado à raiz do projeto
     g_app.assets.BindProject(projectDir, nullptr);
@@ -860,6 +882,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     // hook do frame do editor (UI + gizmos + input)
     runtime.SetEditorHook(nullptr, EditorFrameHook);
 
+    // ETAPA 2 (autosave): gravar quando a app vai para background
+    runtime.SetBackgroundHook(nullptr, [](void*) { EditorBackgroundSave(); });
+
     // eventos SDL -> ImGui (antes de PumpEvents do runtime)
     runtime.Platform()->SetRawEventHook(nullptr, EditorSDLEventHook);
 
@@ -878,21 +903,18 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
             std::fprintf(stderr, "aviso: screenshot falhou\n");
     }
 
-    // ---- gravar a cena de volta para o projeto (persistir trabalho)
+    // ---- gravar a cena de volta para o projeto (persistir trabalho).
+    // ETAPA 1: passa pela camada de comandos (mesma chamada do botão
+    // Guardar e do autosave — um único sítio com dirty tracking).
     {
-        const std::string scenePath =
-            ved::ProjectManager::ResolvePath(g_app.project,
-                                             "Scenes/Main.vscene");
-        ved::SerializeStats stats;
-        const ved::SerializeError se =
-            ved::SceneSerializer::Save(runtime.Scene(), scenePath, &stats);
-        if (se.ok)
-            std::printf("cena gravada: %s (%u objetos, %u componentes)\n",
-                        scenePath.c_str(), stats.objectCount,
-                        stats.componentCount);
-        else
+        if (!g_app.commands.SaveScene())
+        {
+            const std::string scenePath =
+                ved::ProjectManager::ResolvePath(g_app.project,
+                                                 "Scenes/Main.vscene");
             std::fprintf(stderr, "aviso: falha ao gravar cena: %s\n",
-                         se.message.c_str());
+                         scenePath.c_str());
+        }
     }
 
     // ---- encerramento (ordem: ImGui -> runtime)

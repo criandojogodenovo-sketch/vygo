@@ -272,6 +272,18 @@ public:
                     m_lifecycle = AppLifecycle::Running;
                     break;
 
+                // ETAPA 2 (autosave): o SO vai mandar a app para o
+                // background (Android: onPause pelo SDLActivity; iOS/
+                // desktop: minimizar). O editor grava ANTES de perder
+                // CPU — se o SO matar o processo, a cena está no disco.
+                case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                    m_lifecycle = AppLifecycle::Paused;
+                    m_enteringBackground = true; // consumido pelo Runtime
+                    break;
+                case SDL_EVENT_DID_ENTER_FOREGROUND:
+                    m_lifecycle = AppLifecycle::Running;
+                    break;
+
                 case SDL_EVENT_WINDOW_FOCUS_LOST:
                     m_lifecycle = AppLifecycle::Paused;
                     break;
@@ -448,6 +460,16 @@ public:
     {
         const bool r = m_pendingResize;
         m_pendingResize = false;
+        return r;
+    }
+
+    /// ETAPA 2 (autosave): true quando a app vai para background
+    /// (WILL_ENTER_BACKGROUND) desde a última consulta. O editor usa-o
+    /// para gravar a cena ANTES de o SO suspender/matar o processo.
+    [[nodiscard]] bool ConsumeEnteringBackground() override
+    {
+        const bool r = m_enteringBackground;
+        m_enteringBackground = false;
         return r;
     }
 
@@ -650,6 +672,7 @@ private:
     InputState   m_input{};
     bool         m_quitRequested = false;
     bool         m_pendingResize = false;
+    bool         m_enteringBackground = false; // ETAPA 2: autosave hook
     void*        m_rawEventUser = nullptr;
     RawEventHook m_rawEventHook = nullptr;
 };

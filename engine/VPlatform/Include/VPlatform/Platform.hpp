@@ -182,6 +182,11 @@ public:
     using RawEventHook = bool (*)(void* user, const void* sdlEvent);
     virtual void SetRawEventHook(void* /*user*/, RawEventHook /*hook*/) {}
 
+    /// ETAPA 2 (autosave): true se a app vai para background desde a
+    /// última consulta (WILL_ENTER_BACKGROUND no SDL3/Android onPause).
+    /// O editor grava a cena antes de o SO poder matar o processo.
+    [[nodiscard]] virtual bool ConsumeEnteringBackground() { return false; }
+
     /// Janela nativa (para criação de VkSurfaceKHR); inválida em headless.
     [[nodiscard]] virtual NativeWindowHandle NativeWindow() const = 0;
 

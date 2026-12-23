@@ -42,6 +42,7 @@ set(VYGO_ENGINE_SOURCES
     # VEditor (Marco 3) — core independente de UI
     VEditor/Source/Gizmo.cpp
     VEditor/Source/Editor.cpp
+    VEditor/Source/EditorCommands.cpp
     VEditor/Source/SceneSerializer.cpp
     VEditor/Source/ProjectManager.cpp
 )

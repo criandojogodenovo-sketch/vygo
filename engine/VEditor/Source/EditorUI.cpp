@@ -4,6 +4,7 @@
 // API do Editor (core), que valida tudo.
 
 #include "VEditor/EditorUI.hpp"
+#include "VEditor/EditorCommands.hpp" // ETAPA 1: ações via camada de comandos
 #include "VPlatform/PlatformAndroid.hpp"
 
 #include "VScene/Scene.hpp"
@@ -659,14 +660,23 @@ void EditorUI::DrawToolbar()
         ImGui::OpenPopup("+objeto");
     if (ImGui::BeginPopup("+objeto"))
     {
-        // T5: tipos de objeto — Vazio (só transform), Cubo (builtin
-        // "cube") e Cápsula (builtin "capsule", geometria MakeCapsule).
-        if (ImGui::MenuItem("Vazio"))
-            m_editor->CreateObjectWithMesh("Vazio", "");
-        if (ImGui::MenuItem("Cubo"))
-            m_editor->CreateObjectWithMesh("Cubo", "cube");
-        if (ImGui::MenuItem("Cápsula"))
-            m_editor->CreateObjectWithMesh("Cápsula", "capsule");
+        // ETAPA 3: catálogo por categorias (Vazio / 3D / Câmara / Luzes)
+        // partilhado com o Android — ObjectTypeCatalog() é a única fonte.
+        const char* lastCategory = nullptr;
+        for (const ObjectTypeDesc& t : ObjectTypeCatalog())
+        {
+            if (lastCategory != nullptr && std::strcmp(t.category,
+                                                       lastCategory) != 0)
+                ImGui::Separator();
+            lastCategory = t.category;
+            if (ImGui::MenuItem(t.name))
+            {
+                if (m_commands != nullptr)
+                    m_commands->CreateObjectByType(t.id);
+                else
+                    m_editor->CreateObjectWithMesh(t.name, t.mesh);
+            }
+        }
         ImGui::EndPopup();
     }
     SameLineWrap(ButtonWidth("+ Filho"));
@@ -680,10 +690,28 @@ void EditorUI::DrawToolbar()
         m_editor->DeleteSelected();
     SameLineWrap(ButtonWidth("Desfazer"));
     if (ImGui::Button("Desfazer"))
-        m_editor->Undo();
+    {
+        // ETAPA 1: undo via camada de comandos (mesma política Android);
+        // fallback: núcleo direto (compatibilidade de testes sem bind)
+        if (m_commands != nullptr) m_commands->Undo();
+        else if (m_editor->UndoStruct() == 0) m_editor->Undo();
+    }
     SameLineWrap(ButtonWidth("Refazer"));
     if (ImGui::Button("Refazer"))
-        m_editor->Redo();
+    {
+        if (m_commands != nullptr) m_commands->Redo();
+        else if (m_editor->RedoStruct() == 0) m_editor->Redo();
+    }
+    // ETAPA 1: estado "por guardar" (mesma marca do Android) quando a
+    // camada de comandos está ligada
+    if (m_commands != nullptr && m_commands->Dirty())
+    {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::TextUnformatted("*");
+        ImGui::PopStyleColor();
+    }
 
     // ---- navegação da câmara (M6): mesmas linhas com wrap
     SameLineWrap(ButtonWidth("Orbitar") + 8.0f); // separador visual extra
