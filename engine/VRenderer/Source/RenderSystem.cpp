@@ -1578,6 +1578,73 @@ int RenderSystem::UploadMeshPNUT(const MeshPNUT& mesh, const std::string& name)
     return UploadMeshPNUTInternal(mesh, name);
 }
 
+// ETAPA 3: primitivas builtin (esfera/plano/cilindro/cone/torus/...)
+// chegam SEM tangentes; o pipeline PBR espera VertexPNUT. Derivamos a
+// tangente por triângulo a partir dos UVs (delta UV vs delta pos) —
+// igual ao cálculo do GltfImporter para modelos — com acumulação por
+// vértice partilhado (normais suaves da esfera/torus mantêm-se).
+int RenderSystem::UploadMeshPNU(const MeshPNU& mesh, const std::string& name)
+{
+    if (!m_ready) return -1;
+
+    MeshPNUT out;
+    out.vertices.resize(mesh.vertices.size());
+    for (usize i = 0; i < mesh.vertices.size(); ++i)
+    {
+        const VertexPNU& v = mesh.vertices[i];
+        out.vertices[i] = VertexPNUT(v.x, v.y, v.z, v.nx, v.ny, v.nz,
+                                     v.u, v.v, 1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    // tangentes por triângulo (posição + uv), acumuladas no vértice
+    if (mesh.indices.size() >= 3)
+    {
+        for (usize t = 0; t + 2 < mesh.indices.size(); t += 3)
+        {
+            const u32 i0 = mesh.indices[t];
+            const u32 i1 = mesh.indices[t + 1];
+            const u32 i2 = mesh.indices[t + 2];
+            const VertexPNU& a = mesh.vertices[i0];
+            const VertexPNU& b = mesh.vertices[i1];
+            const VertexPNU& c = mesh.vertices[i2];
+            const vc::math::Vec3 e1{b.x - a.x, b.y - a.y, b.z - a.z};
+            const vc::math::Vec3 e2{c.x - a.x, c.y - a.y, c.z - a.z};
+            const f32 du1 = b.u - a.u, dv1 = b.v - a.v;
+            const f32 du2 = c.u - a.u, dv2 = c.v - a.v;
+            const f32 det = du1 * dv2 - du2 * dv1;
+            if (std::abs(det) < 1e-8f) continue; // UV degenerado
+            const f32 inv = 1.0f / det;
+            const vc::math::Vec3 tangent =
+                (e1 * dv2 - e2 * dv1) * inv;
+            for (const u32 idx : {i0, i1, i2})
+            {
+                VertexPNUT& outV = out.vertices[idx];
+                outV.tx += tangent.x;
+                outV.ty += tangent.y;
+                outV.tz += tangent.z;
+            }
+        }
+    }
+    // normalizar tangentes acumuladas (ortonormalização de Gram-
+    // Schmidt contra a normal, como no importador)
+    for (VertexPNUT& v : out.vertices)
+    {
+        const vc::math::Vec3 t{v.tx, v.ty, v.tz};
+        const vc::math::Vec3 n{v.nx, v.ny, v.nz};
+        const vc::math::Vec3 g =
+            (t - n * vc::math::Vec3::Dot(n, t));
+        if (g.LengthSq() > 1e-10f)
+        {
+            const vc::math::Vec3 gn = g.Normalized();
+            v.tx = gn.x; v.ty = gn.y; v.tz = gn.z;
+        }
+        // w = sinal do bitangent (padrão GLTF; UVs geradas por nós são
+        // consistentes => +1)
+        v.tw = 1.0f;
+    }
+    out.indices = mesh.indices;
+    return UploadMeshPNUTInternal(out, name);
+}
+
 // ------------------------------------------------------------- materiais
 
 void RenderSystem::WriteMaterialUbo(GpuMaterial& m)

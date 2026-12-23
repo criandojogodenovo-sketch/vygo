@@ -22,15 +22,30 @@ bool SceneRenderer::Initialize(RenderSystem* rs)
     if (rs == nullptr || !rs->IsReady()) return false;
     m_rs = rs;
 
-    // meshes built-in do viewport
-    if (m_rs->MeshId("cube") < 0)
-        m_rs->UploadMesh(MakeCube(), "cube");
-    if (m_rs->MeshId("capsule") < 0) // T5: "+ Objeto" do editor
-        m_rs->UploadMesh(MakeCapsule(), "capsule");
+    // meshes built-in do viewport (linhas/overlay: pipeline clássico)
     if (m_rs->MeshId("grid") < 0)
         m_rs->UploadMesh(MakeGrid(10), "grid");
     if (m_rs->MeshId("axes") < 0)
         m_rs->UploadMesh(MakeAxes(2.0f), "axes");
+
+    // ETAPA 3: primitivas do menu "+ Objeto" em MeshPNU — pipeline PBR
+    // (iluminação dinâmica dir/point/spot) com material default quando
+    // o objecto não tem material próprio. Nomes ESTÁVEIS usados pelo
+    // catálogo (EditorCommands) e pela serialização (.vscene "mesh").
+    if (m_rs->MeshId("cube") < 0)
+        m_rs->UploadMeshPNU(MakeCubePNU(), "cube");
+    if (m_rs->MeshId("sphere") < 0)
+        m_rs->UploadMeshPNU(MakeSpherePNU(), "sphere");
+    if (m_rs->MeshId("capsule") < 0)
+        m_rs->UploadMeshPNU(MakeCapsulePNU(), "capsule");
+    if (m_rs->MeshId("plane") < 0)
+        m_rs->UploadMeshPNU(MakePlanePNU(), "plane");
+    if (m_rs->MeshId("cylinder") < 0)
+        m_rs->UploadMeshPNU(MakeCylinderPNU(), "cylinder");
+    if (m_rs->MeshId("cone") < 0)
+        m_rs->UploadMeshPNU(MakeConePNU(), "cone");
+    if (m_rs->MeshId("torus") < 0)
+        m_rs->UploadMeshPNU(MakeTorusPNU(), "torus");
 
     return true;
 }
@@ -172,6 +187,124 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
         item.isLine = false;
         item.color = {1.0f, 1.0f, 1.0f};
         outItems.push_back(item);
+    });
+
+    // ---- ETAPA 3: helpers de câmara/luz na viewport (tocáveis).
+    // Ícones vectoriais em linhas (sem depth) na posição do objecto:
+    // câmara = trapezóide + eixo; luz direccional = sol (círculo +
+    // raios); pontual = esfera pequena + raios curtos; spot = cone.
+    // O picking destes ícones está em Editor::PickObject (raio vs
+    // esfera de raio fixo na posição — sem mesh necessária).
+    scene.ForEach([&](vo::VObject* obj)
+    {
+        const vc::math::Mat4 world = obj->WorldMatrix();
+        const vc::math::Vec3 pos{world.m[0][3], world.m[1][3], world.m[2][3]};
+        const vc::math::Vec3 accent{0.85f, 0.22f, 0.26f};
+        const vc::math::Vec3 soft{0.55f, 0.57f, 0.62f};
+
+        if (const auto* cam = obj->FindComponent<vo::VCamera>())
+        {
+            // corpo: caixa pequena + "lente" para -Z local
+            const f32 s = 0.12f;
+            const vc::math::Vec3 fwd =
+                obj->GetTransform()->rotation.Rotate({0, 0, -1}).Normalized();
+            const vc::math::Vec3 right =
+                vc::math::Vec3::Cross(fwd, vc::math::Vec3::Up()).Normalized();
+            const vc::math::Vec3 up =
+                vc::math::Vec3::Cross(right, fwd).Normalized();
+            gizmos.AddWireBox(pos - vc::math::Vec3{s, s, s},
+                              pos + vc::math::Vec3{s, s, s}, soft);
+            gizmos.AddWorldLine(pos, pos + fwd * 0.3f, accent);
+            gizmos.AddWorldLine(pos + fwd * 0.3f,
+                                pos + fwd * 0.3f + right * 0.1f + up * 0.08f,
+                                accent);
+            gizmos.AddWorldLine(pos + fwd * 0.3f,
+                                pos + fwd * 0.3f - right * 0.1f + up * 0.08f,
+                                accent);
+            (void)cam;
+        }
+        else if (const auto* l = obj->FindComponent<vo::VLight>())
+        {
+            const vc::math::Vec3 dir =
+                obj->GetTransform()->rotation.Rotate(l->localDirection)
+                    .Normalized();
+            switch (l->type)
+            {
+            case 0: // direccional: círculo + raios
+            {
+                const f32 r = 0.14f;
+                const vc::math::Vec3 ax =
+                    (std::abs(dir.y) < 0.9f) ? vc::math::Vec3::Up()
+                                             : vc::math::Vec3::Right();
+                const vc::math::Vec3 u =
+                    vc::math::Vec3::Cross(dir, ax).Normalized();
+                const vc::math::Vec3 v =
+                    vc::math::Vec3::Cross(u, dir).Normalized();
+                constexpr int kSteps = 12;
+                for (int i = 0; i < kSteps; ++i)
+                {
+                    const f32 a0 = (static_cast<f32>(i) / kSteps) * 6.2831853f;
+                    const f32 a1 = (static_cast<f32>(i + 1) / kSteps) * 6.2831853f;
+                    gizmos.AddWorldLine(pos + u * (std::cos(a0) * r) + v * (std::sin(a0) * r),
+                                        pos + u * (std::cos(a1) * r) + v * (std::sin(a1) * r),
+                                        l->enabled ? accent : soft);
+                    // raios curtos para fora
+                    gizmos.AddWorldLine(pos + u * (std::cos(a0) * r * 1.6f) + v * (std::sin(a0) * r * 1.6f),
+                                        pos + u * (std::cos(a0) * r * 2.1f) + v * (std::sin(a0) * r * 2.1f),
+                                        l->enabled ? accent : soft);
+                }
+                break;
+            }
+            case 1: // pontual: esfera pequena + 3 anéis
+            {
+                const f32 r = 0.12f;
+                constexpr int kSteps = 10;
+                const vc::math::Vec3 axes[3] = {vc::math::Vec3::Right(),
+                                                vc::math::Vec3::Up(),
+                                                vc::math::Vec3(0, 0, 1)};
+                for (const vc::math::Vec3& ax : axes)
+                {
+                    const vc::math::Vec3 u =
+                        vc::math::Vec3::Cross(ax, vc::math::Vec3::Up()).Normalized();
+                    const vc::math::Vec3 v =
+                        vc::math::Vec3::Cross(u, ax).Normalized();
+                    for (int i = 0; i < kSteps; ++i)
+                    {
+                        const f32 a0 = (static_cast<f32>(i) / kSteps) * 6.2831853f;
+                        const f32 a1 = (static_cast<f32>(i + 1) / kSteps) * 6.2831853f;
+                        gizmos.AddWorldLine(pos + u * (std::cos(a0) * r) + v * (std::sin(a0) * r),
+                                            pos + u * (std::cos(a1) * r) + v * (std::sin(a1) * r),
+                                            l->enabled ? accent : soft);
+                    }
+                }
+                break;
+            }
+            default: // spot: cone na direção do feixe
+            {
+                const f32 len = std::max(0.35f, l->range * 0.12f);
+                const f32 rad = len * std::tan(vc::math::Radians(
+                    std::min(l->outerCutoffDeg, 60.0f)));
+                const vc::math::Vec3 ax =
+                    (std::abs(dir.y) < 0.9f) ? vc::math::Vec3::Up()
+                                             : vc::math::Vec3::Right();
+                const vc::math::Vec3 u =
+                    vc::math::Vec3::Cross(dir, ax).Normalized();
+                const vc::math::Vec3 v =
+                    vc::math::Vec3::Cross(u, dir).Normalized();
+                const vc::math::Vec3 tip = pos + dir * len;
+                constexpr int kRays = 8;
+                for (int i = 0; i < kRays; ++i)
+                {
+                    const f32 a = (static_cast<f32>(i) / kRays) * 6.2831853f;
+                    gizmos.AddWorldLine(pos,
+                                        tip + u * (std::cos(a) * rad)
+                                            + v * (std::sin(a) * rad),
+                                        l->enabled ? accent : soft);
+                }
+                break;
+            }
+            }
+        }
     });
 
     // ---- gizmos do frame (linhas dinâmicas)

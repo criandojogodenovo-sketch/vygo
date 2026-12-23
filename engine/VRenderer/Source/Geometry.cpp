@@ -136,8 +136,310 @@ GeneratedMesh MakeCapsule(f32 r, f32 g, f32 b)
     return m;
 }
 
-GeneratedMesh MakeGrid(i32 halfExtent, f32 r, f32 g, f32 b)
+// ============================================== ETAPA 3: primitivas PBR
+// Malhas unitárias MeshPNU (pos+normal+uv) para o menu "+ Objeto".
+// Convenções: cabem num cubo de lado 1 (picking/foco com AABB real
+// ±0.5); winding CCW visto de fora (mesma convenção do MakeCube —
+// ver regressões de winding da cápsula em test_fase1).
+
+MeshPNU MakeSpherePNU(int segments, int rings)
 {
+    MeshPNU m;
+    const f32 radius = 0.5f;
+    // vértices: rings+1 latitudes x segments+1 longitudes (coluna extra
+    // = seam UV: u de 0..1 fechado; posições coincidentes, UVs distintas)
+    for (int ri = 0; ri <= rings; ++ri)
+    {
+        const f32 v = static_cast<f32>(ri) / rings;           // 0 topo
+        const f32 theta = v * 3.14159265f;                     // 0..pi
+        const f32 y = std::cos(theta);
+        const f32 ringR = std::sin(theta);
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 phi = u * 6.28318531f;
+            const f32 nx = std::cos(phi) * ringR;
+            const f32 nz = std::sin(phi) * ringR;
+            m.vertices.push_back({nx * radius, y * radius, nz * radius,
+                                  nx, y, nz, u, v});
+        }
+    }
+    // índices: quads entre anéis consecutivos
+    for (int ri = 0; ri < rings; ++ri)
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = static_cast<u32>(ri * (segments + 1) + si);
+            const u32 b = a + 1;
+            const u32 c = a + static_cast<u32>(segments + 1);
+            const u32 d = c + 1;
+            // CCW visto de fora
+            m.indices.insert(m.indices.end(), {a, c, d, a, d, b});
+        }
+    return m;
+}
+
+MeshPNU MakePlanePNU()
+{
+    MeshPNU m;
+    const f32 h = 0.5f;
+    // 4 cantos, normal +Y, UV 0..1. Winding CCW visto de +Y.
+    m.vertices = {
+        {-h, 0,  h, 0, 1, 0, 0, 0},
+        { h, 0,  h, 0, 1, 0, 1, 0},
+        { h, 0, -h, 0, 1, 0, 1, 1},
+        {-h, 0, -h, 0, 1, 0, 0, 1},
+    };
+    m.indices = {0, 1, 2, 0, 2, 3};
+    return m;
+}
+
+MeshPNU MakeCylinderPNU(int segments)
+{
+    MeshPNU m;
+    const f32 radius = 0.5f;
+    const f32 halfH = 0.5f;
+
+    // lateral: anéis topo/base (seam UV em u=0/1)
+    for (int ring = 0; ring < 2; ++ring)
+    {
+        const f32 y = (ring == 0) ? halfH : -halfH;
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 phi = u * 6.28318531f;
+            const f32 nx = std::cos(phi);
+            const f32 nz = std::sin(phi);
+            m.vertices.push_back({nx * radius, y, nz * radius,
+                                  nx, 0, nz, u, ring});
+        }
+    }
+    for (int si = 0; si < segments; ++si)
+    {
+        const u32 a = static_cast<u32>(si);
+        const u32 b = a + 1;
+        const u32 c = a + static_cast<u32>(segments + 1);
+        const u32 d = c + 1;
+        m.indices.insert(m.indices.end(), {c, a, b, c, b, d});
+    }
+
+    // tampas: leque com normal ±Y (UV planar do círculo)
+    const auto addCap = [&](f32 y, f32 ny, f32 vFlip)
+    {
+        const u32 center = static_cast<u32>(m.vertices.size());
+        m.vertices.push_back({0, y, 0, 0, ny, 0, 0.5f, 0.5f});
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 phi = u * 6.28318531f;
+            const f32 nx = std::cos(phi);
+            const f32 nz = std::sin(phi);
+            m.vertices.push_back({nx * radius, y, nz * radius,
+                                  0, ny, 0, nx * 0.5f + 0.5f,
+                                  (nz * 0.5f + 0.5f) * vFlip});
+        }
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = center + 1 + static_cast<u32>(si);
+            const u32 b = center + 1 + static_cast<u32>(si) + 1;
+            if (ny > 0) m.indices.insert(m.indices.end(), {center, b, a});
+            else        m.indices.insert(m.indices.end(), {center, a, b});
+        }
+    };
+    addCap(halfH, 1.0f, 1.0f);   // topo
+    addCap(-halfH, -1.0f, -1.0f); // base
+    return m;
+}
+
+MeshPNU MakeConePNU(int segments)
+{
+    MeshPNU m;
+    const f32 radius = 0.5f;
+    const f32 halfH = 0.5f;
+
+    // lateral: ápice + anel da base. Normal da superfície lateral do
+    // cone: inclinação slant = radius/altura => normal (cos, r/h, sin)
+    // normalizada por componente do gerador.
+    const f32 slope = radius / (2.0f * halfH);
+    const f32 invLen = 1.0f / std::sqrt(1.0f + slope * slope);
+    {
+        const u32 apex = static_cast<u32>(m.vertices.size());
+        m.vertices.push_back({0, halfH, 0, 0, invLen, 0, 0.5f, 1.0f});
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 phi = u * 6.28318531f;
+            const f32 nx = std::cos(phi) * invLen;
+            const f32 nz = std::sin(phi) * invLen;
+            m.vertices.push_back({std::cos(phi) * radius, -halfH,
+                                  std::sin(phi) * radius,
+                                  nx, slope * invLen, nz, u, 0});
+        }
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = apex + 1 + static_cast<u32>(si);
+            const u32 b = apex + 1 + static_cast<u32>(si) + 1;
+            m.indices.insert(m.indices.end(), {apex, a, b});
+        }
+    }
+
+    // base: leque com normal -Y (visível de baixo)
+    {
+        const u32 center = static_cast<u32>(m.vertices.size());
+        m.vertices.push_back({0, -halfH, 0, 0, -1, 0, 0.5f, 0.5f});
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 phi = u * 6.28318531f;
+            m.vertices.push_back({std::cos(phi) * radius, -halfH,
+                                  std::sin(phi) * radius, 0, -1, 0,
+                                  std::cos(phi) * 0.5f + 0.5f,
+                                  std::sin(phi) * 0.5f + 0.5f});
+        }
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = center + 1 + static_cast<u32>(si);
+            const u32 b = center + 1 + static_cast<u32>(si) + 1;
+            m.indices.insert(m.indices.end(), {center, a, b});
+        }
+    }
+    return m;
+}
+
+MeshPNU MakeTorusPNU(int segments, int rings)
+{
+    MeshPNU m;
+    const f32 ringR = 0.35f;  // raio do anel (centro do tubo)
+    const f32 tubeR = 0.15f;  // raio do tubo
+
+    // grelha (rings+1) x (segments+1): UV fechado em ambos os eixos
+    for (int ri = 0; ri <= rings; ++ri)
+    {
+        const f32 u = static_cast<f32>(ri) / rings;
+        const f32 theta = u * 6.28318531f; // em torno do eixo Y
+        const f32 cx = std::cos(theta) * ringR;
+        const f32 cz = std::sin(theta) * ringR;
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 v = static_cast<f32>(si) / segments;
+            const f32 phi = v * 6.28318531f; // em torno do tubo
+            const f32 nx = std::cos(theta) * std::cos(phi);
+            const f32 ny = std::sin(phi);
+            const f32 nz = std::sin(theta) * std::cos(phi);
+            m.vertices.push_back({cx + nx * tubeR, ny * tubeR,
+                                  cz + nz * tubeR, nx, ny, nz, u, v});
+        }
+    }
+    for (int ri = 0; ri < rings; ++ri)
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = static_cast<u32>(ri * (segments + 1) + si);
+            const u32 b = a + 1;
+            const u32 c = a + static_cast<u32>(segments + 1);
+            const u32 d = c + 1;
+            m.indices.insert(m.indices.end(), {a, c, d, a, d, b});
+        }
+    return m;
+}
+
+MeshPNU MakeCapsulePNU(int segments, int ringsPerCap)
+{
+    // Mesma topologia da MakeCapsule (T5) mas em MeshPNU: polos de 1
+    // vértice, anéis com seam UV, bandas consecutivas, winding CCW.
+    MeshPNU m;
+    const f32 radius = 0.25f;
+    const f32 cylHalf = 0.25f;
+
+    auto pushV = [&](f32 x, f32 y, f32 z, f32 u, f32 v) -> u32
+    {
+        const f32 len = std::sqrt(x * x + y * y + z * z);
+        const f32 inv = (len > 1e-6f) ? 1.0f / len : 0.0f;
+        m.vertices.push_back({x, y, z, x * inv, y * inv, z * inv, u, v});
+        return static_cast<u32>(m.vertices.size() - 1);
+    };
+
+    // perfil de anéis (exclui polos) — igual à MakeCapsule
+    struct Ring { f32 y; f32 rad; f32 v; };
+    std::vector<Ring> prof;
+    for (int i = 1; i <= ringsPerCap; ++i)
+    {
+        const f32 phi = (static_cast<f32>(i) / ringsPerCap) * 1.5707963f;
+        prof.push_back({cylHalf + std::cos(phi) * radius,
+                        std::sin(phi) * radius,
+                        0.25f * (1.0f - std::sin(phi))}); // v: polo=0
+    }
+    for (int i = 1; i <= ringsPerCap; ++i)
+    {
+        const f32 phi = 1.5707963f +
+            (static_cast<f32>(i) / ringsPerCap) * 1.5707963f;
+        if (std::sin(phi) < 1e-4f) break; // anel degenerado no polo
+        prof.push_back({-cylHalf + std::cos(phi) * radius,
+                        std::sin(phi) * radius,
+                        0.75f + 0.25f * std::sin(phi)});
+    }
+    const int R = static_cast<int>(prof.size());
+
+    const u32 poleTop = pushV(0, cylHalf + radius, 0, 0.5f, 0.0f);
+    std::vector<std::vector<u32>> ringIds(R, std::vector<u32>(segments + 1));
+    for (int ri = 0; ri < R; ++ri)
+        for (int si = 0; si <= segments; ++si)
+        {
+            const f32 u = static_cast<f32>(si) / segments;
+            const f32 a = u * 6.28318531f;
+            ringIds[ri][si] = pushV(std::cos(a) * prof[ri].rad,
+                                     prof[ri].y, std::sin(a) * prof[ri].rad,
+                                     u, prof[ri].v);
+        }
+    const u32 poleBot = pushV(0, -cylHalf - radius, 0, 0.5f, 1.0f);
+
+    // leque do polo superior
+    for (int si = 0; si < segments; ++si)
+        m.indices.insert(m.indices.end(),
+                         {poleTop, ringIds[0][si + 1], ringIds[0][si]});
+    // bandas
+    for (int ri = 0; ri + 1 < R; ++ri)
+        for (int si = 0; si < segments; ++si)
+        {
+            const u32 a = ringIds[ri][si];
+            const u32 b = ringIds[ri][si + 1];
+            const u32 c = ringIds[ri + 1][si + 1];
+            const u32 d = ringIds[ri + 1][si];
+            m.indices.insert(m.indices.end(), {a, b, c, a, c, d});
+        }
+    // leque do polo inferior (ordem inversa)
+    for (int si = 0; si < segments; ++si)
+        m.indices.insert(m.indices.end(),
+                         {poleBot, ringIds[R - 1][si], ringIds[R - 1][si + 1]});
+    return m;
+}
+
+MeshPNU MakeCubePNU()
+{
+    MeshPNU m;
+    const f32 h = 0.5f;
+    // 6 faces (mesma ordem do MakeCube), UV 0..1 por face
+    struct Face { vc::math::Vec3 v[4]; vc::math::Vec3 n; };
+    const Face faces[6] = {
+        {{{-h,-h, h}, { h,-h, h}, { h, h, h}, {-h, h, h}}, {0,0,1}},
+        {{{ h,-h,-h}, {-h,-h,-h}, {-h, h,-h}, { h, h,-h}}, {0,0,-1}},
+        {{{-h, h, h}, { h, h, h}, { h, h,-h}, {-h, h,-h}}, {0,1,0}},
+        {{{-h,-h,-h}, { h,-h,-h}, { h,-h, h}, {-h,-h, h}}, {0,-1,0}},
+        {{{ h,-h, h}, { h,-h,-h}, { h, h,-h}, { h, h, h}}, {1,0,0}},
+        {{{-h,-h,-h}, {-h,-h, h}, {-h, h, h}, {-h, h,-h}}, {-1,0,0}},
+    };
+    const f32 uv[4][2] = {{0,0}, {1,0}, {1,1}, {0,1}};
+    for (const Face& f : faces)
+    {
+        const u32 base = static_cast<u32>(m.vertices.size());
+        for (int i = 0; i < 4; ++i)
+            m.vertices.push_back({f.v[i].x, f.v[i].y, f.v[i].z,
+                                  f.n.x, f.n.y, f.n.z, uv[i][0], uv[i][1]});
+        m.indices.insert(m.indices.end(),
+                         {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
+    return m;
+}
+
+GeneratedMesh MakeGrid(i32 halfExtent, f32 r, f32 g, f32 b){
     GeneratedMesh m;
     const f32 dim = static_cast<f32>(halfExtent);
 

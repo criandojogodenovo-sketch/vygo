@@ -814,6 +814,29 @@ void EditorUI::DrawObjectNode(VObject* obj, int depth)
         return;
     }
 
+    // ETAPA 3: ícone por tipo na hierarquia. A fonte embutida cobre os
+    // glifos latinos + símbolos básicos; usamos marcas textuais curtas
+    // coloridas (mesma semântica dos ícones vectoriais do Android).
+    const char* typeMark = "[ ]";
+    ImVec4 markColor(0.55f, 0.57f, 0.62f, 1.0f);
+    if (obj->FindComponent<vygo::vo::VCamera>() != nullptr)
+    {
+        typeMark = "[C]"; markColor = ImVec4(0.35f, 0.62f, 0.95f, 1.0f);
+    }
+    else if (const auto* l = obj->FindComponent<vygo::vo::VLight>())
+    {
+        typeMark = "[L]"; markColor = ImVec4(0.96f, 0.78f, 0.30f, 1.0f);
+        if (!l->enabled) markColor.w = 0.5f;
+    }
+    else if (obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr)
+    {
+        typeMark = "[M]"; markColor = ImVec4(0.62f, 0.78f, 0.62f, 1.0f);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, markColor);
+    ImGui::TextUnformatted(typeMark);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+
     const bool opened = ImGui::TreeNodeEx(
         reinterpret_cast<void*>(static_cast<uintptr_t>(obj->Id().Packed())),
         flags, "%s", obj->Name().c_str());
@@ -1063,6 +1086,44 @@ void EditorUI::DrawComponentList(VObject* obj)
                 m_scene->SetActiveCamera(obj->Id());
             if (ImGui::Button("Remover VCamera"))
                 obj->RemoveComponent<vygo::vo::VCamera>();
+            ImGui::TreePop();
+        }
+    }
+    // ETAPA 3: inspector da luz — cor, intensidade, alcance, ângulo
+    // (spot) e activa. Os 3 tipos (dir/point/spot) já eram suportados
+    // pelo renderer (auditoria: shader PBR + SceneRenderer OK).
+    if (auto* light = obj->FindComponent<vygo::vo::VLight>())
+    {
+        if (ImGui::TreeNode("VLight"))
+        {
+            const char* typeNames[3] = {"Direccional", "Pontual", "Foco (spot)"};
+            ImGui::Text("Tipo: %s", typeNames[std::min<int>(light->type, 2)]);
+            f32 col[3] = {light->color.x, light->color.y, light->color.z};
+            if (ImGui::ColorEdit3("Cor", col))
+                light->color = {col[0], col[1], col[2]};
+            ImGui::DragFloat("Intensidade", &light->intensity, 0.05f,
+                             0.0f, 100.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (light->type != 0) // alcance: point/spot
+            {
+                ImGui::DragFloat("Alcance", &light->range, 0.1f, 0.1f,
+                                 200.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            }
+            if (light->type == 2) // ângulos: spot
+            {
+                ImGui::DragFloat("Angulo interno", &light->innerCutoffDeg,
+                                 0.5f, 1.0f, 89.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                ImGui::DragFloat("Angulo externo", &light->outerCutoffDeg,
+                                 0.5f, 2.0f, 90.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                if (light->outerCutoffDeg < light->innerCutoffDeg + 0.5f)
+                    light->outerCutoffDeg = light->innerCutoffDeg + 0.5f;
+            }
+            ImGui::Checkbox("Ativa", &light->enabled);
+            if (ImGui::Button("Remover VLight"))
+                obj->RemoveComponent<vygo::vo::VLight>();
             ImGui::TreePop();
         }
     }

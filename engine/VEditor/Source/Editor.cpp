@@ -71,6 +71,34 @@ vc::ObjectId Editor::PickObject(const Ray& ray) const
     vc::ObjectId best = vc::kInvalidObjectId;
     f32 bestT = std::numeric_limits<f32>::max();
 
+    // ETAPA 3: helpers de câmara/luz são tocáveis — raio vs esfera de
+    // raio fixo na posição do objecto (os ícones são linhas, sem AABB
+    // de mesh). Raio 0.35: dedo-tolerante no toque, sem roubar cliques
+    // de meshes próximas (o teste de mesh abaixo continua a correr e o
+    // mais PRÓXIMO ganha).
+    m_scene->ForEach([&](VObject* obj)
+    {
+        const bool isCam = obj->FindComponent<vygo::vo::VCamera>() != nullptr;
+        const bool isLight = obj->FindComponent<vygo::vo::VLight>() != nullptr;
+        if (!isCam && !isLight) return;
+
+        const Mat4 world = obj->WorldMatrix();
+        const Vec3 center{world.m[0][3], world.m[1][3], world.m[2][3]};
+        constexpr f32 kHelperRadius = 0.35f;
+        // interseção raio-esfera
+        const Vec3 oc = ray.origin - center;
+        const f32 b = Vec3::Dot(oc, ray.dir);
+        const f32 c = Vec3::Dot(oc, oc) - kHelperRadius * kHelperRadius;
+        const f32 disc = b * b - c;
+        if (disc < 0.0f) return;
+        const f32 t = -b - std::sqrt(disc);
+        if (t >= 0.0f && t < bestT)
+        {
+            bestT = t;
+            best = obj->Id();
+        }
+    });
+
     m_scene->ForEach([&](VObject* obj)
     {
         // só objetos visíveis no viewport (com mesh renderer ativo)
@@ -213,6 +241,22 @@ void Editor::DuplicateSubtree(VObject* src, vc::ObjectId newParentId,
             ccam->fovYDegrees = cam->fovYDegrees;
             ccam->nearPlane = cam->nearPlane;
             ccam->farPlane = cam->farPlane;
+        }
+        // ETAPA 3: duplicar luz (cor/intensidade/alcance/ângulos/tipo)
+        if (auto* l = src->FindComponent<vygo::vo::VLight>())
+        {
+            auto* cl = copy->AddComponent<vygo::vo::VLight>();
+            if (cl != nullptr)
+            {
+                cl->type = l->type;
+                cl->color = l->color;
+                cl->intensity = l->intensity;
+                cl->range = l->range;
+                cl->innerCutoffDeg = l->innerCutoffDeg;
+                cl->outerCutoffDeg = l->outerCutoffDeg;
+                cl->localDirection = l->localDirection;
+                cl->enabled = l->enabled;
+            }
         }
         // filhos (recursão)
         for (VObject* child : src->Children())

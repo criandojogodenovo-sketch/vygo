@@ -779,9 +779,15 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
                         -> vc::math::Vec3
     {
             const auto* am = static_cast<va::AssetManager*>(user);
-            // T5: builtins conhecidos (mesma geometria do Geometry.cpp)
+            // ETAPA 3: builtins conhecidos (mesma geometria do
+            // Geometry.cpp — primitivas PNU unitárias)
             if (meshName == "capsule") return {0.25f, 0.5f, 0.25f};
-            if (meshName == "cube" || meshName.empty()) return {0.5f, 0.5f, 0.5f};
+            if (meshName == "plane")   return {0.5f, 0.02f, 0.5f};
+            if (meshName == "torus")   return {0.5f, 0.15f, 0.5f};
+            if (meshName == "cone" || meshName == "cylinder" ||
+                meshName == "sphere" || meshName == "cube" ||
+                meshName.empty())
+                return {0.5f, 0.5f, 0.5f};
             const va::AssetHandle h = am->Find(meshName);
             if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
             if (std::shared_ptr<va::ImportedModel> m = am->Get(h))

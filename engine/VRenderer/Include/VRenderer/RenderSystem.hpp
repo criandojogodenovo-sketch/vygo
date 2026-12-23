@@ -130,6 +130,12 @@ public:
     [[nodiscard]] int UploadMeshPNUT(const MeshPNUT& mesh,
                                       const std::string& name);
 
+    /// ETAPA 3: upload de mesh PBR SEM tangentes (VertexPNU —
+    /// primitivas builtin do menu "+"). As tangentes são derivadas dos
+    /// UVs (dTangent); o pipeline PBR recebe VertexPNUT completo.
+    [[nodiscard]] int UploadMeshPNU(const MeshPNU& mesh,
+                                    const std::string& name);
+
     /// Material PBR: fatores + texturas por índice num TexturePool externo.
     /// O RenderSystem não é dono das texturas — recebe as views no bind
     /// (GetMaterialDescriptor). O pool é passado em CreateMaterial.
