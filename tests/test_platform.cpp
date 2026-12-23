@@ -95,8 +95,18 @@ static bool WindowBackendAvailable()
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     auto probe = vp::CreateSDL3Platform();
     if (probe == nullptr) return false;
-    if (!probe->Initialize(WindowDesc("Probe"))) return false;
+    if (!probe->Initialize(WindowDesc("Probe")))
+    {
+        // CI: a razão do skip tem de aparecer no log (senão "skip vs
+        // crash" é indistinguível no relatório)
+        std::printf("    (probe: Initialize falhou: %s)\n",
+                    SDL_GetError() ? SDL_GetError() : "(sem erro SDL)");
+        return false;
+    }
     const bool ok = probe->HasWindow();
+    if (!ok)
+        std::printf("    (probe: sem janela: %s)\n",
+                    SDL_GetError() ? SDL_GetError() : "(sem erro SDL)");
     probe->Shutdown();
     return ok;
 }

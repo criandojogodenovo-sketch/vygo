@@ -225,8 +225,11 @@ MeshPNU MakeCylinderPNU(int segments)
             const f32 phi = u * 6.28318531f;
             const f32 nx = std::cos(phi);
             const f32 nz = std::sin(phi);
+            // v do seam: 0 (topo) / 1 (base) — cast explícito (CI MSVC/NDK
+            // tratam narrowing int→f32 em initializer-list como erro)
+            const f32 v = static_cast<f32>(ring);
             m.vertices.push_back({nx * radius, y, nz * radius,
-                                  nx, 0, nz, u, ring});
+                                  nx, 0, nz, u, v});
         }
     }
     for (int si = 0; si < segments; ++si)

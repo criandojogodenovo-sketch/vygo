@@ -85,6 +85,13 @@ inline int& SkipCount()
 /// Executa todos os testes registados; devolve 0 se todos passarem.
 inline int RunAll(const char* suiteName)
 {
+    // CI Linux (ETAPA 4): stdout é PIPE-bufferizado no CTest — num
+    // SEGFAULT o buffer perde-se e o teste morre SEM output (foi o que
+    // aconteceu com a suite platform no job gcc: SegFault 0.64s sem
+    // uma linha). Sem buffer, a última linha impressa marca o sítio
+    // exacto do crash. (O MSVC já o fazia pelo 0xC0000409; agora em
+    // todas as plataformas.)
+    setvbuf(stdout, nullptr, _IONBF, 0);
 #if defined(_MSC_VER)
     // FASE1/F2 (diagnóstico do crash 0xC0000409 na suite assets): stdout
     // SEM buffer em todas as suites — num fail-fast (abort/invalid-
