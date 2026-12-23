@@ -68,12 +68,13 @@ struct Registrar
 inline int RunAll(const char* suiteName)
 {
 #if defined(_MSC_VER)
-    // FASE1/F2 DIAG (crash 0xc0000409 na suite assets): o UCRT trata
-    // _IOLBF como buffer total quando o stdout é um pipe => um fail-fast
-    // mata o processo SEM flush e todo o output se perde (foi isso que
-    // fez o crash parecer "antes de qualquer teste"). Sem buffer, cada
-    // linha chega ao ctest no momento em que é impressa: a última linha
-    // escrita marca o sítio exacto do crash.
+    // FASE1/F2 (diagnóstico do crash 0xC0000409 na suite assets): stdout
+    // SEM buffer em todas as suites — num fail-fast (abort/invalid-
+    // parameter) o UCRT mata o processo sem flush e TODO o output de uma
+    // stream bufferizada se perde. Sem buffer, a última linha impressa
+    // marca o sítio exacto do crash. (Causa-raiz real corrigida em
+    // test_assets.cpp: setvbuf(_IOLBF, size=0) é parâmetro inválido no
+    // UCRT; ver o comentário ahí e o RELATORIO_FASE1_WINDOWS_CRASH.)
     setvbuf(stdout, nullptr, _IONBF, 0);
     // std::terminate (excepção não apanhada, incl. em std::thread) corre
     // ANTES do abort→fastfail: imprimir aqui revela a causa sem esconder

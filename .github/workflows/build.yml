@@ -169,7 +169,7 @@ jobs:
           Write-Host "==================== PLATAFORMA: WINDOWS ===================="
           Write-Host ("WINDOWS: " + ('${{ job.status }}' -eq 'success' ? 'PASS' : 'FAIL'))
           Write-Host "(MSVC + CTest + bootstrap headless)"
-          Write-Host "assets: DIAG em curso (branch de diagnostico do crash 0xc0000409 — ver artefacto windows-crash-diag)"
+          Write-Host "assets: causa-raiz 0xc0000409 corrigida (setvbuf _IOLBF size=0 invalido no UCRT => _invoke_watson => fastfail); suite corre completa"
           Write-Host "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
           Write-Host "LINUX: NOT TESTED neste workflow (ver jobs Linux)"
           Write-Host "============================================================"
