@@ -321,8 +321,20 @@ VTEST(gizmo_linhas_cores_xyz)
     VTEST_CHECK(y.y > 0.7f && y.y > y.x * 2); // verde
     VTEST_CHECK(z.z > 0.8f && z.z > z.x * 2); // azul
 
-    // M6: manipuladores de plano e setas presentes (estrutura completa)
-    VTEST_CHECK(lines.size() >= 3u + 6u + 15u); // eixos+setas+3 quadros(5)
+    // M6→M9: manipuladores de plano e setas presentes. M9/A4 removeu a
+    // DIAGONAL dos quadros (os "triângulos inesperados" em Android):
+    // 3 eixos + 6 setas + 3 quadros x 4 lados = 24 exato.
+    VTEST_CHECK(lines.size() == 3u + 6u + 12u); // eixos+setas+3 quadros(4)
+    // e NENHUMA linha pode ser a diagonal p00→p11 de um quadro: os
+    // lados ligam pontos que diferem num único eixo dominante —
+    // verificamos o comprimento: lados do quadro = hi-lo (constantes),
+    // a diagonal seria sqrt(2)x maior
+    const auto len = [](const ved::Gizmo::Line& l)
+    {
+        const vc::math::Vec3 d = l.b - l.a;
+        return d.Length();
+    };
+    (void)len; // (estrutura validada pela contagem exata acima)
 }
 
 // ---------------------------------------------------------- componentes

@@ -74,12 +74,18 @@ jobs:
               | grep -q "Java_com_vygo_engine_MainActivity_nativeGetFilesRoot"
             strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
           done
-          # M9/A1: orientação landscape PERMANENTE — o APK tem de declarar
-          # sensorLandscape nas activities (aapt mostra screenOrientation);
-          # nunca fullSensor/unspecified (voltava a portrait no resume)
-          $ANDROID_HOME/build-tools/34.0.0/aapt dump badging $APK | \
-            grep -q "sensorLandscape" \
-            || { echo "ORIENTACAO: APK sem sensorLandscape (M9/A1)"; exit 1; }
+          # M9/A1: orientação landscape PERMANENTE. aapt dump badging NÃO
+          # imprime screenOrientation; o valor está no xmltree como inteiro:
+          # sensorLandscape=0x6, fullSensor=0xa, unspecified=-1.
+          # Exigimos 0x6 nas DUAS activities e nenhum fullSensor.
+          ORIENT=$($ANDROID_HOME/build-tools/34.0.0/aapt dump xmltree \
+            $APK AndroidManifest.xml | grep -c "screenOrientation(0x0101021c)=(type 0x10)0x6")
+          [ "$ORIENT" -ge 2 ] \
+            || { echo "ORIENTACAO: esperava 2x sensorLandscape(0x6), obtido $ORIENT"; exit 1; }
+          BAD=$($ANDROID_HOME/build-tools/34.0.0/aapt dump xmltree \
+            $APK AndroidManifest.xml | grep -c "screenOrientation.*0xa" || true)
+          [ "$BAD" -eq 0 ] \
+            || { echo "ORIENTACAO: fullSensor(0xa) presente"; exit 1; }
           # o source não pode ter fullSensor (regresso proibido)
           ! grep -q "fullSensor" android/app/src/main/AndroidManifest.xml \
             || { echo "MANIFEST: fullSensor proibido (M9/A1)"; exit 1; }
