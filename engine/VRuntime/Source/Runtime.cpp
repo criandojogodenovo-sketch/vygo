@@ -89,14 +89,18 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
                    {}, desc.platform.appName);
 
     // ---- 3. renderer Vulkan ------------------------------------------------
+    // ETAPA 4 (CI): wantRenderer=false salta o Vulkan por completo
+    // (testes de plataforma VRT-002 — ver comentário no RuntimeDesc).
+    // superfície (se o backend a disponibilizar) — necessária ANTES da
+    // instância para pedir as extensões certas (usada também no passo 6)
+    vp::ISDL3Surface* sdlSurface = vp::AsSDL3Surface(m_platform.get());
+
+    if (desc.wantRenderer)
+    {
     RT_LOGI("RT-04 renderer Vulkan: minimo VK_API_VERSION_1_1; 1.2/1.3 nao sao exigidos");
     vr::SetDiagnostics(m_diag.get());
     vr::SetSwapchainDiagnostics(m_diag.get());
     vr::SetRenderSystemDiagnostics(m_diag.get());
-
-    // superfície (se o backend a disponibilizar) — necessária ANTES da instância
-    // para pedir as extensões certas
-    vp::ISDL3Surface* sdlSurface = vp::AsSDL3Surface(m_platform.get());
 
     const vr::RendererState rs = [&]()
     {
@@ -114,7 +118,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         return m_renderer->Initialize(rdesc);
     }();
 
-    auto rendererNotes = [&]()
+    [[maybe_unused]] auto rendererNotes = [&]()
     {
         std::string out;
         for (const std::string& note : m_renderer->Trace().notes)
@@ -154,6 +158,13 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
                 m_renderer->DescribeState().c_str(), rendererNotes().c_str());
         m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 7),
                        "Vulkan indisponivel neste ambiente — engine continua sem renderizacao");
+    }
+    } // wantRenderer — ETAPA 4: sem Vulkan (testes de plataforma VRT-002)
+    else
+    {
+        RT_LOGI("RT-04 wantRenderer=false: sem Vulkan (contrato de plataforma)");
+        m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 6),
+                       "wantRenderer=false — runtime sem renderizacao (teste de plataforma)");
     }
 
     // ---- 4. cena ------------------------------------------------------------

@@ -37,6 +37,15 @@ struct RuntimeDesc
     i32                maxFrames = -1;
     /// Sem cor ANSI na consola (CI/logs redirecionados).
     bool               colorConsole = true;
+    /// CI/ETAPA 4: NÃO criar instância/dispositivo Vulkan. Para testes
+    /// cujo contrato é da PLATAFORMA (janelas VRT-002): o lavapipe 26.2
+    /// (ubuntu-26.04 CI) crasheia NUMA THREAD PRÓPRIA no primeiro draw
+    /// PBR quando a instância tem as extensões de surface da SDL
+    /// offscreen (SEGV dentro de libvulkan_lvp.so, thread T5 criada no
+    /// vkCreateDevice — ver ASan do job gcc). O render continua coberto
+    /// pelos suites renderer/render_offscreen/assets e pelo E2E do
+    /// editor (xvfb com X11 real, onde o driver não crasha).
+    bool               wantRenderer = true;
 };
 
 /// Estado dos subsistemas para relatório honesto.

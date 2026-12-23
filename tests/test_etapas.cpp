@@ -39,7 +39,10 @@ namespace
 std::string TestRoot(const char* tag)
 {
     std::error_code ec;
-    const std::string root = "/tmp/vygo_test_etapas_" + std::string(tag);
+    // RELATIVO ao working dir (como test_scene_serialization): "/tmp"
+    // não existe no Windows (MSVC CI) — SaveScene falhava silenciosamente
+    // e os testes de gravar/abrir falhavam em cascata.
+    const std::string root = "vtest_tmp_etapas_" + std::string(tag);
     std::filesystem::remove_all(root, ec);
     return root;
 }

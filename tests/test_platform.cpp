@@ -217,22 +217,20 @@ VTEST(plataforma_runtime_initialize_duplo)
     vrt::RuntimeDesc desc;
     desc.platform = WindowDesc("RuntimeApp");
     desc.maxFrames = 2;
-    // FASE1/F2 FIX: render offscreen (sem swapchain). Com ICD Vulkan
-    // presente (lavapipe na CI), a swapchain no driver offscreen da SDL
-    // deadlockava o Run() (threads llvmpipe em futex; job Linux >1h).
-    // O contrato VRT-002 é da PLATAFORMA (uma janela); o render com
-    // janela real é exercido pelo E2E do editor (xvfb) e pelo suite
-    // renderer (offscreen readback).
-    desc.renderer.offscreen = true;
-    // FASE1/F2 FIX: render OFFSCREEN (sem swapchain). Com um ICD Vulkan
-    // presente (lavapipe na CI), criar uma SWAPCHAIN no driver offscreen
-    // da SDL deadlockava o Run() (threads llvmpipe em futex — job Linux
-    // pendurado >1h). O contrato VRT-002 em teste é da PLATAFORMA (uma
-    // janela); o caminho de render com janela real é exercido pelo E2E
-    // do editor (xvfb) e pelo suite renderer (offscreen readback).
-    desc.renderer.offscreen = true;
-    desc.renderer.offscreenWidth = 256;
-    desc.renderer.offscreenHeight = 256;
+    // FASE1/F2 FIX: o contrato VRT-002 é da PLATAFORMA (uma janela pelo
+    // caminho do Runtime: CreatePlatform devolve o backend JÁ
+    // inicializado; o Runtime NÃO volta a chamar Initialize do backend —
+    // era o duplicado que gerava o 2.º SDL_CreateWindow). O render com
+    // janela real é exercido pelo E2E do editor (xvfb) e pelos suites
+    // renderer/render_offscreen/assets (offscreen readback).
+    //
+    // ETAPA 4 (CI): SEM Vulkan neste teste. Com lavapipe 26.2
+    // (ubuntu-26.04), a instância com extensões de surface da SDL
+    // offscreen + primeiro draw PBR => SEGV numa thread interna do
+    // driver (libvulkan_lvp.so; stack no ASan do job gcc). Bug do
+    // driver, não do contrato em teste: wantRenderer=false isola a
+    // plataforma; o render continua coberto pelos suites dedicados.
+    desc.wantRenderer = false;
 
     vrt::Runtime rt;
     VTEST_CHECK(rt.Initialize(desc));
