@@ -138,6 +138,10 @@ public:
     /// Cria objeto raiz com VTransform (+ VMeshRenderer opcional).
     [[nodiscard]] vc::ObjectId CreateObject(const std::string& name,
                                             bool withMesh = true);
+    /// T5: cria objeto com MESH ESPECÍFICA ("cube"/"capsule"; vazio =>
+    /// sem renderer). Usado pelo "+ Objeto" (Vazio/Cubo/Cápsula).
+    [[nodiscard]] vc::ObjectId CreateObjectWithMesh(const std::string& name,
+                                                    const std::string& meshName);
     /// Cria filho do objeto selecionado (ou raiz se nada selecionado).
     [[nodiscard]] vc::ObjectId CreateChild(const std::string& name);
 

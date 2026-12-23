@@ -762,6 +762,52 @@ void RenderSystem::CopyBufferFixed(VkDeviceMemory memory, VkDeviceSize size, con
 
 // ------------------------------------------------------------------- frame
 
+// ------------------------------------------------- T3: pré-rotação (NDC)
+
+// Derivação (conteúdo lógico W_l x H_l -> buffer W_b x H_b rodado):
+// a projeção da cena/UI mapeia o conteúdo para NDC [-1,1]^2. O buffer é
+// "a mesma imagem rodada pelo transform T". Queremos R tal que
+// clip_b = R * clip_l produza exatamente isso, SEM esticar:
+//  - 90°:  o buffer tem W_b=H_l, H_b=W_l. Um ponto NDC (x,y) do conteúdo
+//          aparece no buffer em (y, -x) (rotação +90 em torno de Z, eixo
+//          Y do buffer para baixo). Matriz: [c -s; s c] com c=0,s=1 e
+//          inversão de sinal em Y (NDC Y cresce para cima, buffer para
+//          baixo) — resultado: x_b = y_l ; y_b = -x_l.
+//  - 180°: x_b = -x_l ; y_b = -y_l (W_b=W_l, H_b=H_l).
+//  - 270°: x_b = -y_l ; y_b = x_l.
+// Como [-1,1] mapeia 1:1 nos dois espaços (o aspect já foi composto na
+// projection com o aspecto LÓGICO), a troca de eixos não estica.
+vc::math::Mat4 RenderSystem::NdcRotation(VkSurfaceTransformFlagBitsKHR t,
+                                         u32 contentW, u32 contentH)
+{
+    vc::math::Mat4 r = vc::math::Mat4::Identity();
+    // membros [coluna][linha] (convenção do Math.hpp: m[c][r])
+    switch (t)
+    {
+    case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+        // x_b = y_l ; y_b = -x_l
+        // (x_b = m[0][0]*x + m[1][0]*y => m[1][0]=1 dá x_b=y_l;
+        //  y_b = m[0][1]*x + m[1][1]*y => m[0][1]=-1 dá y_b=-x_l)
+        r = vc::math::Mat4::Identity();
+        r.m[0][0] = 0.0f; r.m[0][1] = -1.0f;
+        r.m[1][0] = 1.0f;  r.m[1][1] = 0.0f;
+        break;
+    case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+        r.m[0][0] = -1.0f;
+        r.m[1][1] = -1.0f;
+        break;
+    case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+        // x_b = -y_l ; y_b = x_l
+        r.m[0][0] = 0.0f; r.m[0][1] = 1.0f;
+        r.m[1][0] = -1.0f; r.m[1][1] = 0.0f;
+        break;
+    default:
+        break; // IDENTITY (e mirrors não suportados: identidade)
+    }
+    (void)contentW; (void)contentH; // NDC é normalizado; sem escala extra
+    return r;
+}
+
 FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
                                       const vc::math::Mat4& viewProj,
                                       const TexturePool* currentTextures)
@@ -912,6 +958,17 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
                                        const std::vector<RenderItem>& items,
                                        const vc::math::Mat4& viewProj)
 {
+    // T3: estado do frame para pré-rotação — exposto ao overlay ImGui e
+    // ao input (mapear o toque do BUFFER para o espaço LÓGICO da UI,
+    // o que o utilizador vê). IDENTITY => rotação nula.
+    m_framePreRotated = !m_desc.offscreen && m_swapchain.NeedsContentRotation();
+    m_frameTransform  = m_framePreRotated ? m_swapchain.Transform()
+                                          : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    m_frameContentW   = m_width;
+    m_frameContentH   = m_height;
+    if (m_framePreRotated && m_swapchain.IsRotated90())
+        std::swap(m_frameContentW, m_frameContentH);
+
     VkCommandBufferBeginInfo bi{};
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     vkBeginCommandBuffer(cmd, &bi);
@@ -933,18 +990,44 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
 
     vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
 
-    // viewport + scissor dinâmicos
+    // T3: PRÉ-ROTAÇÃO (fallback: surface sem IDENTITY — Android antigo).
+    // O buffer é apresentado já rodado pelo hardware; renderizamos o
+    // conteúdo rodado NO MESMO SENTIDO para o utilizador o ver direito.
+    // IDENTITY (caminho normal): rot=0 — custo zero, nada muda.
+    // (m_framePreRotated/m_frameContentW/H já calculados no topo.)
+
+    // viewport + scissor dinâmicos (espaço do BUFFER — conteúdo rodado)
     VkViewport viewport{0.0f, 0.0f, static_cast<f32>(m_width), static_cast<f32>(m_height), 0.0f, 1.0f};
     VkRect2D scissor{{0, 0}, {m_width, m_height}};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    // 1. sólidos
+    // viewProj EFETIVO: rotação NDC aplicada ao conteúdo quando pré-rodado
+    // (a cena é composta para o aspecto LÓGICO e a matriz roda-a para o
+    // buffer W x H sem esticar).
+    vc::math::Mat4 effViewProj = viewProj;
+    if (m_framePreRotated)
+    {
+        const vc::math::Mat4 R = NdcRotation(m_frameTransform,
+                                             m_frameContentW, m_frameContentH);
+        effViewProj = R * viewProj;
+    }
+
+    // 1. sólidos — APENAS meshes PNC (m_meshIsPnu=false).
+    // M10/T1: um mesh PNUT (importado; stride 56B vs 36B do PNC) cujo
+    // material falhou caía aqui e era desenhado com o pipeline PNC —
+    // bytes interpretados com stride errado => triângulos aleatórios.
+    // PNUT segue EXCLUSIVAMENTE pelo pipeline PBR (2), com material
+    // default se o próprio falhar (fallback válido, nunca lixo).
     bool boundSolid = false;
     for (const RenderItem& item : items)
     {
         if (item.isLine) continue;
         if (item.meshId < 0 || static_cast<usize>(item.meshId) >= m_meshes.size()) continue;
+        // T1: nunca desenhar PNUT com o pipeline PNC
+        if (item.meshId < static_cast<int>(m_meshIsPnu.size()) &&
+            m_meshIsPnu[static_cast<usize>(item.meshId)])
+            continue;
         const GpuMesh& mesh = m_meshes[static_cast<usize>(item.meshId)];
         if (mesh.vertexBuffer == VK_NULL_HANDLE) continue;
 
@@ -956,7 +1039,7 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
 
         PushConstants push;
         push.model = item.model;
-        push.viewProj = viewProj;
+        push.viewProj = effViewProj; // T3: com pré-rotação NDC se ativa
         vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
                            0, sizeof(PushConstants), &push);
 
@@ -978,7 +1061,7 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
     //    M7 FIX B: PBR ANTES das linhas — os gizmos (linhas) ficam por
     //    CIMA de tudo (o modelo importado pintava por cima do gizmo)
     if (m_frameTextures != nullptr)
-        DrawPbrItems(cmd, items, viewProj, m_frameTextures);
+        DrawPbrItems(cmd, items, effViewProj, m_frameTextures); // T3
 
     // 3. linhas POR ÚLTIMO (grelha, eixos, gizmos) — overlay de tudo.
     //    M7 FIX B: vkCmdSetLineWidth com clamp do device (1px era
@@ -1010,7 +1093,11 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
         m_stats.drawCalls++;
     }
 
-    // overlay do editor (ImGui): dentro do render pass, após a cena
+    // overlay do editor (ImGui): dentro do render pass, após a cena.
+    // T3: quando há pré-rotação (fallback sem IDENTITY), o overlay é
+    // PRÉ-RODADO em RenderPreRotatedImGui() ANTES de chamar o callback
+    // (a rotação dos vértices/clip-rects é feita no draw data). Com
+    // IDENTITY (caminho normal) o callback desenha como sempre.
     if (m_overlayFn != nullptr)
         m_overlayFn(m_overlayUser, cmd);
 
@@ -1656,21 +1743,33 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
 {
     if (m_pbrPipeline == VK_NULL_HANDLE || textures == nullptr) return;
 
+    // T1: fallback — se o material do item falhou (id<0/inválido),
+    // desenhar com o material DEFAULT (cinza fosco, sem texturas):
+    // o mesh PNUT deixa de ser lixo/nothing e continua visível.
+    if (m_defaultMaterialId < 0)
+        m_defaultMaterialId = CreateMaterial(GpuMaterial{}, nullptr,
+                                             "default-fallback");
+    const int fallbackMat = m_defaultMaterialId; // pode continuar -1
+    // (se nem o default pôde ser criado, os itens sem material são
+    //  saltados — nunca desenhados com pipeline errado)
+
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrPipeline);
     BindLights(cmd); // set 1: UBO de luzes
 
     for (const RenderItem& it : items)
     {
-        if (it.materialId < 0) continue; // 5B.2: bounds check abaixo
-        if (it.materialId >= static_cast<int>(m_materials.size())) continue;
         if (it.meshId < 0 || it.meshId >= static_cast<int>(m_meshes.size()))
             continue;
         if (it.meshId >= static_cast<int>(m_meshIsPnu.size()) ||
             !m_meshIsPnu[it.meshId])
             continue; // mesh PNC ou tabela por cobrir: outro pipeline
 
-        const GpuMaterial& mat = m_materials[it.materialId];
-        if (!mat.valid) continue;
+        int matId = it.materialId;
+        if (matId < 0 || matId >= static_cast<int>(m_materials.size()) ||
+            !m_materials[matId].valid)
+            matId = fallbackMat; // T1: fallback default
+        if (matId < 0) continue; // nem default: não desenhar (não lixo)
+        const GpuMaterial& mat = m_materials[matId];
         const GpuMesh& mesh = m_meshes[it.meshId];
 
         PushConstants pc;
@@ -1710,6 +1809,7 @@ void RenderSystem::ShutdownPbr()
     }
     m_materials.clear();
     m_materialFree.clear();
+    m_defaultMaterialId = -1; // T1: default pertencia a m_materials (limpo)
     if (m_pbrPipeline != VK_NULL_HANDLE)
         vkDestroyPipeline(dev, m_pbrPipeline, nullptr);
     if (m_pbrLayout != VK_NULL_HANDLE)

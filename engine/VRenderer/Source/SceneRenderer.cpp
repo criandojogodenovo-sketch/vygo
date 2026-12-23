@@ -25,6 +25,8 @@ bool SceneRenderer::Initialize(RenderSystem* rs)
     // meshes built-in do viewport
     if (m_rs->MeshId("cube") < 0)
         m_rs->UploadMesh(MakeCube(), "cube");
+    if (m_rs->MeshId("capsule") < 0) // T5: "+ Objeto" do editor
+        m_rs->UploadMesh(MakeCapsule(), "capsule");
     if (m_rs->MeshId("grid") < 0)
         m_rs->UploadMesh(MakeGrid(10), "grid");
     if (m_rs->MeshId("axes") < 0)

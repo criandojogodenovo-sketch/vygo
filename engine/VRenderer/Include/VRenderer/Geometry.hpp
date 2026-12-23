@@ -77,6 +77,12 @@ struct MeshPNUT
 /// Cubo unitário centrado na origem (lado 1), com normais e cor base.
 [[nodiscard]] GeneratedMesh MakeCube(f32 r = 0.85f, f32 g = 0.20f, f32 f32b = 0.24f);
 
+/// T5: cápsula unitária (raio 0.25, cilindro 0.5 => altura total 1),
+/// eixo Y, normais suaves por vértice (hemisférios + cinta). Usada no
+/// "+ Objeto" do editor; picking via AABB real (±0.25 xz, ±0.5 y).
+[[nodiscard]] GeneratedMesh MakeCapsule(f32 r = 0.85f, f32 g = 0.20f,
+                                        f32 b = 0.24f);
+
 /// Grelha 3D no plano XZ (linhas), halfExtent em células, espaçamento 1.
 /// Linhas principais (eixos) com cor própria; secundárias esbatidas.
 [[nodiscard]] GeneratedMesh MakeGrid(i32 halfExtent = 10,

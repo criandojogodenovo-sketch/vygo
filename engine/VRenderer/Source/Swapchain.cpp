@@ -12,9 +12,11 @@
 #if defined(__ANDROID__)
 #include <android/log.h>
 #define SW_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#define SW_LOGW(...) __android_log_print(ANDROID_LOG_WARN, "VYGO", __VA_ARGS__)
 #define SW_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VYGO", __VA_ARGS__)
 #else
 #define SW_LOGI(...) ((void)0)
+#define SW_LOGW(...) ((void)0)
 #define SW_LOGE(...) ((void)0)
 #endif
 
@@ -174,7 +176,21 @@ bool Swapchain::CreateInternal(u32 width, u32 height, std::string* outError)
     ci.imageSharingMode = sharing ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
     ci.queueFamilyIndexCount = sharing ? 2u : 0u;
     ci.pQueueFamilyIndices = sharing ? families : nullptr;
-    ci.preTransform = sup.caps.currentTransform;
+    // ---- T3: preTransform. ANTES usávamos currentTransform — em Android
+    // isso é tipicamente 90°/270° (o display nativo é portrait): sem rodar
+    // o CONTEÚDO, a cena e a UI apareciam rodadas 90° e esticadas.
+    // Estratégia: IDENTITY se suportado (o compositor roda; custo zero);
+    // senão ACEITAMOS currentTransform e o RenderSystem PRÉ-RODA a
+    // renderização (viewport/scissor + aspecto) — nunca conteúdo rodado
+    // a dobrar nem esticado.
+    m_preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    if ((sup.caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) == 0)
+    {
+        m_preTransform = sup.caps.currentTransform;
+        SW_LOGW("surface sem IDENTITY: preTransform=%u (pré-rotação no renderer)",
+                static_cast<unsigned>(m_preTransform));
+    }
+    ci.preTransform = m_preTransform;
     ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     ci.presentMode = presentMode;
     ci.clipped = VK_TRUE;
@@ -314,6 +330,38 @@ bool Swapchain::AcquireNext(VkSemaphore imageAvailable, u32* outIndex, bool* out
                                              imageAvailable, VK_NULL_HANDLE, outIndex);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { *outRecreate = true; return false; }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
+
+    // T3: rotação (180°/90°/270°) nem sempre gera VK_ERROR_OUT_OF_DATE —
+    // o Android pode entregar apenas SUBOPTIMAL (ou nada). Comparar o
+    // estado ATUAL da surface com o da swapchain ativa: extent mudou
+    // (resize/rotação) => recriar com o extent novo e reavaliar o
+    // transform (CreateInternal volta a preferir IDENTITY).
+    if (m_surface != VK_NULL_HANDLE && m_physical != VK_NULL_HANDLE)
+    {
+        VkSurfaceCapabilitiesKHR caps{};
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_physical, m_surface,
+                                                      &caps) == VK_SUCCESS)
+        {
+            const bool extentChanged =
+                caps.currentExtent.width != m_extent.width ||
+                caps.currentExtent.height != m_extent.height;
+            // T3: transform mudou?
+            //  - fallback (sem IDENTITY: preTransform==currentTransform):
+            //    qualquer mudança de currentTransform (ex.: flip 180°
+            //    90↔270) exige recriar com o transform novo;
+            //  - preTransform==IDENTITY: o compositor roda sozinho —
+            //    mudanças de currentTransform são irrelevantes (nada a
+            //    fazer; o conteúdo continua correto).
+            const bool transformChanged =
+                m_preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR &&
+                caps.currentTransform != m_preTransform;
+            if (extentChanged || transformChanged)
+            {
+                *outRecreate = true;
+                return false;
+            }
+        }
+    }
     return true;
 }
 

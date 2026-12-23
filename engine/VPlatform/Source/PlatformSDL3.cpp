@@ -603,6 +603,16 @@ private:
         m_sdlOwned = true;
         PLAT_LOGI("SDL_INIT_VIDEO ok");
 
+#if defined(__ANDROID__)
+        // T2: a app é LANDSCAPE por definição (M9/A1 sensorLandscape).
+        // Este hint diz ao SDL3 (ANTES da janela — é lido no create da
+        // surface Android) para recusar orientations portrait: a app
+        // abre direto na horizontal e o sistema nunca a propõe vertical,
+        // mesmo que o manifest seja ignorado por OEM/launcher.
+        SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+        PLAT_LOGI("SDL_HINT_ORIENTATIONS=LandscapeLeft LandscapeRight");
+#endif
+
         PLAT_LOGI("SDL_CreateWindow '%s' %ux%u (VULKAN|RESIZABLE)",
                   desc.windowTitle.c_str(), desc.windowWidth, desc.windowHeight);
         m_window = SDL_CreateWindow(desc.windowTitle.c_str(),

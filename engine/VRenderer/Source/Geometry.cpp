@@ -43,6 +43,70 @@ GeneratedMesh MakeCube(f32 r, f32 g, f32 b)
     return m;
 }
 
+// T5: cápsula unitária — 2 hemisférios + cinta, eixo Y, normais suaves
+// (posição normalizada nas calotas). Malha fechada única serve PNC.
+GeneratedMesh MakeCapsule(f32 r, f32 g, f32 b)
+{
+    GeneratedMesh m;
+    const f32 radius = 0.25f;   // raio
+    const f32 cylHalf = 0.25f;  // meia-altura da cinta (altura total 1)
+    const int segments = 20;    // divisões em volta
+    const int rings = 6;        // anéis por hemisfério
+
+    auto pushV = [&](f32 x, f32 y, f32 z)
+    {
+        const f32 len = std::sqrt(x * x + y * y + z * z);
+        const f32 inv = (len > 1e-6f) ? 1.0f / len : 0.0f;
+        m.vertices.push_back({x, y, z, x * inv, y * inv, z * inv, r, g, b});
+    };
+
+    // perfil de anéis (y, raio): calota superior (phi 0..90°), calota
+    // inferior (phi 90..180°) — a cinta é a ligação entre os extremos
+    // (y=±cylHalf, raio=radius).
+    struct Ring { f32 y; f32 rad; };
+    std::vector<Ring> ringsList;
+    for (int i = 0; i <= rings; ++i)
+    {
+        const f32 t = static_cast<f32>(i) / static_cast<f32>(rings);
+        const f32 phi = t * 1.5707963f;
+        ringsList.push_back({cylHalf + std::cos(phi) * radius,
+                             std::sin(phi) * radius});
+    }
+    for (int i = 1; i <= rings; ++i)
+    {
+        const f32 t = static_cast<f32>(i) / static_cast<f32>(rings);
+        const f32 phi = 1.5707963f + t * 1.5707963f;
+        ringsList.push_back({-cylHalf + std::cos(phi) * radius,
+                             std::sin(phi) * radius});
+    }
+
+    const int R = static_cast<int>(ringsList.size());
+    for (int ri = 0; ri < R; ++ri)
+        for (int si = 0; si < segments; ++si)
+        {
+            const f32 a = (static_cast<f32>(si) / static_cast<f32>(segments))
+                          * 6.2831853f;
+            pushV(std::cos(a) * ringsList[ri].rad, ringsList[ri].y,
+                  std::sin(a) * ringsList[ri].rad);
+        }
+
+    // índices entre anéis vizinhos (CCW visto de fora)
+    for (int ri = 0; ri + 1 < R; ++ri)
+        for (int si = 0; si < segments; ++si)
+        {
+            const int s2 = (si + 1) % segments;
+            const u32 a = static_cast<u32>(ri * segments + si);
+            const u32 b = static_cast<u32>(ri * segments + s2);
+            const u32 c = static_cast<u32>((ri + 1) * segments + s2);
+            const u32 d = static_cast<u32>((ri + 1) * segments + si);
+            m.indices.push_back(a); m.indices.push_back(b);
+            m.indices.push_back(c);
+            m.indices.push_back(a); m.indices.push_back(c);
+            m.indices.push_back(d);
+        }
+    return m;
+}
+
 GeneratedMesh MakeGrid(i32 halfExtent, f32 r, f32 g, f32 b)
 {
     GeneratedMesh m;

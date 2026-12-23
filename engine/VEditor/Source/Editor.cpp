@@ -152,6 +152,21 @@ vc::ObjectId Editor::CreateObject(const std::string& name, bool withMesh)
     return id;
 }
 
+vc::ObjectId Editor::CreateObjectWithMesh(const std::string& name,
+                                            const std::string& meshName)
+{
+    if (m_scene == nullptr) return vc::kInvalidObjectId;
+    const vc::ObjectId id = m_scene->CreateObject(UniqueName(name));
+    if (VObject* obj = m_scene->Find(id))
+    {
+        obj->GetTransform(); // garante transform
+        if (!meshName.empty())
+            obj->AddComponent<vygo::vo::VMeshRenderer>()->meshName = meshName;
+    }
+    Select(id);
+    return id;
+}
+
 vc::ObjectId Editor::CreateChild(const std::string& name)
 {
     if (m_scene == nullptr) return vc::kInvalidObjectId;

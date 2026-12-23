@@ -42,19 +42,21 @@ jobs:
       - name: Bootstrap headless com script Lua
         run: ./build/runtime/vygo-bootstrap --frames 120 --script scripts/main.lua --no-color
 
-      - name: Editor com assets (xvfb + lavapipe) — importa GLB, renderiza, persiste
+      - name: "Editor E2E (xvfb + lavapipe) — cena minima T4 + persistência"
         run: |
           cd ${{ github.workspace }}
           rm -rf CIAssetsProj
+          # T4 (M10): arranque = Cubo+MainCamera+Sun (3 objetos), SEM asset
+          # demo (duas_caixas.glb) e SEM "Filho". O import GLB continua
+          # coberto pelo test_assets (fixtures) e pelo seletor SAF.
           xvfb-run -a ./build/runtime/vygo-editor --project CIAssetsProj --frames 40 --no-color --screenshot editor_assets.ppm | tee edassets.log
-          grep -q "asset demo importado" edassets.log || { echo "ERRO: GLB nao importado"; exit 1; }
-          grep -q "asset demo instanciado" edassets.log || { echo "ERRO: asset nao instanciado"; exit 1; }
+          grep -q "render system pronto" edassets.log || { echo "ERRO: editor nao inicializou"; exit 1; }
           test -s editor_assets.ppm || { echo "ERRO: screenshot vazio"; exit 1; }
           grep -q "cena gravada" edassets.log || { echo "ERRO: cena nao gravada"; exit 1; }
-          # reabrir: persistencia dos assets na cena
-          # M7: arranque cria 6 objetos (Cubo+CaixaA+CaixaB+Filho+MainCamera+Sun)
+          if grep -q "duas_caixas" edassets.log; then echo "ERRO: asset demo ainda no arranque (T4)"; exit 1; fi
+          # reabrir: persistencia da cena minima
           xvfb-run -a ./build/runtime/vygo-editor --project CIAssetsProj --frames 10 --no-color | tee edassets2.log
-          grep -q "cena carregada: 6 objetos" edassets2.log || { echo "ERRO: cena com assets nao reabriu"; exit 1; }
+          grep -q "cena carregada: 3 objetos" edassets2.log || { echo "ERRO: cena nao reabriu com 3 objetos (T4)"; exit 1; }
 
       - name: Editor 3D completo (xvfb + lavapipe) — cria projeto, edita, grava cena
         run: |
@@ -68,6 +70,16 @@ jobs:
           # reabrir: persistencia validada
           xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 10 --no-color | tee editor2.log
           grep -q "cena carregada" editor2.log || { echo "ERRO: cena nao reaberta"; exit 1; }
+
+      - name: "Relatorio LINUX (por plataforma — nunca usar como prova de Android/Windows)"
+        if: always()
+        run: |
+          echo "==================== PLATAFORMA: LINUX ===================="
+          echo "LINUX: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
+          echo "(gcc + CTest completo + Vulkan lavapipe + E2E janela real)"
+          echo "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
+          echo "WINDOWS: NOT TESTED neste workflow (ver job 'Windows (MSVC)')"
+          echo "==========================================================="
 
 
   linux-asan:
@@ -85,6 +97,13 @@ jobs:
                  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSDL_WAYLAND=OFF
           cmake --build build-asan -j"$(nproc)"
           cd build-asan && ctest --output-on-failure
+      - name: "Relatorio LINUX-ASAN (por plataforma)"
+        if: always()
+        run: |
+          echo "=============== PLATAFORMA: LINUX (ASan+UBSan) ==============="
+          echo "LINUX-ASAN: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
+          echo "ANDROID: NOT TESTED | WINDOWS: NOT TESTED (neste workflow)"
+          echo "=============================================================="
         env:
           # M7 (2): as fugas reportadas nascem DENTRO do ICD lavapipe em
           # vkEnumeratePhysicalDevices (stacks <unknown module>, sem
@@ -109,3 +128,12 @@ jobs:
         run: cd build && ctest -C Release --output-on-failure
       - name: Bootstrap headless
         run: ./build/runtime/Release/vygo-bootstrap.exe --frames 60 --script scripts/main.lua --no-color
+      - name: "Relatorio WINDOWS (por plataforma — nunca usar como prova de Android/Linux)"
+        if: always()
+        run: |
+          Write-Host "==================== PLATAFORMA: WINDOWS ===================="
+          Write-Host ("WINDOWS: " + ('${{ job.status }}' -eq 'success' ? 'PASS' : 'FAIL'))
+          Write-Host "(MSVC + CTest + bootstrap headless)"
+          Write-Host "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
+          Write-Host "LINUX: NOT TESTED neste workflow (ver jobs Linux)"
+          Write-Host "============================================================"

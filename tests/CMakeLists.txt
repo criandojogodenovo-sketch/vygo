@@ -65,3 +65,9 @@ add_test(NAME m8 COMMAND vygo_test_m8)
 add_executable(vygo_test_android9 test_android9.cpp)
 target_link_libraries(vygo_test_android9 PRIVATE vygo_engine)
 add_test(NAME android9 COMMAND vygo_test_android9)
+
+# MARCO 10 (T6): regressão dos pontos 1-7 — PNUT/PNC, pré-rotação
+# (NdcRotation/MapBufferToContent), cena mínima, cápsula (+Objeto)
+add_executable(vygo_test_m10 test_m10.cpp)
+target_link_libraries(vygo_test_m10 PRIVATE vygo_engine)
+add_test(NAME m10 COMMAND vygo_test_m10)

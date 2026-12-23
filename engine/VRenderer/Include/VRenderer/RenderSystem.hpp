@@ -214,7 +214,15 @@ public:
     [[nodiscard]] const RenderStats& Stats() const { return m_stats; }
     [[nodiscard]] u32 Width() const { return m_width; }
     [[nodiscard]] u32 Height() const { return m_height; }
-    [[nodiscard]] f32 Aspect() const { return (m_height > 0) ? static_cast<f32>(m_width) / static_cast<f32>(m_height) : 1.0f; }
+    /// Aspecto LÓGICO do conteúdo (T3): em pré-rotação 90/270 o extent
+    /// do buffer está trocado — a câmara compõe para o que o utilizador
+    /// VÊ, não para o buffer (evita imagem esticada no fallback).
+    [[nodiscard]] f32 Aspect() const
+    {
+        if (m_height == 0) return 1.0f;
+        const f32 a = static_cast<f32>(m_width) / static_cast<f32>(m_height);
+        return (!m_desc.offscreen && m_swapchain.IsRotated90()) ? 1.0f / a : a;
+    }
     [[nodiscard]] u32 FramesInFlight() const { return m_desc.framesInFlight; }
     [[nodiscard]] u32 CurrentFrameIndex() const { return m_frameIndex; }
 
@@ -358,8 +366,72 @@ private:
     // info por meshId: se o mesh é PNU (true) ou PNC (false)
     std::vector<bool> m_meshIsPnu;
 
+    // T1: material default (cinza fosco) para meshes PNUT cujo material
+    // falhou — fallback do DrawPbrItems; -1 = ainda não criado/tentado
+    int m_defaultMaterialId = -1;
+
     // pool de texturas ativo no frame (para o draw PBR)
     const TexturePool* m_frameTextures = nullptr;
+
+    // --------------------------------------------- T3: pré-rotação do frame
+    // Estado do frame corrente (preenchido em RecordCommandBuffer):
+    // m_framePreRotated=true => o buffer é apresentado rodado pelo
+    // hardware (fallback sem IDENTITY) e o conteúdo foi pré-rodado.
+    // Exposto para o overlay ImGui pré-rodar a UI e para o input mapear
+    // o toque (buffer) para o espaço lógico do conteúdo (o que se vê).
+    bool m_framePreRotated = false;
+    VkSurfaceTransformFlagBitsKHR m_frameTransform =
+        VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    u32 m_frameContentW = 0; // dimensões LÓGICAS do conteúdo
+    u32 m_frameContentH = 0;
+
+public:
+    /// T3: true se o frame corrente está pré-rodado (fallback).
+    [[nodiscard]] bool FramePreRotated() const { return m_framePreRotated; }
+    /// T3: dimensões lógicas do conteúdo do frame corrente.
+    [[nodiscard]] u32 FrameContentWidth() const { return m_frameContentW; }
+    [[nodiscard]] u32 FrameContentHeight() const { return m_frameContentH; }
+    /// T3: transform do frame corrente (IDENTITY no caminho normal).
+    [[nodiscard]] VkSurfaceTransformFlagBitsKHR FrameTransform() const
+    {
+        return m_frameTransform;
+    }
+    /// T3: matriz NDC que roda o CONTEÚDO para o buffer pré-rodado
+    /// (fallback sem IDENTITY). contentW/H = dimensões lógicas.
+    [[nodiscard]] static vc::math::Mat4 NdcRotation(
+        VkSurfaceTransformFlagBitsKHR t, u32 contentW, u32 contentH);
+    /// T3: mapeia coordenadas do BUFFER (px da swapchain, espaço do
+    /// toque/cursor) para o espaço LÓGICO do conteúdo (cena/UI). Com
+    /// IDENTITY é a identidade. Inverso do NdcRotation aplicado ao
+    /// render — garante "o toque coincide com o que se vê".
+    [[nodiscard]] static void MapBufferToContent(
+        VkSurfaceTransformFlagBitsKHR t, u32 bufW, u32 bufH,
+        f32 inX, f32 inY, f32* outX, f32* outY)
+    {
+        switch (t)
+        {
+        case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+            // conteúdo rodado +90 no buffer: x_logic = inY,
+            // y_logic = bufW - inX (ver derivação em NdcRotation)
+            *outX = inY;
+            *outY = static_cast<f32>(bufW) - inX;
+            break;
+        case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+            *outX = static_cast<f32>(bufW) - inX;
+            *outY = static_cast<f32>(bufH) - inY;
+            break;
+        case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+            *outX = static_cast<f32>(bufH) - inY;
+            *outY = inX;
+            break;
+        default:
+            *outX = inX;
+            *outY = inY;
+            break;
+        }
+    }
+
+private:
 
     // -------------------------------------------------- luzes (5A.4)
     bool CreateLightsResources(); // layout+pool+ubo+set (uma vez)

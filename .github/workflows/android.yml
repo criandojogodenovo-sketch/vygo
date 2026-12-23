@@ -72,6 +72,11 @@ jobs:
             # raiz errada (divergência getFilesDir/getExternalFilesDir)
             $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
               | grep -q "Java_com_vygo_engine_MainActivity_nativeGetFilesRoot"
+            # T2 (M10): hint de orientação LANDSCAPE compilado no binário
+            # (SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"))
+            strings /tmp/lib-$ABI.so \
+              | grep -q "LandscapeLeft LandscapeRight" \
+              || { echo "T2: hint SDL_HINT_ORIENTATIONS ausente em $ABI"; exit 1; }
             strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
           done
           # M9/A1: orientação landscape PERMANENTE. 'aapt dump badging'
@@ -95,6 +100,22 @@ jobs:
           ! grep -q "fullSensor" android/app/src/main/AndroidManifest.xml \
             || { echo "MANIFEST: fullSensor proibido (M9/A1)"; exit 1; }
           echo "APK validado: DT_NEEDED + simbolos + JNI M9 + orientacao landscape OK"
+      - name: "Relatorio ANDROID (por plataforma — nunca usar como prova de Windows/Linux)"
+        if: always()
+        run: |
+          echo "==================== PLATAFORMA: ANDROID ===================="
+          echo "ANDROID (build+APK+gates): ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
+          echo "(assembleDebug NDK + ABIs arm64-v8a/x86_64 + DT_NEEDED + JNI"
+          echo " + sensorLandscape + SDL_HINT_ORIENTATIONS no binário)"
+          echo "---"
+          echo "ANDROID (no TELEFONE FISICO): NOT TESTED"
+          echo "  - rotação 90/180/270 do conteúdo e toque coincidente (T3)"
+          echo "  - hint de orientação ao abrir (T2)"
+          echo "  - cena mínima no primeiro arranque (T4)"
+          echo "  - '+Objeto' Vazio/Cubo/Cápsula por toque (T5)"
+          echo "  Requer dispositivo/emulador KVM — instalar o artefacto APK."
+          echo "WINDOWS: NOT TESTED neste workflow | LINUX: NOT TESTED neste workflow"
+          echo "============================================================="
       - uses: actions/upload-artifact@v4
         with:
           name: vygo-editor-debug-apk

@@ -486,7 +486,19 @@ void EditorUI::DrawToolbar()
                                                           : GizmoSpace::Global);
     SameLineWrap(ButtonWidth("+ Objeto"));
     if (ImGui::Button("+ Objeto"))
-        m_editor->CreateObject("Objeto");
+        ImGui::OpenPopup("+objeto");
+    if (ImGui::BeginPopup("+objeto"))
+    {
+        // T5: tipos de objeto — Vazio (só transform), Cubo (builtin
+        // "cube") e Cápsula (builtin "capsule", geometria MakeCapsule).
+        if (ImGui::MenuItem("Vazio"))
+            m_editor->CreateObjectWithMesh("Vazio", "");
+        if (ImGui::MenuItem("Cubo"))
+            m_editor->CreateObjectWithMesh("Cubo", "cube");
+        if (ImGui::MenuItem("Cápsula"))
+            m_editor->CreateObjectWithMesh("Cápsula", "capsule");
+        ImGui::EndPopup();
+    }
     SameLineWrap(ButtonWidth("+ Filho"));
     if (ImGui::Button("+ Filho"))
         m_editor->CreateChild("Filho");

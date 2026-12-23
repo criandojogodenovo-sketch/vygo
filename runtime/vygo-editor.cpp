@@ -107,8 +107,68 @@ ved::Ray CursorRay(int mouseX, int mouseY)
 
 void OverlayImGui(void*, VkCommandBuffer cmd)
 {
-    if (!g_app.noUI)
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+    if (g_app.noUI) return;
+    ImDrawData* dd = ImGui::GetDrawData();
+    if (dd == nullptr || !dd->Valid) return;
+
+    // T3: pré-rotação da UI (fallback: surface sem IDENTITY). O backend
+    // ImGui Vulkan projeta com DisplaySize (espaço lógico). Rodamos os
+    // VÉRTICES e CLIP-RECTS em CPU para o espaço do buffer (rodado) —
+    // a UI aparece direita no ecrã. IDENTITY: nada muda (custo zero).
+    vr::RenderSystem* rs = g_app.runtime ? g_app.runtime->Render() : nullptr;
+    if (rs != nullptr && rs->FramePreRotated() && dd->CmdListsCount > 0)
+    {
+        const VkSurfaceTransformFlagBitsKHR t = rs->FrameTransform();
+        const f32 w = static_cast<f32>(dd->DisplaySize.x);
+        const f32 h = static_cast<f32>(dd->DisplaySize.y);
+        // rotação de UM PONTO (px lógicos topo-esquerda Y-para-baixo ->
+        // px do buffer): igual ao MapBufferToContent INVERSO
+        // (conteúdo->buffer). Derivado de NdcRotation (ver RenderSystem).
+        const auto rot = [t, w, h](f32 x, f32 y,
+                                   f32* ox, f32* oy) 
+        {
+            switch (t)
+            {
+            case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+                *ox = h - y; *oy = x;       break;  // buffer: W_b=h, H_b=w
+            case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+                *ox = w - x; *oy = h - y;   break;
+            case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+                *ox = y; *oy = w - x;       break;
+            default: *ox = x; *oy = y;      break;
+            }
+        };
+        for (int n = 0; n < dd->CmdListsCount; ++n)
+        {
+            ImDrawList* dl = dd->CmdLists[n];
+            for (ImDrawVert& v : dl->VtxBuffer)
+            {
+                f32 rx, ry;
+                rot(v.pos.x, v.pos.y, &rx, &ry);
+                v.pos.x = rx; v.pos.y = ry;
+            }
+            for (ImDrawCmd& c : dl->CmdBuffer)
+            {
+                f32 x0, y0, x1, y1;
+                rot(c.ClipRect.x, c.ClipRect.y, &x0, &y0);
+                rot(c.ClipRect.z, c.ClipRect.w, &x1, &y1);
+                c.ClipRect.x = std::min(x0, x1);
+                c.ClipRect.y = std::min(y0, y1);
+                c.ClipRect.z = std::max(x0, x1);
+                c.ClipRect.w = std::max(y0, y1);
+            }
+        }
+        // o backend lê DisplaySize para a ortho e para o scissor do
+        // fb: trocar para o espaço do BUFFER (já rodado)
+        dd->DisplaySize.x = static_cast<float>(
+            (t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+             t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) ? h : w);
+        dd->DisplaySize.y = static_cast<float>(
+            (t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+             t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) ? w : h);
+    }
+
+    ImGui_ImplVulkan_RenderDrawData(dd, cmd);
 }
 
 /// Callback do painel Assets: importa (ou reimporta) o caminho pedido.
@@ -129,13 +189,51 @@ bool EditorImportCallback(void*, const std::string& path)
 /// dedo (PlatformSDL3) é a única fonte do cursor para UI E viewport.
 bool EditorSDLEventHook(void*, const void* sdlEvent)
 {
-    const SDL_Event* e = static_cast<const SDL_Event*>(sdlEvent);
+    SDL_Event* e = static_cast<SDL_Event*>(const_cast<void*>(sdlEvent));
     // dedos: deixar passar (política M9/A2) — processados no backend
     if (e->type == SDL_EVENT_FINGER_DOWN ||
         e->type == SDL_EVENT_FINGER_MOTION ||
         e->type == SDL_EVENT_FINGER_UP ||
         e->type == SDL_EVENT_FINGER_CANCELED)
         return false;
+
+    // T3: coerência do TOQUE com o que se VÊ. Em pré-rotação (fallback
+    // sem IDENTITY) o input chega no espaço do BUFFER; a UI/cena vivem
+    // no espaço LÓGICO. Remapeamos AS COORDENADAS do evento antes de
+    // qualquer consumidor (ImGui e plataforma recebem o mesmo valor —
+    // sem duplicação nem dessincronização). IDENTITY: custo zero.
+    if (g_app.runtime != nullptr)
+    {
+        vr::RenderSystem* rs = g_app.runtime->Render();
+        if (rs != nullptr && rs->FramePreRotated())
+        {
+            int bw = 0, bh = 0;
+            if (SDL_Window* win = static_cast<SDL_Window*>(
+                    g_app.runtime->Platform()->NativeWindow().handle))
+            {
+                SDL_GetWindowSizeInPixels(win, &bw, &bh);
+            }
+            if (bw > 0 && bh > 0)
+            {
+                const auto map = [&](f32& x, f32& y)
+                {
+                    f32 ox, oy;
+                    vr::RenderSystem::MapBufferToContent(
+                        rs->FrameTransform(), static_cast<u32>(bw),
+                        static_cast<u32>(bh), x, y, &ox, &oy);
+                    x = ox; y = oy;
+                };
+                switch (e->type)
+                {
+                case SDL_EVENT_MOUSE_MOTION:  map(e->motion.x, e->motion.y); break;
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                    map(e->button.x, e->button.y); break;
+                default: break; // FINGER já saiu acima; teclado não tem pos
+                }
+            }
+        }
+    }
     return ImGui_ImplSDL3_ProcessEvent(e);
 }
 
@@ -555,6 +653,9 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
                         -> vc::math::Vec3
     {
             const auto* am = static_cast<va::AssetManager*>(user);
+            // T5: builtins conhecidos (mesma geometria do Geometry.cpp)
+            if (meshName == "capsule") return {0.25f, 0.5f, 0.25f};
+            if (meshName == "cube" || meshName.empty()) return {0.5f, 0.5f, 0.5f};
             const va::AssetHandle h = am->Find(meshName);
             if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
             if (std::shared_ptr<va::ImportedModel> m = am->Get(h))
@@ -579,56 +680,11 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         g_app.ui.BindDiagnostics(&runtime.Diag());
     }
 
-    // cópia da fixture de demonstração para o projeto (1ª execução)
-    {
-        std::error_code ec;
-        std::filesystem::create_directories(
-            projectDir + "/Assets/Imported", ec);
-#if defined(VYGO_ANDROID)
-        // 5B.1: fixtures EMBUTIDAS no binário (o APK não empacota
-        // tests/fixtures): extraídas para o projeto na 1ª execução.
-        VYGO_STAGE("extraindo fixtures embutidas para o projeto");
-        for (const vygo::vp::EmbeddedFixture* fx =
-                 vygo::vp::kEmbeddedFixtures; fx->name != nullptr; ++fx)
-        {
-            const std::string dst = projectDir + "/Assets/Imported/" + fx->name;
-            if (std::filesystem::exists(dst, ec)) continue;
-            std::FILE* out = std::fopen(dst.c_str(), "wb");
-            if (out == nullptr)
-            {
-                VYGO_STAGE("aviso: nao foi possivel extrair %s", fx->name);
-                continue;
-            }
-            std::fwrite(fx->data, 1, fx->size, out);
-            std::fclose(out);
-        }
-#else
-        for (const char* f : {"duas_caixas.gltf", "duas_caixas.bin",
-                              "duas_caixas.glb", "checker.png"})
-        {
-            const std::string src =
-                std::string(VYGO_EDITOR_FIXTURES) + "/" + f;
-            const std::string dst = projectDir + "/Assets/Imported/" + f;
-            if (!std::filesystem::exists(dst, ec) &&
-                std::filesystem::exists(src, ec))
-                std::filesystem::copy_file(src, dst,
-                    std::filesystem::copy_options::overwrite_existing, ec);
-        }
-#endif
-        // importa a fixture (a partir da 2ª sessão o .gltf reimporta igual)
-        va::AssetResult ir = g_app.assets.ImportModel(
-            "Assets/Imported/duas_caixas.glb");
-        if (ir.ok)
-        {
-            std::printf("asset demo importado: Assets/Imported/duas_caixas.glb\n");
-            VYGO_STAGE("asset demo importado com sucesso");
-        }
-        else
-        {
-            std::printf("asset demo: %s\n", ir.message.c_str());
-            VYGO_STAGE("aviso: asset demo nao importado: %s", ir.message.c_str());
-        }
-    }
+    // T4: SEM fixture demo — a cena inicial é só Cubo + câmara + luz.
+    // (O bloco antigo extraía duas_caixas.gltf/.bin/.glb/checker.png e
+    // importava/instanciava o asset demo no arranque. Ficheiros já
+    // existentes em projetos do utilizador NÃO são apagados — apenas
+    // deixam de ser criados/instanciados automaticamente.)
 
     // cena inicial do projeto -> runtime; se vazia, cria conteúdo de arranque
     {
@@ -651,43 +707,14 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
                 std::printf("cena inicial vazia — criando conteudo de arranque\n");
 
             runtime.Scene().Clear();
-            // conteúdo de demonstração (cubo + filhos + câmara)
+            // T4: arranque MÍNIMO — Cubo, câmara e luz. Sem asset demo
+            // (duas_caixas.glb) e sem objetos-filho de demonstração.
             const vc::ObjectId cubeId =
                 g_app.editor.CreateObject("Cubo", true);
-
-            // asset demo (M4): instanciar o modelo importado na cena
-            if (va::AssetHandle ah = g_app.assets.Find(
-                    "Assets/Imported/duas_caixas.glb"); ah.IsValid())
-            {
-                if (std::shared_ptr<va::ImportedModel> mdl =
-                        g_app.assets.Get(ah))
-                {
-                    const vc::ObjectId rootId =
-                        ved::EditorUI::InstantiateModelToScene(
-                            &runtime.Scene(), &g_app.editor, mdl,
-                            "Assets/Imported/duas_caixas.glb");
-                    if (rootId != vc::kInvalidObjectId)
-                        std::printf("asset demo instanciado na cena (raiz id %u)\n",
-                                    rootId.index);
-                }
-            }
             if (vo::VObject* cube = runtime.Scene().Find(cubeId))
             {
-                // M7 FIX C: sem sobreposição com o asset demo (CaixaA/B
-                // em ±0.75x, 0.5y) — o Cubo vai para TRÁS e com escala 1
-                // (antes: (0,0.5,0) escala 1.2 engolia as caixas =>
-                // "cubos sobrepostos / transparente / triângulos")
-                cube->GetTransform()->position = {0.0f, 0.5f, -3.0f};
+                cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
                 cube->GetTransform()->scale = {1.0f, 1.0f, 1.0f};
-            }
-            const vc::ObjectId childId =
-                runtime.Scene().CreateChild(cubeId, "Filho");
-            if (vo::VObject* child = runtime.Scene().Find(childId))
-            {
-                // M7 FIX C: posição relativa ao pai (0,0,-3) => mundo
-                // (0,0.5,-6+0.5*2): à frente do cubo, sem colisões
-                child->GetTransform()->position = {0.0f, -0.25f, -2.0f};
-                child->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
             }
             const vc::ObjectId camId =
                 runtime.Scene().CreateObject("MainCamera");

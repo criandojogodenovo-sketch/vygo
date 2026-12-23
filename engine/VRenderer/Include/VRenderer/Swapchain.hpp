@@ -56,6 +56,33 @@ public:
     }
     [[nodiscard]] u32  Width() const { return m_extent.width; }
     [[nodiscard]] u32  Height() const { return m_extent.height; }
+    /// T3: transform ativo da swapchain (IDENTITY = sem pré-rotação).
+    [[nodiscard]] VkSurfaceTransformFlagBitsKHR Transform() const { return m_preTransform; }
+    /// T3: true se o renderer tem de PRÉ-RODAR o conteúdo (fallback:
+    /// surface sem IDENTITY — o engine de display aplica 90/180/270).
+    [[nodiscard]] bool NeedsContentRotation() const
+    {
+        return m_preTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+               m_preTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
+               m_preTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+    }
+    /// T3: true se o transform roda 90°/270° (extent "trocado" face ao
+    /// ecrã): o renderer tem de pré-rodar o conteúdo.
+    [[nodiscard]] bool IsRotated90() const
+    {
+        return m_preTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+               m_preTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+    }
+    /// T3: aspecto LÓGICO (o do conteúdo visto pelo utilizador). Com
+    /// pré-rotação 90/270 o extent do buffer está trocado — a câmara
+    /// compõe para o aspecto lógico, não para o do buffer.
+    [[nodiscard]] f32 LogicalAspect() const
+    {
+        if (m_extent.height == 0) return 1.0f;
+        const f32 a = static_cast<f32>(m_extent.width) /
+                      static_cast<f32>(m_extent.height);
+        return IsRotated90() ? 1.0f / a : a;
+    }
     [[nodiscard]] f32  Aspect() const
     {
         return (m_extent.height > 0) ? static_cast<f32>(m_extent.width) / static_cast<f32>(m_extent.height) : 1.0f;
@@ -97,6 +124,10 @@ private:
     VkFormat         m_format = VK_FORMAT_B8G8R8A8_UNORM;
     VkFormat         m_depthFormat = VK_FORMAT_D32_SFLOAT;
     VkExtent2D       m_extent{0, 0};
+    // T3: transform escolhido (IDENTITY quando suportado); 90/180/270
+    // implica PRÉ-ROTAÇÃO no RenderSystem (viewport/scissor/aspecto).
+    VkSurfaceTransformFlagBitsKHR m_preTransform =
+        VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
 
     std::vector<VkImage>       m_images;
     std::vector<VkImageView>   m_views;
