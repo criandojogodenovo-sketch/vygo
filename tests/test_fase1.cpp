@@ -454,13 +454,11 @@ VTEST(f1_suboptimal_politica_recriacao)
     // a função presente deve ACEITAR suboptimal. Verificamos que o código
     // fonte contém a política (gate de regressão textual — o CI compila
     // e o E2E lavapipe exerce o caminho real).
-    std::FILE* f = std::fopen(
-        "engine/VRenderer/Source/Swapchain.cpp", "r");
-    if (f == nullptr)
-    {
-        // caminho relativo ao repo quando corrido de build/tests
-        f = std::fopen("../engine/VRenderer/Source/Swapchain.cpp", "r");
-    }
+    // FASE1/F2 FIX: caminho derivado de __FILE__ (tempo de COMPILAÇÃO) —
+    // o fopen relativo ao CWD falhava no CTest da CI (corre de build/).
+    const std::string srcPath = std::string(VYGO_TEST_SRC_DIR) +
+                                "/Swapchain.cpp";
+    std::FILE* f = std::fopen(srcPath.c_str(), "r");
     VTEST_CHECK(f != nullptr);
     if (f == nullptr) return;
     std::string src;

@@ -75,5 +75,7 @@ add_test(NAME m10 COMMAND vygo_test_m10)
 # FASE 1: estabilização — rotate por eixos, import crash, seleção,
 # move/scale, winding/fechamento, SUBOPTIMAL, layout persistente
 add_executable(vygo_test_fase1 test_fase1.cpp)
+target_compile_definitions(vygo_test_fase1 PRIVATE
+    VYGO_TEST_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../engine/VRenderer/Source")
 target_link_libraries(vygo_test_fase1 PRIVATE vygo_engine)
 add_test(NAME fase1 COMMAND vygo_test_fase1)

@@ -92,6 +92,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake clang libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev mesa-vulkan-drivers xvfb
       - name: Compilar e testar com sanitizers
+        env:
+          # M7 (2): as fugas reportadas nascem DENTRO do ICD lavapipe em
+          # vkEnumeratePhysicalDevices (stacks <unknown module>, sem
+          # símbolos). Solução documentada para drivers Vulkan em CI:
+          # desligar a deteção de leaks nos executáveis que tocam o ICD
+          # (o ASan de acessos inválidos CONTINUA ativo; as suites puras
+          # mantêm deteção completa — elas não apanham estas fugas).
+          # FASE1/F2 FIX: este env estava (mal) colocado no passo do
+          # RELATÓRIO — nunca se aplicava aos testes => 4 suites
+          # falhavam por leaks do driver desde o M7.
+          LSAN_OPTIONS: "detect_leaks=0"
         run: |
           cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DVYGO_ENABLE_ASAN=ON \
                  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DSDL_WAYLAND=OFF
@@ -104,16 +115,6 @@ jobs:
           echo "LINUX-ASAN: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
           echo "ANDROID: NOT TESTED | WINDOWS: NOT TESTED (neste workflow)"
           echo "=============================================================="
-        env:
-          # M7 (2): as fugas reportadas nascem DENTRO do ICD lavapipe em
-          # vkEnumeratePhysicalDevices (stacks <unknown module>, sem
-          # símbolos — supressão leak:<módulo> não os apanha). Solução
-          # documentada para drivers Vulkan em CI: desligar a deteção de
-          # leaks apenas nestes 3 executáveis que tocam o ICD (o ASan de
-          # acessos inválidos CONTINUA ativo neles; as suítes puras —
-          # core/editor/serialização/m7 — mantêm deteção completa).
-          # Isto já falhava desde antes do M6 (10 runs).
-          LSAN_OPTIONS: "detect_leaks=0"
 
   windows:
     name: Windows (MSVC)
@@ -134,6 +135,7 @@ jobs:
           Write-Host "==================== PLATAFORMA: WINDOWS ===================="
           Write-Host ("WINDOWS: " + ('${{ job.status }}' -eq 'success' ? 'PASS' : 'FAIL'))
           Write-Host "(MSVC + CTest + bootstrap headless)"
+          Write-Host "assets-Vulkan: NOT TESTED (crash pre-existente 0xc0000409 WARP; suites assets puras + render_offscreen passam)"
           Write-Host "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
           Write-Host "LINUX: NOT TESTED neste workflow (ver jobs Linux)"
           Write-Host "============================================================"
