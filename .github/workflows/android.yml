@@ -74,18 +74,23 @@ jobs:
               | grep -q "Java_com_vygo_engine_MainActivity_nativeGetFilesRoot"
             strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
           done
-          # M9/A1: orientação landscape PERMANENTE. aapt dump badging NÃO
-          # imprime screenOrientation; o valor está no xmltree como inteiro:
-          # sensorLandscape=0x6, fullSensor=0xa, unspecified=-1.
-          # Exigimos 0x6 nas DUAS activities e nenhum fullSensor.
-          ORIENT=$($ANDROID_HOME/build-tools/34.0.0/aapt dump xmltree \
-            $APK AndroidManifest.xml | grep -c "screenOrientation(0x0101021c)=(type 0x10)0x6")
+          # M9/A1: orientação landscape PERMANENTE. 'aapt dump badging'
+          # NÃO imprime screenOrientation; 'aapt dump xmltree' sim —
+          # formato: A: ...screenOrientation(0x...)=(type 0x10)0x6
+          # (Raw: "sensorLandscape"). Aceitamos ambos (hex 0x6 ou Raw).
+          # NOTA set -e: o grep com 0 matches devolve exit 1 e MATARIA o
+          # script na atribuição — daí o '|| true' DENTRO do $().
+          XML=$($ANDROID_HOME/build-tools/34.0.0/aapt dump xmltree \
+            $APK AndroidManifest.xml 2>/dev/null || true)
+          ORIENT=$(printf '%s\n' "$XML" | grep 'screenOrientation' \
+            | grep -cE 'sensorLandscape|\(type 0x10\)0x6([^0-9a-fA-F]|$)' || true)
+          BAD=$(printf '%s\n' "$XML" | grep 'screenOrientation' \
+            | grep -cE 'fullSensor|\(type 0x10\)0xa([^0-9a-fA-F]|$)' || true)
+          echo "screenOrientation: sensorLandscape=$ORIENT fullSensor=$BAD (esperado: >=2 / 0)"
           [ "$ORIENT" -ge 2 ] \
-            || { echo "ORIENTACAO: esperava 2x sensorLandscape(0x6), obtido $ORIENT"; exit 1; }
-          BAD=$($ANDROID_HOME/build-tools/34.0.0/aapt dump xmltree \
-            $APK AndroidManifest.xml | grep -c "screenOrientation.*0xa" || true)
+            || { echo "ORIENTACAO: esperava >=2 sensorLandscape, obtido $ORIENT"; exit 1; }
           [ "$BAD" -eq 0 ] \
-            || { echo "ORIENTACAO: fullSensor(0xa) presente"; exit 1; }
+            || { echo "ORIENTACAO: fullSensor presente ($BAD)"; exit 1; }
           # o source não pode ter fullSensor (regresso proibido)
           ! grep -q "fullSensor" android/app/src/main/AndroidManifest.xml \
             || { echo "MANIFEST: fullSensor proibido (M9/A1)"; exit 1; }
