@@ -106,9 +106,10 @@ enum UiCmd
     CMD_VIEWPORT_UP = 20,
     CMD_IMPORT_GLB = 21,     // text = caminho relativo copiado pela Activity
     CMD_TOGGLE_LIGHT_ENABLED = 22,
-    CMD_NEW_PROJECT = 23,    // text = rootDir
+    CMD_NEW_PROJECT = 23,    // text = rootDir (P2: troca de projecto SAF)
     CMD_OPEN_PROJECT = 24,   // text = rootDir
     CMD_CLEAR_TERMINAL = 25, // limpar o ring de diagnóstico (terminal)
+    CMD_IMPORT_RESULT = 26,  // P4: resultado do import (text= motivo, a= ok)
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -138,6 +139,17 @@ Snapshot             g_snap;
 std::mutex           g_snapMu;
 std::string          g_pendingImport; // import SAF pendente (Java->SDL)
 std::mutex           g_pendingImportMu;
+
+// P2: resultado da última troca de projecto (Java pergunta no poll)
+std::mutex g_switchMu;
+bool       g_lastProjectSwitchOk = true;
+char       g_lastProjectSwitchErr[128] = {};
+// P4: resultado do último import GLB (mensagem mostrada no ecrã)
+std::mutex g_importMsgMu;
+bool       g_lastImportOk = true;
+char       g_lastImportMsg[256] = {};
+// P2: rebind dos assets ao trocar de projecto (registado pelo editor)
+void (*g_assetsRebind)(const std::string& root) = nullptr;
 
 // ------------------------------------------------------------- helpers JSON
 
@@ -385,8 +397,30 @@ void ProcessCommand(const UiCommand& c)
 
     case CMD_NEW_PROJECT:
     case CMD_OPEN_PROJECT:
-        // gestão de projectos fica no activity (SAF); o editor reage
-        // por reinício de sessão — documentado no relatório
+        // P2 (SAF): troca de projecto pela camada PARTILHADA
+        // (EditorCommands::SwitchProject). A Activity copiou o projecto
+        // SAF para a pasta da app e passa a raiz em c.text; criar se
+        // não existir (novo) / abrir (a = 1 => novo). O resultado vai
+        // ao Java por g_lastProjectSwitch (notificada no próximo poll).
+        if (g_cmds != nullptr)
+        {
+            ved::ProjectDesc desc;
+            const bool ok = g_cmds->SwitchProject(
+                c.text, "Projeto", /*createIfMissing*/ c.a == 1, &desc,
+                [](void*, const std::string& root)
+                {
+                    // rebind dos assets: o AssetManager global do editor
+                    // (g_app) — via ponteiro registado em BindEditorUi
+                    if (g_assetsRebind != nullptr)
+                        g_assetsRebind(root);
+                });
+            std::lock_guard<std::mutex> lk(g_switchMu);
+            g_lastProjectSwitchOk = ok;
+            if (!ok) std::snprintf(g_lastProjectSwitchErr,
+                                   sizeof(g_lastProjectSwitchErr),
+                                   "impossivel abrir '%s'", c.text);
+            else g_lastProjectSwitchErr[0] = '\0';
+        }
         break;
 
     case CMD_CLEAR_TERMINAL:
@@ -535,6 +569,23 @@ std::string TakePendingImport()
     std::string out;
     out.swap(g_pendingImport);
     return out;
+}
+
+/// P4: resultado do import — o Java pergunta no poll e mostra o
+/// MOTIVO no ecrã (toast) quando falha.
+void ReportImportResult(bool ok, const std::string& message)
+{
+    std::lock_guard<std::mutex> lk(g_importMsgMu);
+    g_lastImportOk = ok;
+    std::snprintf(g_lastImportMsg, sizeof(g_lastImportMsg), "%s",
+                  message.c_str());
+}
+
+/// P2: o editor regista como religar os assets (AssetManager do g_app)
+/// quando a bridge troca de projecto (SwitchProject).
+void SetAssetsRebind(void (*fn)(const std::string& rootDir))
+{
+    g_assetsRebind = fn;
 }
 
 } // namespace vygo::vandroid
@@ -808,6 +859,48 @@ Java_com_vygo_engine_EditorJni_clearTerminal(JNIEnv*, jclass)
     UiCommand c;
     c.type = CMD_CLEAR_TERMINAL;
     PostCommand(c);
+}
+
+// ---- P2: troca de projecto (Activity copiou do SAF para a app) ----------
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_switchProject(JNIEnv* env, jclass,
+                                             jstring rootDir, jint isNew)
+{
+    UiCommand c;
+    c.type = CMD_NEW_PROJECT; // mesmo caso: cria se não existir (a=1)
+    c.a = isNew;
+    const char* utf = env->GetStringUTFChars(rootDir, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(rootDir, utf);
+    }
+    PostCommand(c);
+}
+
+// ---- P2/P4: resultados (poll Java) --------------------------------------
+
+/// P2: resultado da última troca de projecto: "ok" | "erro: motivo".
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_projectSwitchResult(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_switchMu);
+    std::string r = g_lastProjectSwitchOk
+        ? "ok"
+        : std::string("erro: ") + g_lastProjectSwitchErr;
+    return env->NewStringUTF(r.c_str());
+}
+
+/// P4: resultado do último import GLB: "ok" | "erro: motivo".
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_importResult(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_importMsgMu);
+    std::string r = g_lastImportOk
+        ? "ok"
+        : std::string("erro: ") + g_lastImportMsg;
+    return env->NewStringUTF(r.c_str());
 }
 
 } // extern "C"

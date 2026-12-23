@@ -108,6 +108,18 @@ public:
     [[nodiscard]] static ProjectError OpenProject(const std::string& rootDir,
                                                   ProjectDesc* outDesc);
 
+    /// P2 (SAF): TROCA o projeto da sessão — grava o atual (se houver
+    /// e estiver sujo), limpa a cena + undo/redo e abre o novo (cria
+    /// se não existir, quando createIfMissing). Devolve ok e preenche
+    /// outDesc. Camada PARTILHADA: Android (SAF) e desktop usam-no.
+    /// onAssetsRebind (opcional): o caller religa a AssetManager à
+    /// nova raiz (o commands não conhece o AssetManager).
+    bool SwitchProject(const std::string& rootDir, const std::string& name,
+                       bool createIfMissing, ProjectDesc* outDesc,
+                       void (*onAssetsRebind)(void* user,
+                                              const std::string& rootDir),
+                       void* rebindUser = nullptr);
+
     // ------------------------------------------------------- objetos
     /// ETAPA 3: cria por TIPO do catálogo ("sphere", "camera",
     /// "spot"...). Devolve o id (ou inválido). Registra undo.

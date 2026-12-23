@@ -43,6 +43,7 @@ public class MainActivity extends SDLActivity {
             @Override public void onImportGlb() { pickModelFile(); }
             @Override public void onNewProject() { newProject(); }
             @Override public void onOpenProject() { openProject(); }
+            @Override public void onSaveToSaf() { saveProjectToSaf(); }
             @Override public void onProjectsFolder() { pickProjectsFolder(); }
         });
         ViewGroup sdlContent = (ViewGroup) getContentView();
@@ -73,6 +74,7 @@ public class MainActivity extends SDLActivity {
         // este fluxo já não se perde).
         super.onPause();
         nativeSaveNow(); // síncrono, no ficheiro antes de regressar
+        saveProjectToSaf(); // P2: espelha o projecto na pasta SAF
     }
 
     private void startUiPoll() {
@@ -98,19 +100,148 @@ public class MainActivity extends SDLActivity {
 
     // ------------------------------------------------------------- menu
 
-    /** Novo projecto: apaga o estado da pasta corrente e reinicia. */
+    /** Novo projecto: cria na pasta SAF (ou da app se ainda não escolhida). */
     private void newProject() {
-        // ETAPA 2: projecto novo = repor a cena de arranque. A gestão
-        // por SAF (pasta escolhida) continua pelo item "Pasta de
-        // projectos". Simples e sem destruir dados: cria cena nova.
-        EditorJni.select(0); // limpa seleção
-        android.widget.Toast.makeText(this,
-                "Novo projecto: usa a pasta de projectos para mudar de local",
+        String name = "Projeto" + System.currentTimeMillis() % 1000;
+        if (treeUri() == null) {
+            // sem pasta SAF ainda: criar na pasta da APP (funciona já);
+            // o utilizador escolhe a pasta SAF em "Pasta de projectos"
+            String root = nativeGetFilesRoot();
+            String projRoot = new java.io.File(
+                    new java.io.File(root).getParentFile(), name)
+                    .getAbsolutePath();
+            EditorJni.switchProject(projRoot, 1);
+            toastResult("novo projecto", EditorJni.projectSwitchResult());
+            return;
+        }
+        // SAF: criar a estrutura na árvore e copiar para a app, depois
+        // trocar (o núcleo só lê/escreve a pasta da app — camada única)
+        String dir = "Projects/" + name;
+        String manifest = "{\"vygo_project\":true,\"version\":1,"
+                + "\"name\":\"" + name + "\",\"activeScene\":\"Main\","
+                + "\"scenes\":[{\"name\":\"Main\",\"path\":\"Scenes/Main.vscene\"}]}";
+        String scene = "{\"vygo_scene\":true,\"version\":1,\"name\":\"Main\","
+                + "\"objects\":[],\"activeCamera\":null}";
+        boolean ok = safWrite(dir + "/project.vygo", manifest)
+                  & safWrite(dir + "/Scenes/Main.vscene", scene);
+        if (!ok) { toast("Não foi possível criar na pasta SAF"); return; }
+        openProjectInApp(dir, name);
+        toastResult("novo projecto " + name, EditorJni.projectSwitchResult());
+    }
+
+    /** Abrir projecto: lista os projectos da pasta SAF (ou cria a escolha). */
+    private void openProject() {
+        if (treeUri() == null) {
+            pickProjectsFolder(); // primeiro uso: escolher a pasta
+            return;
+        }
+        // lista as subpastas Projects/<nome> com manifesto válido
+        java.util.List<String> names = new java.util.ArrayList<>();
+        try {
+            DocumentFile root = DocumentFile.fromTreeUri(this, treeUri());
+            DocumentFile projects = (root == null) ? null : root.findFile("Projects");
+            if (projects != null)
+                for (DocumentFile d : projects.listFiles())
+                    if (d != null && d.isDirectory() && d.findFile("project.vygo") != null)
+                        names.add(d.getName() == null ? "?" : d.getName());
+        } catch (Exception e) {
+            android.util.Log.w("VYGO", "listar projectos SAF: " + e);
+        }
+        if (names.isEmpty()) {
+            toast("Sem projectos na pasta — usa Novo projecto");
+            return;
+        }
+        final CharSequence[] items = names.toArray(new CharSequence[0]);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Abrir projecto")
+                .setItems(items, (d, which) -> {
+                    String name = String.valueOf(items[which]);
+                    openProjectInApp("Projects/" + name, name);
+                    toastResult("abrir " + name, EditorJni.projectSwitchResult());
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Copia um projecto da árvore SAF para a pasta da app e troca. */
+    private void openProjectInApp(String relDir, String name) {
+        String appRoot = new java.io.File(nativeGetFilesRoot())
+                .getParentFile().getAbsolutePath();
+        java.io.File dst = new java.io.File(appRoot, name);
+        try {
+            // manifesto + cena (o essencial; assets importados ficam no
+            // projecto SAF de origem e são copiados a pedido)
+            String manifest = safRead(relDir + "/project.vygo");
+            String scene = safRead(relDir + "/Scenes/Main.vscene");
+            if (manifest == null || manifest.isEmpty()) {
+                toast("Projecto SAF sem manifesto"); return;
+            }
+            new java.io.File(dst, "Scenes").mkdirs();
+            writeTextFile(new java.io.File(dst, "project.vygo"), manifest);
+            if (scene != null && !scene.isEmpty())
+                writeTextFile(new java.io.File(dst, "Scenes/Main.vscene"), scene);
+        } catch (Exception e) {
+            android.util.Log.w("VYGO", "copiar projecto SAF: " + e);
+            toast("Falha ao copiar: " + e);
+            return;
+        }
+        EditorJni.switchProject(dst.getAbsolutePath(), 0);
+    }
+
+    /** P2: gravar o projecto corrente de volta para a árvore SAF. */
+    private void saveProjectToSaf() {
+        if (treeUri() == null) return;
+        nativeSaveNow(); // cena -> pasta da app (síncrono)
+        String name = currentProjectName();
+        String appRoot = new java.io.File(nativeGetFilesRoot())
+                .getParentFile().getAbsolutePath();
+        java.io.File src = new java.io.File(appRoot, name);
+        String dir = "Projects/" + name;
+        String manifest = readTextFile(new java.io.File(src, "project.vygo"));
+        String scene = readTextFile(new java.io.File(src, "Scenes/Main.vscene"));
+        boolean ok = (manifest != null && safWrite(dir + "/project.vygo", manifest));
+        if (scene != null) ok &= safWrite(dir + "/Scenes/Main.vscene", scene);
+        toast(ok ? "Projecto gravado na pasta SAF" : "Falha ao gravar no SAF");
+    }
+
+    /** Nome do projecto corrente (pasta da app com manifesto mais recente). */
+    private String currentProjectName() {
+        String appRoot = new java.io.File(nativeGetFilesRoot())
+                .getParentFile().getAbsolutePath();
+        java.io.File root = new java.io.File(appRoot);
+        java.io.File[] dirs = root.listFiles(
+                f -> f.isDirectory() && new java.io.File(f, "project.vygo").exists());
+        if (dirs == null || dirs.length == 0) return "MeuProjeto";
+        java.io.File best = dirs[0];
+        for (java.io.File d : dirs)
+            if (d.lastModified() > best.lastModified()) best = d;
+        return best.getName();
+    }
+
+    private void writeTextFile(java.io.File f, String content) throws Exception {
+        try (java.io.OutputStream os = new java.io.FileOutputStream(f)) {
+            os.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    private String readTextFile(java.io.File f) {
+        try (java.io.InputStream is = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString("UTF-8");
+        } catch (Exception e) { return null; }
+    }
+
+    private void toast(String msg) {
+        android.widget.Toast.makeText(this, msg,
                 android.widget.Toast.LENGTH_LONG).show();
     }
 
-    private void openProject() {
-        pickProjectsFolder();
+    private void toastResult(String what, String result) {
+        toast(result != null && result.startsWith("ok")
+                ? what + ": OK" : what + " falhou — " + result);
     }
 
     // ------------------------------------------------------------- SAF
@@ -142,7 +273,16 @@ public class MainActivity extends SDLActivity {
                 } catch (SecurityException se) {
                     // algumas pastas não são persistíveis; seguem válidas nesta sessão
                 }
+                // P2: GUARDAR a pasta (prefs) — antes o URI escolhido
+                // perdia-se ao fechar a app e o SAF nunca era usado
+                getSharedPreferences("vygo", MODE_PRIVATE)
+                        .edit().putString("projectsTree", tree.toString())
+                        .apply();
                 nativeSetProjectsTree(tree.toString());
+                android.util.Log.i("VYGO", "P2: pasta de projectos SAF guardada: " + tree);
+                android.widget.Toast.makeText(this,
+                        "Pasta de projectos definida",
+                        android.widget.Toast.LENGTH_SHORT).show();
             } else {
                 android.widget.Toast.makeText(this,
                         "Cancelado — a usar a pasta actual",

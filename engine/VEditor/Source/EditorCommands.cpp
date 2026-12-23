@@ -4,6 +4,8 @@
 
 #include "VEditor/EditorCommands.hpp"
 
+#include <cstdio>
+
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
@@ -110,6 +112,52 @@ ProjectError EditorCommands::OpenProject(const std::string& rootDir,
                                          ProjectDesc* outDesc)
 {
     return ProjectManager::Open(rootDir, outDesc);
+}
+
+bool EditorCommands::SwitchProject(const std::string& rootDir,
+                                   const std::string& name,
+                                   bool createIfMissing,
+                                   ProjectDesc* outDesc,
+                                   void (*onAssetsRebind)(void*,
+                                                          const std::string&),
+                                   void* rebindUser)
+{
+    if (m_scene == nullptr) return false;
+
+    // 1. gravar o projeto atual (autosave da troca — nada se perde)
+    if (m_project != nullptr && m_dirty) SaveScene();
+
+    // 2. abrir/criar o novo
+    ProjectDesc desc;
+    ProjectError e = ProjectManager::Open(rootDir, &desc);
+    if (!e.ok)
+    {
+        if (!createIfMissing) return false;
+        e = ProjectManager::Create(rootDir, name, &desc);
+        if (!e.ok) return false;
+    }
+
+    // 3. repor a sessão: cena limpa + undo/redo inválidos (referenciam
+    // objectos que deixaram de existir) e cena do NOVO projeto carregada
+    if (m_editor != nullptr) m_editor->ResetForScene();
+    else m_scene->Clear();
+    m_scene->SetName(desc.activeScene.empty() ? "Main" : desc.activeScene);
+
+    // 4. ligar o novo projeto e recarregar (cena inicial vazia se novo)
+    const ProjectDesc* bindTarget = &desc;
+    if (outDesc != nullptr) *outDesc = desc;         // caller mantém o desc
+    m_project = (outDesc != nullptr) ? outDesc : bindTarget;
+    const bool loaded = LoadScene();
+    MarkSaved();
+
+    // 5. caller religa a AssetManager à nova raiz (fora daqui: o
+    // commands não conhece o AssetManager — separação de camadas)
+    if (onAssetsRebind != nullptr)
+        onAssetsRebind(rebindUser, rootDir);
+
+    std::printf("[VYGO] SwitchProject: %s (%s)\n", rootDir.c_str(),
+                loaded ? "cena carregada" : "cena vazia/nova");
+    return true;
 }
 
 // --------------------------------------------------------------- objetos

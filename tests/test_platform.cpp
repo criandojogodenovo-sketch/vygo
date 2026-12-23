@@ -224,17 +224,26 @@ VTEST(plataforma_runtime_initialize_duplo)
     // janela real é exercido pelo E2E do editor (xvfb) e pelos suites
     // renderer/render_offscreen/assets (offscreen readback).
     //
-    // ETAPA 4 (CI): SEM Vulkan neste teste. Com lavapipe 26.2
-    // (ubuntu-26.04), a instância com extensões de surface da SDL
-    // offscreen + primeiro draw PBR => SEGV numa thread interna do
-    // driver (libvulkan_lvp.so; stack no ASan do job gcc). Bug do
-    // driver, não do contrato em teste: wantRenderer=false isola a
-    // plataforma; o render continua coberto pelos suites dedicados.
-    desc.wantRenderer = false;
+    // P5: renderer REACTIVADO. A causa real do SEGV na CI era do NÚCLEO
+    // (commit 4892c2b): o Runtime NÃO inicializava o pool de texturas
+    // do SceneRenderer => material default do PBR com descriptors nunca
+    // escritos => primeiro draw PNU ligava lixo => lavapipe 26.2
+    // crasheava (SEGV na thread do driver; a mesa 25 local sobrevivia,
+    // por isso não reproduzia). Corrigido o pool + CreateMaterial falha
+    // controlado + material inválido nunca desenhado. Este teste volta
+    // a provar o caminho completo (Runtime+device+draw) na CI com ICD.
+    desc.renderer.offscreen = true;
+    desc.renderer.offscreenWidth = 256;
+    desc.renderer.offscreenHeight = 256;
 
     vrt::Runtime rt;
     VTEST_CHECK(rt.Initialize(desc));
     VTEST_CHECK(rt.SubsystemState().platform);
+    // P5: com ICD presente (CI lavapipe), o device fica pronto — os 2
+    // frames com draw PBR provam o fix do pool de texturas (4892c2b)
+    if (rt.SubsystemState().rendererDevice)
+        std::printf("    (P5: renderer ACTIVO — device pronto, draw PBR "
+                    "nos 2 frames)\n");
     // backend real (não headless) quando o offscreen está disponível
     const bool gotSdlBackend =
         std::string(rt.Platform()->BackendName()) == "SDL3";

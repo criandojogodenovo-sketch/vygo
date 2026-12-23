@@ -41,3 +41,4 @@ android/local.properties
 tools/diagnostic/reports/
 android-sdk/
 .vygo/
+.build-ci/

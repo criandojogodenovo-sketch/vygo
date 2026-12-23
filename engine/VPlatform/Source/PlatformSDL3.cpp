@@ -269,7 +269,16 @@ public:
                     break;
                 case SDL_EVENT_WINDOW_RESTORED:
                 case SDL_EVENT_WINDOW_EXPOSED:
+                    // P3 (ecrã escuro): ao voltar do selector SAF ou de
+                    // minimizado, o Android entrega uma superfície NOVA
+                    // (ANativeWindow recriado). A swapchain antiga fica
+                    // órfã e o próximo acquire falha em silêncio => ecrã
+                    // PRETO. Sinalizamos o Runtime (ConsumeWindowRestored)
+                    // para recriar a swapchain no próximo frame.
                     m_lifecycle = AppLifecycle::Running;
+                    m_windowRestored = true;
+                    PLAT_LOGI("P3: janela restaurada/exposta — "
+                              "swapchain a recriar (sinal ao Runtime)");
                     break;
 
                 // ETAPA 2 (autosave): o SO vai mandar a app para o
@@ -473,6 +482,15 @@ public:
         return r;
     }
 
+    /// P3 (ecrã escuro): a janela foi restaurada/exposta — o Runtime
+    /// recria a swapchain (superfície Android nova após selector/minimizar).
+    [[nodiscard]] bool ConsumeWindowRestored() override
+    {
+        const bool r = m_windowRestored;
+        m_windowRestored = false;
+        return r;
+    }
+
     // ---- ISDL3Surface (superfície Vulkan) ----
 
     [[nodiscard]] std::vector<const char*> VulkanInstanceExtensions() const override
@@ -673,6 +691,7 @@ private:
     bool         m_quitRequested = false;
     bool         m_pendingResize = false;
     bool         m_enteringBackground = false; // ETAPA 2: autosave hook
+    bool         m_windowRestored = false;     // P3: recriar swapchain
     void*        m_rawEventUser = nullptr;
     RawEventHook m_rawEventHook = nullptr;
 };

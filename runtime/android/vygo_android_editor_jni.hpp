@@ -20,4 +20,12 @@ void PumpAndroidUi();
 /// Import SAF pendente ("" se nada).
 std::string TakePendingImport();
 
+/// P4: resultado do último import (o Java mostra no ecrã via
+/// EditorJni.importResult). Chamado no thread SDL após ImportModel.
+void ReportImportResult(bool ok, const std::string& message);
+
+/// P2: regista o callback de rebind dos assets ao trocar de projecto
+/// (o SwitchProject corre na bridge e não conhece o g_app do editor).
+void SetAssetsRebind(void (*fn)(const std::string& rootDir));
+
 } // namespace vygo::vandroid

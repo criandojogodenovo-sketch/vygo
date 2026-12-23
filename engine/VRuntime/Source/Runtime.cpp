@@ -478,6 +478,25 @@ void Runtime::PumpCameraInput()
 
 void Runtime::RenderOneFrame()
 {
+    // P3 (ecrã escuro): janela restaurada (Android: voltar do selector
+    // SAF / de minimizado) => a superfície NATIVA é nova; a swapchain
+    // antiga fica órfã (acquire falha => ecrã preto). Recriar AGORA
+    // com as dimensões actuais da janela.
+    if (m_platform->ConsumeWindowRestored() && m_renderSystem != nullptr)
+    {
+        const vp::NativeWindowHandle rn = m_platform->NativeWindow();
+        const u32 rw = (rn.valid && rn.width > 0)
+            ? rn.width : m_renderSystem->Width();
+        const u32 rh = (rn.valid && rn.height > 0)
+            ? rn.height : m_renderSystem->Height();
+        m_renderSystem->NotifyResize(rw, rh);
+        m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 23),
+                       "janela restaurada — swapchain a recriar",
+                       {}, std::to_string(rw) + "x" + std::to_string(rh));
+        std::printf("[VYGO] P3: swapchain recriada (%ux%u) após restauro "
+                    "da janela\n", rw, rh);
+    }
+
     // resize pendente?
     const vp::NativeWindowHandle native = m_platform->NativeWindow();
     if (native.valid && (native.width != m_renderSystem->Width() ||

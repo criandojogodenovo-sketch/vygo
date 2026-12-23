@@ -286,6 +286,8 @@ void EditorFrameHook(void*)
                 std::fprintf(stderr,
                              "[VYGO] import SAF falhou (controlado): %s\n",
                              r.message.c_str());
+            // P4: o MOTIVO chega ao ecrã (toast/terminal) via poll Java
+            vandroid::ReportImportResult(r.ok, r.message);
         }
 
         vr::RenderSystem* rsA = g_app.runtime->Render();
@@ -887,6 +889,15 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     if (g_app.androidNativeUi)
     {
         vandroid::BindEditorUi(&runtime, &g_app.commands);
+        // P2 (SAF): troca de projecto — a bridge religa os assets à
+        // nova raiz (o SwitchProject corre na bridge, o AssetManager
+        // vive aqui). BindProject usa caminhos relativos à raiz nova.
+        vandroid::SetAssetsRebind([](const std::string& rootDir)
+        {
+            g_app.assets.BindProject(rootDir, nullptr);
+            std::printf("[VYGO] P2: assets religados a %s\n",
+                        rootDir.c_str());
+        });
         VYGO_STAGE("ETAPA2: UI nativa Android activa (sem ImGui)");
         runtime.SetEditorHook(nullptr, EditorFrameHook);
         runtime.SetBackgroundHook(nullptr,

@@ -187,6 +187,12 @@ public:
     /// O editor grava a cena antes de o SO poder matar o processo.
     [[nodiscard]] virtual bool ConsumeEnteringBackground() { return false; }
 
+    /// P3 (ecrã escuro): true se a janela foi restaurada/exposta desde
+    /// a última consulta (Android: voltar do selector SAF ou de
+    /// minimizado entrega uma superfície NOVA). O Runtime recria a
+    /// swapchain no próximo frame.
+    [[nodiscard]] virtual bool ConsumeWindowRestored() { return false; }
+
     /// Janela nativa (para criação de VkSurfaceKHR); inválida em headless.
     [[nodiscard]] virtual NativeWindowHandle NativeWindow() const = 0;
 

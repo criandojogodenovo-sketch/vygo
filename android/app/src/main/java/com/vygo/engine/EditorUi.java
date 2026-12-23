@@ -83,6 +83,8 @@ public final class EditorUi {
         void onImportGlb();
         void onNewProject();
         void onOpenProject();
+        /** P2: gravar o projecto corrente na pasta SAF escolhida. */
+        void onSaveToSaf();
         void onProjectsFolder();
     }
 
@@ -203,6 +205,7 @@ public final class EditorUi {
         PopupMenu pm = new PopupMenu(activity, anchor);
         pm.getMenu().add("Novo projecto");
         pm.getMenu().add("Abrir projecto");
+        pm.getMenu().add("Gravar na pasta (SAF)");
         pm.getMenu().add("Pasta de projectos");
         pm.getMenu().add("Definições (snap)");
         pm.getMenu().add("Repor disposição");
@@ -210,6 +213,7 @@ public final class EditorUi {
             String t = String.valueOf(item.getTitle());
             if (t.startsWith("Novo")) cb.onNewProject();
             else if (t.startsWith("Abrir")) cb.onOpenProject();
+            else if (t.startsWith("Gravar")) cb.onSaveToSaf();
             else if (t.startsWith("Pasta")) cb.onProjectsFolder();
             else if (t.startsWith("Definições")) showSnapDialog(anchor);
             else if (t.startsWith("Repor")) resetLayout();

@@ -329,6 +329,25 @@ bool Swapchain::AcquireNext(VkSemaphore imageAvailable, u32* outIndex, bool* out
     const VkResult r = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
                                              imageAvailable, VK_NULL_HANDLE, outIndex);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { *outRecreate = true; return false; }
+    // P3 (ecrã escuro): superfície destruída pelo Android (selector SAF/
+    // minimizar recriam o ANativeWindow) — sem isto o acquire falhava em
+    // SILÊNCIO todos os frames e o ecrã ficava preto para sempre.
+    // Recriar (a VkSurfaceKHR é recriada pelo SDL; a swapchain não).
+    if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
+    {
+        std::printf("[VYGO] P3: acquire %s — swapchain a recriar\n",
+                    r == VK_ERROR_SURFACE_LOST_KHR
+                        ? "VK_ERROR_SURFACE_LOST" : "FULLSCREEN_EXCLUSIVE_LOST");
+        if (g_swHub)
+            g_swHub->Report(vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Renderer, 21),
+                            std::string("acquire: superfície perdida (") +
+                            (r == VK_ERROR_SURFACE_LOST_KHR
+                                 ? "SURFACE_LOST" : "EXCLUSIVE_LOST") +
+                            ") — swapchain recriada", VYGO_SRC());
+        *outRecreate = true;
+        return false;
+    }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
 
     // T3: rotação (180°/90°/270°) nem sempre gera VK_ERROR_OUT_OF_DATE —

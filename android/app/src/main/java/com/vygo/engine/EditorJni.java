@@ -66,6 +66,15 @@ public final class EditorJni {
     /** Import GLB: caminho relativo copiado pela Activity (SAF). */
     public static native void importGlb(String relPath);
 
+    /** P4: resultado do último import: "ok" | "erro: motivo". */
+    public static native String importResult();
+
+    /** P2: troca de projecto (raiz na pasta da app). isNew=1 cria. */
+    public static native void switchProject(String rootDir, int isNew);
+
+    /** P2: resultado da última troca: "ok" | "erro: motivo". */
+    public static native String projectSwitchResult();
+
     /** Limpa o terminal (ring de diagnóstico). */
     public static native void clearTerminal();
 }

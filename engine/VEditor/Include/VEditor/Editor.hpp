@@ -218,6 +218,20 @@ public:
     [[nodiscard]] bool CanUndo() const { return !m_undo.empty() || !m_structUndo.empty(); }
     [[nodiscard]] bool CanRedo() const { return !m_redo.empty() || !m_structRedo.empty(); }
 
+    /// P2 (SAF): repor o editor para uma cena nova/outra cena — limpa
+    /// seleção e histórico de undo/redo (os snapshots referenciam
+    /// objectos que deixam de existir). Usado ao trocar de projecto
+    /// (EditorCommands::SwitchProject) na camada PARTILHADA (Android e
+    /// desktop passam pelo mesmo código).
+    void ResetForScene()
+    {
+        Select(vc::kInvalidObjectId);
+        m_undo.clear();
+        m_redo.clear();
+        m_structUndo.clear();
+        m_structRedo.clear();
+    }
+
     // ------------------------------------------------ undo estrutural (5A.6)
     /// Snapshot de um objeto (com filhos por ordem) para undo/redo.
     [[nodiscard]] static ObjectSnapshot SnapshotObject(vs::SceneManager& scene,
