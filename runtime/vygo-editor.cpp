@@ -1015,7 +1015,16 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
     // ETAPA 1: passa pela camada de comandos (mesma chamada do botão
     // Guardar e do autosave — um único sítio com dirty tracking).
     {
-        if (!g_app.commands.SaveScene())
+        if (g_app.commands.SaveScene())
+        {
+            // E2E da CI verifica esta linha (grep "cena gravada") — o
+            // formato mantém o do serializer pré-ETAPA 1
+            const std::string scenePath =
+                ved::ProjectManager::ResolvePath(g_app.project,
+                                                 "Scenes/Main.vscene");
+            std::printf("cena gravada: %s\n", scenePath.c_str());
+        }
+        else
         {
             const std::string scenePath =
                 ved::ProjectManager::ResolvePath(g_app.project,

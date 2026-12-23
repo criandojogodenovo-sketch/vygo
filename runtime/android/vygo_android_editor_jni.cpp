@@ -420,7 +420,7 @@ void BuildSnapshot()
     // hierarquia
     s.hierarchy = "{\"objects\":[";
     bool first = true;
-    for (const vo::VObject* root : scene.Roots())
+    for (vo::VObject* root : scene.Roots())
     {
         if (!first) s.hierarchy += ",";
         first = false;
