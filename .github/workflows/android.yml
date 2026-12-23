@@ -68,9 +68,22 @@ jobs:
               | grep -q " T SDL_main"
             $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
               | grep -q "Java_com_vygo_engine_MainActivity_nativeSetProjectsTree"
+            # M9/A6: novo bridge JNI — sem ele o import SAF copia para a
+            # raiz errada (divergência getFilesDir/getExternalFilesDir)
+            $NDK_BIN/llvm-nm -D --defined-only /tmp/lib-$ABI.so \
+              | grep -q "Java_com_vygo_engine_MainActivity_nativeGetFilesRoot"
             strings /tmp/lib-$ABI.so | grep -q "FALHA CRITICA"
           done
-          echo "APK validado: DT_NEEDED + símbolos + launchable + diagnóstico OK"
+          # M9/A1: orientação landscape PERMANENTE — o APK tem de declarar
+          # sensorLandscape nas activities (aapt mostra screenOrientation);
+          # nunca fullSensor/unspecified (voltava a portrait no resume)
+          $ANDROID_HOME/build-tools/34.0.0/aapt dump badging $APK | \
+            grep -q "sensorLandscape" \
+            || { echo "ORIENTACAO: APK sem sensorLandscape (M9/A1)"; exit 1; }
+          # o source não pode ter fullSensor (regresso proibido)
+          ! grep -q "fullSensor" android/app/src/main/AndroidManifest.xml \
+            || { echo "MANIFEST: fullSensor proibido (M9/A1)"; exit 1; }
+          echo "APK validado: DT_NEEDED + simbolos + JNI M9 + orientacao landscape OK"
       - uses: actions/upload-artifact@v4
         with:
           name: vygo-editor-debug-apk

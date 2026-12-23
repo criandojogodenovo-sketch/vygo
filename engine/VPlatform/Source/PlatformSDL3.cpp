@@ -313,47 +313,97 @@ public:
                     m_input.wheelDelta += e.wheel.y;
                     break;
 
-                // ---- toque (5B): dedos → InputState (VYGO.Input + editor)
+                // ---- toque (M9/A2): dedos → InputState
+                // O fingerID do SO é ARBITRÁRIO (Android: ≥1 sempre —
+                // SDL_androidtouch.c: "Finger ID should be greater than
+                // 0"). Atribuímos slots no down e mantemos até up/cancel;
+                // o mapeamento é por janela. O "1º dedo" (menor slot
+                // ativo — LeadFinger()) emula o rato esquerdo: posição,
+                // down/up E deltas (o rato sintético do SDL3 não traz
+                // xrel/yrel e o hook do ImGui consome MOUSE_*).
                 case SDL_EVENT_FINGER_DOWN:
-                case SDL_EVENT_FINGER_MOTION:
                 {
-                    const usize finger = static_cast<usize>(e.tfinger.fingerID);
-                    // tfinger x,y são normalizados [0..1] no touch;
-                    // converter para pixels da janela
+                    const SDL_FingerID fid = e.tfinger.fingerID;
+                    usize slot = TouchSlotForId(m_windowId, fid);
+                    if (slot == InputState::kMaxTouches)
+                        slot = AcquireTouchSlot(m_windowId, fid);
+                    if (slot == InputState::kMaxTouches) break; // cheio
+
                     int w = 0, h = 0;
-                    if (m_window != nullptr)
-                        SDL_GetWindowSize(m_window, &w, &h);
+                    if (m_window != nullptr) SDL_GetWindowSize(m_window, &w, &h);
                     const f32 px = e.tfinger.x * f32(w);
                     const f32 py = e.tfinger.y * f32(h);
-                    m_input.SetTouch(finger, px, py, true);
-                    // 1º dedo = esquerdo do rato (gizmos/seleção usam isto)
-                    if (finger == 0)
+                    const usize lead = m_input.LeadFinger();
+                    m_input.SetTouch(slot, px, py, true);
+                    m_input.touchDX[slot] = 0.0f; // down: sem delta
+                    m_input.touchDY[slot] = 0.0f;
+
+                    // se este dedo é o 1º (lead), o rato acompanha-o
+                    if (slot == lead || m_input.LeadFinger() == slot)
                     {
                         m_input.mouseX = px;
                         m_input.mouseY = py;
-                        m_input.mouseDown[static_cast<usize>(MouseButton::Left)] = true;
-                        m_input.mousePressed[static_cast<usize>(MouseButton::Left)] =
-                            (e.type == SDL_EVENT_FINGER_DOWN);
+                        m_input.mouseDown[static_cast<usize>(
+                            MouseButton::Left)] = true;
+                        m_input.mousePressed[static_cast<usize>(
+                            MouseButton::Left)] = true;
+                    }
+                    break;
+                }
+
+                case SDL_EVENT_FINGER_MOTION:
+                {
+                    const SDL_FingerID fid = e.tfinger.fingerID;
+                    const usize slot = TouchSlotForId(m_windowId, fid);
+                    if (slot == InputState::kMaxTouches) break; // nunca viu o down
+
+                    int w = 0, h = 0;
+                    if (m_window != nullptr) SDL_GetWindowSize(m_window, &w, &h);
+                    const f32 px = e.tfinger.x * f32(w);
+                    const f32 py = e.tfinger.y * f32(h);
+                    // delta por dedo desde o último evento (câmara/pinch)
+                    m_input.touchDX[slot] = px - m_input.touchX[slot];
+                    m_input.touchDY[slot] = py - m_input.touchY[slot];
+                    const bool eraLead = (slot == m_input.LeadFinger());
+                    m_input.SetTouch(slot, px, py, true);
+
+                    // o lead emula o rato COM deltas (M9: antes o rato
+                    // sintético trazia xrel=0 e o hook ImGui o consumia —
+                    // a câmara nunca via movimento).
+                    if (eraLead)
+                    {
+                        m_input.mouseX = px;
+                        m_input.mouseY = py;
+                        m_input.mouseDX += m_input.touchDX[slot];
+                        m_input.mouseDY += m_input.touchDY[slot];
+                        m_input.mouseDown[static_cast<usize>(
+                            MouseButton::Left)] = true;
                     }
                     break;
                 }
 
                 case SDL_EVENT_FINGER_UP:
-                case SDL_EVENT_FINGER_CANCELED: // 5B.2: cancelamento = UP
+                case SDL_EVENT_FINGER_CANCELED: // 5B.2: cancelamento = up
                 {
-                    // 5B.2: fingerID e opaco (Android: >=1 e arbitrario) —
-                    // NUNCA indexar arrays sem guardar (era OOB -> SIGSEGV).
-                    const usize finger = static_cast<usize>(e.tfinger.fingerID);
-                    if (finger >= decltype(m_input)::kMaxTouches)
+                    const SDL_FingerID fid = e.tfinger.fingerID;
+                    const usize slot = TouchSlotForId(m_windowId, fid);
+                    if (slot == InputState::kMaxTouches) break; // nunca viu o down
+                    const f32 lastX = m_input.touchX[slot];
+                    const f32 lastY = m_input.touchY[slot];
+                    const bool eraLead = (slot == m_input.LeadFinger());
+                    m_input.SetTouch(slot, lastX, lastY, false);
+                    ReleaseTouchSlot(m_windowId, fid);
+                    if (slot < InputState::kMaxTouches)
                     {
-                        // fora dos limites: so limpar via SetTouch (ignora);
-                        // nao ha estado valido para este id
-                        break;
+                        m_input.touchDX[slot] = 0.0f;
+                        m_input.touchDY[slot] = 0.0f;
                     }
-                    m_input.SetTouch(finger, m_input.touchX[finger],
-                                     m_input.touchY[finger], false);
-                    if (finger == 0)
-                        m_input.mouseDown[static_cast<usize>(MouseButton::Left)] = false;
+                    // o rato esquerdo só sobe quando NENHUM dedo fica
+                    if (eraLead && m_input.LeadFinger() == InputState::kMaxTouches)
+                    {
+                        m_input.mouseDown[static_cast<usize>(
+                            MouseButton::Left)] = false;
+                    }
                     break;
                 }
 
@@ -443,6 +493,57 @@ public:
     }
 
 private:
+    // ------------------------------------------------ M9/A2: mapa dedo→slot
+    // Até kMaxTouches dedos por janela. IDs do SO são arbitrários (Android
+    // ≥1); os slots são densos e atribuídos ao primeiro livre no down.
+    struct TouchMap
+    {
+        SDL_FingerID ids[InputState::kMaxTouches] = {};
+        bool used[InputState::kMaxTouches] = {};
+    };
+    std::unordered_map<u32, TouchMap> m_touchMaps; // por windowID
+
+    /// Slot do dedo (fid) nesta janela; kMaxTouches se não mapeado.
+    usize TouchSlotForId(u32 windowId, SDL_FingerID fid) const
+    {
+        const auto it = m_touchMaps.find(windowId);
+        if (it == m_touchMaps.end()) return InputState::kMaxTouches;
+        const TouchMap& tm = it->second;
+        for (usize i = 0; i < InputState::kMaxTouches; ++i)
+            if (tm.used[i] && tm.ids[i] == fid) return i;
+        return InputState::kMaxTouches;
+    }
+
+    /// Atribui slot livre ao dedo; kMaxTouches se cheio (>8 dedos).
+    usize AcquireTouchSlot(u32 windowId, SDL_FingerID fid)
+    {
+        TouchMap& tm = m_touchMaps[windowId]; // cria se falta
+        for (usize i = 0; i < InputState::kMaxTouches; ++i)
+        {
+            if (!tm.used[i])
+            {
+                tm.used[i] = true;
+                tm.ids[i] = fid;
+                return i;
+            }
+        }
+        return InputState::kMaxTouches;
+    }
+
+    /// Liberta o slot do dedo (up/cancel).
+    void ReleaseTouchSlot(u32 windowId, SDL_FingerID fid)
+    {
+        const auto it = m_touchMaps.find(windowId);
+        if (it == m_touchMaps.end()) return;
+        TouchMap& tm = it->second;
+        for (usize i = 0; i < InputState::kMaxTouches; ++i)
+            if (tm.used[i] && tm.ids[i] == fid)
+            {
+                tm.used[i] = false;
+                return;
+            }
+    }
+
     bool InitWindow(const PlatformDesc& desc)
     {
         // 5B.7 (VRT-002): se JÁ existe uma janela SDL neste processo, não se

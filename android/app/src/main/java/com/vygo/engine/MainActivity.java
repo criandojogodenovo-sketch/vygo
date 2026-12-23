@@ -25,19 +25,20 @@ public class MainActivity extends SDLActivity {
         // ecrã ligado durante edição; sem bloqueio acidental
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        // M7 FIX E: arranque SEMPRE em landscape (requisito do editor) —
-        // o manifest mantém fullSensor para o utilizador poder rodar para
-        // portrait livremente; pedimos landscape apenas no arranque. Sem
-        // isto, o telemóvel sobre a mesa arrancava em portrait (sensor).
+        // M9/A1: LANDSCAPE permanente (sensorLandscape do manifest já o
+        // garante; reforço aqui para clareza e para o caso de o manifest
+        // ser fundido por uma flavor/ABI diferente).
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // M7 FIX E: após o 1.º arranque, liberta para o sensor decidir
-        // (portrait disponível por rotação física; sem bloqueio em 180°)
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+        // M9/A1: ANTES libertava para FULL_SENSOR — a app voltava a
+        // portrait ao regressar do seletor SAF/background/Activity.
+        // Landscape é a orientação do editor; NUNCA libertar para sensor
+        // livre. (sensorLandscape já cobre rotação 180°.)
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
     }
 
     @Override
@@ -77,34 +78,51 @@ public class MainActivity extends SDLActivity {
             }
             nativeSetProjectsTree(tree.toString());
         }
-        // M7 FIX H: modelo escolhido no SAF — copiar para a pasta privada
-        // do projeto (Assets/Imported) e notificar o nativo, que importa no
-        // próximo frame. NUNCA parsear do content:// direto (caminho
-        // desktop-like não existe em Android — causa do crash de import).
+        // M7 FIX H / M9 A6: modelo escolhido no SAF — copiar para a raiz
+        // que o NATIVO usa (nativeGetFilesRoot = AndroidFilesDir() +
+        // "/MeuProjeto"; ANTES era getFilesDir() fixo — raiz divergente:
+        // o import procurava no diretório errado e falhava).
         if (requestCode == REQ_IMPORT_MODEL && resultCode == RESULT_OK && data != null) {
             Uri doc = data.getData();
             if (doc == null) return;
             String copied = null;
+            String err = null;
             try {
                 String name = queryDisplayName(doc);
                 if (name == null || name.isEmpty()) name = "modelo.glb";
-                java.io.File dir = new java.io.File(getFilesDir(), "MeuProjeto/Assets/Imported");
-                if (!dir.exists() && !dir.mkdirs()) { name = null; }
-                if (name != null) {
-                    java.io.File dst = new java.io.File(dir, name);
-                    try (java.io.InputStream is = getContentResolver().openInputStream(doc);
-                         java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                String nl = name.toLowerCase();
+                if (!nl.endsWith(".glb") && !nl.endsWith(".gltf")) {
+                    err = "tipo nao suportado: " + name;
+                } else {
+                    String root = nativeGetFilesRoot(); // M9/A6: raiz nativa
+                    java.io.File dir = new java.io.File(root, "Assets/Imported");
+                    if (!dir.exists() && !dir.mkdirs())
+                        err = "sem acesso a " + dir;
+                    if (err == null) {
+                        java.io.File dst = new java.io.File(dir, name);
+                        try (java.io.InputStream is = getContentResolver().openInputStream(doc);
+                             java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                        }
+                        if (dst.length() == 0) { err = "copia vazia: " + name; dst.delete(); }
+                        else copied = "Assets/Imported/" + name;
                     }
-                    copied = "Assets/Imported/" + name;
                 }
             } catch (Exception e) {
                 android.util.Log.w("VYGO", "import SAF falhou: " + e);
+                err = "excecao: " + e;
                 copied = null;
             }
-            if (copied != null) nativePendingModelImport(copied);
+            if (copied != null) {
+                nativePendingModelImport(copied);
+            } else {
+                android.util.Log.e("VYGO", "import SAF rejeitado: " + err);
+                android.widget.Toast.makeText(this,
+                        "Importacao falhou: " + (err != null ? err : "desconhecido"),
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -230,4 +248,8 @@ public class MainActivity extends SDLActivity {
 
     /** Chamado do Java quando o modelo foi copiado para a pasta privada. */
     protected native void nativePendingModelImport(String relPath);
+
+    /** M9/A6: raiz que o nativo usa (AndroidFilesDir()+"/MeuProjeto") —
+     *  o Java copia os imports para a MESMA raiz do AssetManager. */
+    protected native String nativeGetFilesRoot();
 }

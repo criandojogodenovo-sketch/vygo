@@ -59,3 +59,9 @@ add_test(NAME m7 COMMAND vygo_test_m7)
 add_executable(vygo_test_m8 test_m8.cpp)
 target_link_libraries(vygo_test_m8 PRIVATE vygo_engine)
 add_test(NAME m8 COMMAND vygo_test_m8)
+
+# MARCO 9 (FASE C): comportamento do editor Android — entrada (slots,
+# pinch), picking AABB real, gizmos sem diagonais, câmara, layout
+add_executable(vygo_test_android9 test_android9.cpp)
+target_link_libraries(vygo_test_android9 PRIVATE vygo_engine)
+add_test(NAME android9 COMMAND vygo_test_android9)

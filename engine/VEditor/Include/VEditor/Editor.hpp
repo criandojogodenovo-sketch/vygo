@@ -110,7 +110,22 @@ public:
 
     /// Picking de objeto no viewport (raio vs AABB dos objetos com mesh).
     /// Devolve ID do objeto mais próximo sob o raio (ou inválido).
+    /// M9/A3: o AABB usa os limites REAIS do objeto — extensão da mesh
+    /// (importados: bounds do modelo; builtin: ±0.5) transformada pela
+    /// world matrix (inclui a escala do VTransform) — nunca um cubo
+    /// fixo 0.5 para tudo.
     [[nodiscard]] vc::ObjectId PickObject(const Ray& ray) const;
+
+    /// M9/A3: provider de meia-largura LOCAL da mesh por nome (ex.:
+    /// AssetManager → bounds do ImportedModel). Sem provider ou sem
+    /// dados, builtin "cube"/desconhecido = 0.5.
+    using MeshHalfExtentsFn = vc::math::Vec3 (*)(void* user,
+                                                 const std::string& meshName);
+    void SetMeshHalfExtentsProvider(void* user, MeshHalfExtentsFn fn)
+    {
+        m_meshExtUser = user;
+        m_meshExtFn = fn;
+    }
 
     // --------------------------------------------------------- ferramentas
 
@@ -236,6 +251,8 @@ private:
     vs::SceneManager* m_scene = nullptr;
     EditorState  m_state{};
     Gizmo        m_gizmo{};
+    void*        m_meshExtUser = nullptr;   // M9/A3
+    MeshHalfExtentsFn m_meshExtFn = nullptr; // M9/A3
 
     // undo/redo de transformações (por objeto)
     std::vector<UndoEntry> m_undo;

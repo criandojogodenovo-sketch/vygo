@@ -16,8 +16,9 @@ using vygo::vo::VObject;
 
 namespace
 {
-/// AABB aproximado para picking (centro do objeto, meio-lado fixo).
-constexpr f32 kPickHalfExtent = 0.5f;
+/// Fallback: meia-largura local de meshes builtin (cube = ±0.5; a
+/// geometria gerada usa h=0.5 — ver Geometry.cpp MakeCube).
+constexpr f32 kBuiltinHalfExtent = 0.5f;
 }
 
 // ------------------------------------------------------------- utilidades
@@ -76,12 +77,34 @@ vc::ObjectId Editor::PickObject(const Ray& ray) const
         auto* mr = obj->FindComponent<vygo::vo::VMeshRenderer>();
         if (mr == nullptr || !mr->Enabled() || !mr->IsRenderable()) return;
 
-        // AABB do objeto (posição mundial, half-extent escalado)
-        const Vec4 c4 = obj->WorldMatrix() * Vec4(0, 0, 0, 1);
-        const Vec3 center{c4.x, c4.y, c4.z};
-        const Vec3 half{kPickHalfExtent, kPickHalfExtent, kPickHalfExtent};
+        // M9/A3: AABB REAL do objeto — meia-largura local da mesh
+        // (provider: AssetManager → bounds do ImportedModel; fallback
+        // builtin 0.5), transformada pela world matrix (inclui a
+        // escala do VTransform). Nunca um cubo fixo 0.5 para tudo.
+        const Mat4 world = obj->WorldMatrix();
+        Vec3 localHalf{kBuiltinHalfExtent, kBuiltinHalfExtent, kBuiltinHalfExtent};
+        if (m_meshExtFn != nullptr)
+        {
+            const Vec3 he = m_meshExtFn(m_meshExtUser, mr->meshName);
+            if (he.x > 0.0f && he.y > 0.0f && he.z > 0.0f)
+                localHalf = he;
+        }
+        // OBB = AABB local transformado: 8 cantos pela world matrix
+        Vec3 mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
+        for (int c = 0; c < 8; ++c)
+        {
+            const Vec4 p = world * Vec4(
+                (c & 1) ? localHalf.x : -localHalf.x,
+                (c & 2) ? localHalf.y : -localHalf.y,
+                (c & 4) ? localHalf.z : -localHalf.z, 1.0f);
+            mn.x = std::min(mn.x, p.x); mx.x = std::max(mx.x, p.x);
+            mn.y = std::min(mn.y, p.y); mx.y = std::max(mx.y, p.y);
+            mn.z = std::min(mn.z, p.z); mx.z = std::max(mx.z, p.z);
+        }
+        const Vec3 center = (mn + mx) * 0.5f;
+        const Vec3 half = (mx - mn) * 0.5f;
 
-        // slab test raio vs AABB
+        // slab test raio vs AABB (como antes, mas com extents reais)
         f32 tmin = 0.0f, tmax = std::numeric_limits<f32>::max();
         bool hit = true;
         const f32 o[3] = {ray.origin.x, ray.origin.y, ray.origin.z};

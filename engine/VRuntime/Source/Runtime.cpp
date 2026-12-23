@@ -5,6 +5,7 @@
 #include "VObjects/Object.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #if defined(VYGO_PLATFORM_SDL3)
@@ -391,17 +392,21 @@ void Runtime::PumpCameraInput()
     // zoom: roda do rato
     ci.zoomDelta = in.wheelDelta;
 
-    // ---- toque (M6): os gestos da UI foram consumidos pelo hook; aqui
-    // chegam apenas os do viewport. 1 dedo segue pelo rato sintético
-    // (acima). 2 dedos: pinch = zoom + centro = pan. Estado POR
-    // INSTÂNCIA com reset quando os dedos levantam (os statics
-    // partilhados nunca eram limpos: causa de saltos de zoom/pan).
-    if (in.touchCount >= 2)
+    // ---- toque (M9/A5): pinch/pan sobre os DOIS primeiros dedos ATIVOS
+    // (ActiveFingers percorre touchDown[] — imune a buracos: levantar o
+    // 1.º dedo deixa o 2.º no slot 1 e o pinch continua correto com os
+    // dedos restantes; antes o touchCount por limite de slots contava
+    // buracos e o pinch media contra (0,0) → zoom disparava sozinho).
+    // 1 dedo segue pelo rato emulado (M9/A2: PlatformSDL3 acumula
+    // mouseDX/DY a partir dos deltas do dedo lead). Estado POR INSTÂNCIA.
+    usize pair[2] = {0, 0};
+    const u8 active = in.ActiveFingers(pair, 2);
+    if (active >= 2)
     {
-        const f32 x0 = in.touchX[0], y0 = in.touchY[0];
-        const f32 x1 = in.touchX[1], y1 = in.touchY[1];
+        const f32 x0 = in.touchX[pair[0]], y0 = in.touchY[pair[0]];
+        const f32 x1 = in.touchX[pair[1]], y1 = in.touchY[pair[1]];
         const f32 dx = x1 - x0, dy = y1 - y0;
-        const f32 dist = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy); // L1 ok
+        const f32 dist = std::sqrt(dx * dx + dy * dy); // L2 real
         const f32 cxs = (x0 + x1) * 0.5f, cys = (y0 + y1) * 0.5f;
         if (m_pinchLastDist > 0.0f)
         {

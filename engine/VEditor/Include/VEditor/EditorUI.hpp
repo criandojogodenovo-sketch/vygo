@@ -149,6 +149,10 @@ private:
     void PlacePanel(const char* name, bool left, f32 w, f32 h);
     /// M6: separador Hierarquia/Inspector em portrait
     void DrawPortraitTabs();
+    /// M9/FASE B: landscape mobile reorganizado — painéis laterais
+    /// recolhíveis (rails nas bordas) + faixa inferior com tabs
+    /// (Assets|Terminal) recolhível. Viewport central livre.
+    void DrawLandscapeMobile();
     /// M7: SameLine com wrap automático (largura da janela corrente);
     /// items ficam sempre dentro do ecrã em qualquer DPI/orientação.
     /// nextW: largura estimada do PRÓXIMO item (para decidir a quebra).
@@ -169,6 +173,7 @@ private:
     NavTool m_nav = NavTool::Orbit; // M6: ferramenta de navegação
     vo::CameraController* m_camera = nullptr; // M6: Foco/Reset
     f32 m_toolbarHeight = 96.0f; // M7 FIX D: altura medida da toolbar
+    int m_bottomTab = -1; // M9/FASE B: -1 fechado; 0 Assets; 1 Terminal
 };
 
 } // namespace vygo::ved

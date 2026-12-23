@@ -122,9 +122,21 @@ bool EditorImportCallback(void*, const std::string& path)
 }
 
 /// Encaminha eventos SDL ao ImGui (hook cru da plataforma).
+/// M9/A2 POLÍTICA DE CONSUMO: o ImGui consome MOUSE_*/KEY_*/TEXT (retorna
+/// true → a plataforma não os processa). Os FINGER_* NÃO são consumidos
+/// aqui (o backend ImGui não os usa): seguem para a plataforma, que
+/// mantém o mapa dedo→slot denso com deltas — a emulação de rato por
+/// dedo (PlatformSDL3) é a única fonte do cursor para UI E viewport.
 bool EditorSDLEventHook(void*, const void* sdlEvent)
 {
-    return ImGui_ImplSDL3_ProcessEvent(static_cast<const SDL_Event*>(sdlEvent));
+    const SDL_Event* e = static_cast<const SDL_Event*>(sdlEvent);
+    // dedos: deixar passar (política M9/A2) — processados no backend
+    if (e->type == SDL_EVENT_FINGER_DOWN ||
+        e->type == SDL_EVENT_FINGER_MOTION ||
+        e->type == SDL_EVENT_FINGER_UP ||
+        e->type == SDL_EVENT_FINGER_CANCELED)
+        return false;
+    return ImGui_ImplSDL3_ProcessEvent(e);
 }
 
 /// Frame do editor: UI + gizmos + input. Chamado pelo hook do runtime.
@@ -534,6 +546,27 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
 
     // ---- assets (M4): gestor ligado à raiz do projeto
     g_app.assets.BindProject(projectDir, nullptr);
+
+    // M9/A3: picking com bounds REAIS — importados usam os bounds do
+    // modelo (MeshData::bounds), builtin ficam a ±0.5. O provider evita
+    // acoplar o VEditor ao VAssets.
+    g_app.editor.SetMeshHalfExtentsProvider(
+        &g_app.assets, [](void* user, const std::string& meshName) -> Vec3
+        {
+            const auto* am = static_cast<va::AssetManager*>(user);
+            const va::AssetHandle h = am->Find(meshName);
+            if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
+            if (std::shared_ptr<va::ImportedModel> m = am->Get(h))
+            {
+                if (!m->data.mesh.bounds.IsValid()) return {0, 0, 0};
+                const vc::math::Vec3 he =
+                    (m->data.mesh.bounds.max - m->data.mesh.bounds.min) * 0.5f;
+                // degenerado (plano/linha): garantir espessura mínima
+                return {std::max(he.x, 0.05f), std::max(he.y, 0.05f),
+                        std::max(he.z, 0.05f)};
+            }
+            return {0, 0, 0};
+        });
 
     // ligar o pipeline de assets ao renderer da cena
     if (vr::SceneRenderer* sr = runtime.SceneRenderer(); sr != nullptr)

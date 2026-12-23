@@ -73,38 +73,65 @@ struct InputState
     f32   wheelDelta = 0.0f; // roda/pinch acumulada no frame (zoom)
 
     // ---- toque multi-dedo (Android/editor mobile; 5A.5/5B)
+    // M9/A2: slots por dedo (0..7), atribuídos ao PRIMEIRO LIVRE no down
+    // e mantidos até up — nunca indexados pelo fingerID do SO (Android:
+    // ≥1, arbitrário). touchCount = nº REAL de dedos ATIVOS (buracos
+    // possíveis no meio: slot 1 ativo com slot 0 livre conta 1). O
+    // consumidor deve iterar touchDown[] — nunca assumir 0..count-1.
     static constexpr usize kMaxTouches = 8;
-    u8    touchCount = 0;
+    u8    touchCount = 0; // dedos ativos (não limite de slots)
     f32   touchX[kMaxTouches] = {};
     f32   touchY[kMaxTouches] = {};
     bool  touchDown[kMaxTouches] = {};
+    f32   touchDX[kMaxTouches] = {}; // M9/A2: delta desde o último evento
+    f32   touchDY[kMaxTouches] = {};
 
-    void EndFrame() // limpa transições "pressed"
+    void EndFrame() // limpa transições "pressed" e deltas por dedo
     {
         for (auto& p : keyPressed) p = false;
         for (auto& p : mousePressed) p = false;
         mouseDX = mouseDY = 0.0f;
         wheelDelta = 0.0f;
+        for (auto& d : touchDX) d = 0.0f;
+        for (auto& d : touchDY) d = 0.0f;
     }
 
-    /// Regista/atualiza um dedo (id estável 0..7); move conta como down.
-    void SetTouch(usize finger, f32 x, f32 y, bool down)
+    /// Registra/atualiza um dedo no seu slot [0..kMaxTouches). Down conta
+    /// (+1 se novo); up desconta (-1). touchCount = dedos ATIVOS.
+    usize SetTouch(usize slot, f32 x, f32 y, bool down)
     {
-        if (finger >= kMaxTouches) return;
+        if (slot >= kMaxTouches) return kMaxTouches;
         if (down)
         {
-            if (touchCount <= finger) touchCount = static_cast<u8>(finger + 1);
-            touchX[finger] = x;
-            touchY[finger] = y;
-            touchDown[finger] = true;
+            if (!touchDown[slot]) ++touchCount;
+            touchDown[slot] = true;
+            touchX[slot] = x;
+            touchY[slot] = y;
         }
-        else if (finger < touchCount)
+        else
         {
-            touchDown[finger] = false;
-            // comprimir: remover buracos no fim
-            while (touchCount > 0 && !touchDown[touchCount - 1])
-                --touchCount;
+            if (touchDown[slot] && touchCount > 0) --touchCount;
+            touchDown[slot] = false;
         }
+        return slot;
+    }
+
+    /// Índice do MENOR slot ativo (o "1º dedo"); kMaxTouches se nenhum.
+    usize LeadFinger() const
+    {
+        for (usize i = 0; i < kMaxTouches; ++i)
+            if (touchDown[i]) return i;
+        return kMaxTouches;
+    }
+
+    /// Recolhe os índices dos primeiros `want` dedos ATIVOS (por ordem de
+    /// slot). Devolve quantos encontrou (0..want). Uso: pinch (2 dedos).
+    u8 ActiveFingers(usize* out, u8 want) const
+    {
+        u8 n = 0;
+        for (usize i = 0; i < kMaxTouches && n < want; ++i)
+            if (touchDown[i]) out[n++] = i;
+        return n;
     }
 };
 

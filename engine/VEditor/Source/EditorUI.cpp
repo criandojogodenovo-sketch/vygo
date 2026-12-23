@@ -179,33 +179,17 @@ void EditorUI::Draw()
         break;
 
     case EditorLayout::MobileLandscape:
-        // experiência principal M6/M7: hierarquia (esq) + inspector (dir)
-        // dockados com largura proporcional; viewport central livre
-        if (m_ui.showHierarchy)
-        {
-            const f32 w = sz.x * 0.26f;
-            PlacePanel("Hierarquia", true, w, sz.y - tb - 8.0f);
-            DrawHierarchy();
-        }
-        if (m_ui.showInspector)
-        {
-            const f32 w = sz.x * 0.30f;
-            PlacePanel("Inspector", false, w, sz.y - tb - 8.0f);
-            DrawInspector();
-        }
-        if (m_ui.showAssets)
-        {
-            const f32 w = sz.x * 0.34f;
-            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, org.y + sz.y - 190.0f));
-            ImGui::SetNextWindowSize(ImVec2(w, 184.0f));
-            DrawAssetBrowser();
-        }
-        if (m_ui.showConsole)
-        {
-            ImGui::SetNextWindowPos(ImVec2(org.x + sz.x * 0.28f, org.y + sz.y - 170.0f));
-            ImGui::SetNextWindowSize(ImVec2(sz.x * 0.42f, 164.0f));
-            DrawConsole();
-        }
+        // M9/FASE B: reorganização REAL (não painéis esticados).
+        //  - Toolbar compacta no topo (DrawToolbar mede a altura real).
+        //  - Hierarquia recolhível à ESQUERDA e Inspector recolhível à
+        //    DIREITA: quando abertos, são janelas dockadas; quando
+        //    fechados, ficam botões-finos (44px) nas bordas — a viewport
+        //    ganha TODO o espaço central.
+        //  - Assets | Terminal numa faixa inferior com TABS (recolhível):
+        //    barra de 44px com os separadores; conteúdo acima dela.
+        //  - Sem sobreposição: painéis laterais e inferior partilham o
+        //    ecrã sem se sobreporem (zona central reservada à viewport).
+        DrawLandscapeMobile(); // implementado abaixo (M9)
         break;
 
     case EditorLayout::MobilePortrait:
@@ -283,6 +267,130 @@ void EditorUI::DrawPortraitTabs()
         ImGui::SetNextWindowPos(ImVec2(org.x, y));
         ImGui::SetNextWindowSize(ImVec2(sz.x, panelH));
         DrawAssetBrowser();
+    }
+}
+
+// ------------------------------------------------- M9/FASE B: landscape real
+// Reorganização do MobileLandscape: toolbar compacta, painéis laterais
+// RECOLHÍVEIS (quando fechados ficam botões-finos nas bordas), faixa
+// inferior com tabs Assets|Terminal. A viewport recebe o espaço central
+// inteiro; nenhum painel tapa permanentemente.
+void EditorUI::DrawLandscapeMobile()
+{
+    const ImVec2 org = SafeOrigin();
+    const ImVec2 sz = SafeSize();
+    const f32 tb = ToolbarHeight();
+
+    // toque: alvos >= 44px (guia Android); texto legível
+    const f32 railW = 46.0f;             // barra-fina por painel lateral
+    const f32 bottomBarH = 46.0f;        // barra de tabs inferior
+    const f32 sideW = sz.x * 0.30f;      // largura aberta (máx 30%)
+    const f32 bottomH = sz.y * 0.34f;    // altura aberta (máx 34%)
+
+    // ---------------- painel inferior: barra de tabs (Assets|Terminal)
+    // estado aberto/fechado partilhado: m_bottomTab (-1 = fechado)
+    const f32 by = org.y + sz.y - bottomBarH;
+    ImGui::SetNextWindowPos(ImVec2(org.x, by));
+    ImGui::SetNextWindowSize(ImVec2(sz.x, bottomBarH));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGuiWindowFlags barFlags = ImGuiWindowFlags_NoTitleBar
+        | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+        | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse
+        | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##vygo-bottom-tabs", nullptr, barFlags))
+    {
+        if (ImGui::BeginTabBar("##btabs", ImGuiTabBarFlags_None))
+        {
+            const bool assetsOn = (m_bottomTab == 0);
+            const bool termOn = (m_bottomTab == 1);
+            if (ImGui::BeginTabItem("Assets", nullptr,
+                assetsOn ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+            { m_bottomTab = 0; ImGui::EndTabItem(); }
+            if (ImGui::BeginTabItem("Terminal", nullptr,
+                termOn ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+            { m_bottomTab = 1; ImGui::EndTabItem(); }
+            ImGui::EndTabBar();
+        }
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8.0f);
+        if (ImGui::Button(m_bottomTab < 0 ? "Fechar ##bottom" : "Abrir ##bottom"))
+            m_bottomTab = (m_bottomTab < 0) ? 0 : -1;
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+
+    // conteúdo do painel inferior (quando aberto)
+    if (m_bottomTab >= 0)
+    {
+        const f32 ch = bottomH - bottomBarH;
+        if (ch > 60.0f)
+        {
+            ImGui::SetNextWindowPos(ImVec2(org.x + 4.0f, by - ch));
+            ImGui::SetNextWindowSize(ImVec2(sz.x - 8.0f, ch));
+            if (m_bottomTab == 0) DrawAssetBrowser();
+            else DrawConsole();
+        }
+    }
+
+    // ---------------- painéis laterais recolhíveis
+    // Hierarquia (esquerda): fechada => botão vertical fino
+    if (m_ui.showHierarchy)
+    {
+        const f32 y = org.y + tb + 4.0f;
+        const f32 h = sz.y - tb - bottomBarH - 12.0f;
+        ImGui::SetNextWindowPos(ImVec2(org.x + railW + 4.0f, y));
+        ImGui::SetNextWindowSize(ImVec2(sideW, h));
+        DrawHierarchy();
+        // botão de fechar da própria janela (rail)
+        ImGui::SetNextWindowPos(ImVec2(org.x, y));
+        ImGui::SetNextWindowSize(ImVec2(railW, h));
+        if (ImGui::Begin("##vygo-rail-hier", nullptr, barFlags))
+        {
+            if (ImGui::Button("<", ImVec2(railW - 8, 44))) m_ui.showHierarchy = false;
+        }
+        ImGui::End();
+    }
+    else // recolhido: rail com botão para abrir
+    {
+        const f32 y = org.y + tb + 4.0f;
+        const f32 h = sz.y - tb - bottomBarH - 12.0f;
+        ImGui::SetNextWindowPos(ImVec2(org.x, y));
+        ImGui::SetNextWindowSize(ImVec2(railW, h));
+        if (ImGui::Begin("##vygo-rail-hier", nullptr, barFlags))
+        {
+            if (ImGui::Button("H", ImVec2(railW - 8, 44))) m_ui.showHierarchy = true;
+        }
+        ImGui::End();
+    }
+
+    // Inspector (direita)
+    if (m_ui.showInspector)
+    {
+        const f32 y = org.y + tb + 4.0f;
+        const f32 h = sz.y - tb - bottomBarH - 12.0f;
+        ImGui::SetNextWindowPos(ImVec2(org.x + sz.x - railW - sideW - 4.0f, y));
+        ImGui::SetNextWindowSize(ImVec2(sideW, h));
+        DrawInspector();
+        ImGui::SetNextWindowPos(ImVec2(org.x + sz.x - railW, y));
+        ImGui::SetNextWindowSize(ImVec2(railW, h));
+        if (ImGui::Begin("##vygo-rail-insp", nullptr, barFlags))
+        {
+            if (ImGui::Button(">", ImVec2(railW - 8, 44))) m_ui.showInspector = false;
+        }
+        ImGui::End();
+    }
+    else
+    {
+        const f32 y = org.y + tb + 4.0f;
+        const f32 h = sz.y - tb - bottomBarH - 12.0f;
+        ImGui::SetNextWindowPos(ImVec2(org.x + sz.x - railW, y));
+        ImGui::SetNextWindowSize(ImVec2(railW, h));
+        if (ImGui::Begin("##vygo-rail-insp", nullptr, barFlags))
+        {
+            if (ImGui::Button("I", ImVec2(railW - 8, 44))) m_ui.showInspector = true;
+        }
+        ImGui::End();
     }
 }
 
@@ -435,6 +543,14 @@ void EditorUI::DrawToolbar()
     SameLineWrap(ButtonWidth("Terminal [x]"));
     if (ImGui::Button(m_ui.showConsole ? "Terminal [x]" : "Terminal [ ]"))
         m_ui.showConsole = !m_ui.showConsole;
+    // M9/A5: Foco e vista inicial por TOQUE (sem teclado F/Home; A5).
+    // Também em desktop (atalhos F/Home mantêm-se).
+    SameLineWrap(ButtonWidth("Foco"));
+    if (ImGui::Button("Foco"))
+        FocusSelected();
+    SameLineWrap(ButtonWidth("Vista"));
+    if (ImGui::Button("Vista"))
+        ResetView();
 #if defined(VYGO_PLATFORM_SDL3) && !defined(VYGO_DESKTOP_ONLY)
     SameLineWrap(ButtonWidth("Pasta SAF…"));
     if (ImGui::Button("Pasta SAF…"))

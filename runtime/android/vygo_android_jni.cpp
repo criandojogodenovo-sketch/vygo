@@ -470,3 +470,17 @@ Java_com_vygo_engine_MainActivity_nativePendingModelImport(
         env->ReleaseStringUTFChars(relPath, utf);
     }
 }
+
+/// M9/A6: devolve ao Java a raiz que o NATIVO usa (AndroidFilesDir():
+/// getExternalFilesDir com fallback getFilesDir) + "/MeuProjeto". A
+/// Activity copia o modelo SAF para esta raiz — ANTES copiava sempre
+/// para getFilesDir() (raiz interna), mas o nativo prefere a EXTERNA:
+/// o import procurava noutro diretório e falhava ("ficheiro nao
+/// existe"). Java e nativo passam a usar a MESMA raiz por construção.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_MainActivity_nativeGetFilesRoot(
+    JNIEnv* env, jobject /*thiz*/)
+{
+    const std::string root = vygo::vp::AndroidFilesDir() + "/MeuProjeto";
+    return env->NewStringUTF(root.c_str());
+}

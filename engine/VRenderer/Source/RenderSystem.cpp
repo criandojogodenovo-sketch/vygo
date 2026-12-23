@@ -366,8 +366,13 @@ bool RenderSystem::CreatePipelines()
 
     VkPipelineDepthStencilStateCreateInfo dsLine{};
     dsLine.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    dsLine.depthTestEnable = VK_FALSE; // linhas: sem depth (overlay de gizmos)
+    // M9/A4: linhas COM depth test, SEM write — grelha/eixos/gizmos
+    // respeitam a geometria (ficam atrás dos objetos que os tapam) mas
+    // nunca alteram o depth buffer. Antes depthTest=OFF fazia os gizmos
+    // atravessarem os objetos (visíveis através de tudo).
+    dsLine.depthTestEnable = VK_TRUE;
     dsLine.depthWriteEnable = VK_FALSE;
+    dsLine.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState blend{};
     blend.blendEnable = VK_FALSE;

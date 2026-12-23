@@ -548,11 +548,13 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const bool active = (code == hoveredAxis);
                 const Vec3 c = active ? kAmber
                     : (kAxisColors[a1] + kAxisColors[a2]) * 0.5f;
+                // M9/A4: SEM diagonal — o quadrado fechado é o handle
+                // (como editores 3D standard); a diagonal era a causa dos
+                // "triângulos inesperados" que atravessavam os objetos.
                 lines.push_back({p00, p10, c});
                 lines.push_back({p10, p11, c});
                 lines.push_back({p11, p01, c});
                 lines.push_back({p01, p00, c});
-                lines.push_back({p00, p11, c}); // diagonal: mais visível
             }
         }
         else // Scale
@@ -590,11 +592,11 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const Vec3 q01 = origin - b1 * r + b2 * r;
                 const Vec3 c = (hoveredAxis == 6) ? kAmber
                     : (kAxisColors[0] + kAxisColors[1] + kAxisColors[2]) / 3.0f;
+                // M9/A4: sem diagonal central (mesma correção dos planos)
                 lines.push_back({q00, q10, c});
                 lines.push_back({q10, q11, c});
                 lines.push_back({q11, q01, c});
                 lines.push_back({q01, q00, c});
-                lines.push_back({q00, q11, c});
             }
         }
     }
