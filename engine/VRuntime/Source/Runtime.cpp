@@ -206,6 +206,13 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
 
         vr::RenderSystemDesc rsDesc;
         rsDesc.vsync = desc.platform.vsync;
+        // FASE1/F2: propagar offscreen do RendererDesc (o campo existia
+        // mas NUNCA chegava ao RenderSystem — callers offscreen (testes
+        // de plataforma com ICD lavapipe: swapchain no driver offscreen
+        // da SDL deadlocka) obtinham swapchain na mesma).
+        rsDesc.offscreen = desc.renderer.offscreen;
+        rsDesc.offscreenWidth = desc.renderer.offscreenWidth;
+        rsDesc.offscreenHeight = desc.renderer.offscreenHeight;
 
         vp::NativeWindowHandle native = m_platform->NativeWindow();
         const u32 w = (native.valid && native.width > 0) ? native.width : desc.platform.windowWidth;

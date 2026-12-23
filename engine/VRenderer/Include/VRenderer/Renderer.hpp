@@ -40,6 +40,12 @@ struct RendererDesc
     bool requireDiscreteGPU = false; // preferir, não exigir
     /// Extensões de instância extra (ex.: superfície pedida pela plataforma).
     std::vector<const char*> requiredInstanceExtensions;
+    /// FASE1/F2: render SEM swapchain (target offscreen próprio). Usado
+    /// por callers sem display real (testes com ICD lavapipe: swapchain
+    /// no driver offscreen da SDL deadlocka no present).
+    bool offscreen = false;
+    u32  offscreenWidth = 256;
+    u32  offscreenHeight = 256;
 };
 
 /// Informação do dispositivo físico escolhido (para diagnóstico/editor).

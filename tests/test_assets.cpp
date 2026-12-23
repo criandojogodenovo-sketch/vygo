@@ -477,6 +477,17 @@ VTEST(light_changes_render_output)
     vo::CameraController cam;
     cam.PresetEditor();
 
+    // FASE1/F2 FIX: o modelo existe em AMBOS os renders (o teste antigo
+    // só o criava no 2.º — comparava fundo vs modelo, não luz off/on;
+    // escondido pelo T1/M10: o modelo PNUT saiu do ciclo sólidos e a
+    // "mudança" medida deixou de ser a cor de vértice PNC errada).
+    const vc::ObjectId id = scene.CreateObject("Caixas");
+    if (auto* o = scene.Find(id))
+    {
+        auto* mr = o->AddComponent<vo::VMeshRenderer>();
+        mr->meshName = "Assets/Imported/duas_caixas.gltf";
+    }
+
     // luz APAGADA: só ambiente
     std::vector<vr::RenderItem> items;
     sr.CollectFrame(scene, cam, items);
@@ -492,12 +503,6 @@ VTEST(light_changes_render_output)
     if (auto* sun = scene.Find(sunId))
         if (auto* l = sun->AddComponent<vo::VLight>())
         { l->type = 0; l->intensity = 1.2f; l->localDirection = {0.45f, -0.8f, -0.4f}; }
-    const vc::ObjectId id = scene.CreateObject("Caixas");
-    if (auto* o = scene.Find(id))
-    {
-        auto* mr = o->AddComponent<vo::VMeshRenderer>();
-        mr->meshName = "Assets/Imported/duas_caixas.gltf";
-    }
     items.clear();
     sr.CollectFrame(scene, cam, items);
     {
