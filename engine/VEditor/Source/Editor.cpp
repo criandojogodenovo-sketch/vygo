@@ -83,7 +83,7 @@ vc::ObjectId Editor::PickObject(const Ray& ray) const
         if (!isCam && !isLight) return;
 
         const Mat4 world = obj->WorldMatrix();
-        const Vec3 center{world.m[0][3], world.m[1][3], world.m[2][3]};
+        const Vec3 center{world.m[3][0], world.m[3][1], world.m[3][2]};
         constexpr f32 kHelperRadius = 0.35f;
         // interseção raio-esfera
         const Vec3 oc = ray.origin - center;
@@ -765,8 +765,20 @@ u32 Editor::RedoStruct()
             break;
         case UndoOp::DeleteObject:
             for (const ObjectSnapshot& s : e.before)
-                if (s.id != vc::kInvalidObjectId)
+            {
+                if (s.id != vc::kInvalidObjectId &&
+                    m_scene->Find(s.id) != nullptr)
+                {
                     m_scene->DestroyObject(s.id);
+                }
+                else if (vo::VObject* byName = m_scene->FindByName(s.name))
+                {
+                    // ETAPA 4: o undo-delete recria com ID NOVO; o redo
+                    // antigo procurava o id antigo (no-op silencioso).
+                    // Fallback por nome (nomes únicos via UniqueName).
+                    m_scene->DestroyObject(byName->Id());
+                }
+            }
             Select(vc::kInvalidObjectId);
             break;
         case UndoOp::Reparent:

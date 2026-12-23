@@ -146,12 +146,16 @@ MeshPNU MakeSpherePNU(int segments, int rings)
 {
     MeshPNU m;
     const f32 radius = 0.5f;
-    // vértices: rings+1 latitudes x segments+1 longitudes (coluna extra
-    // = seam UV: u de 0..1 fechado; posições coincidentes, UVs distintas)
-    for (int ri = 0; ri <= rings; ++ri)
+    // polos ÚNICOS (anéis degenerados no polo criavam triângulos
+    // degenerados e quebravam o fechamento da malha) + anéis 1..rings-1
+    const u32 poleTop = static_cast<u32>(m.vertices.size());
+    m.vertices.push_back({0, radius, 0, 0, 1, 0, 0.5f, 0});
+    std::vector<std::vector<u32>> ringIds(static_cast<usize>(rings - 1),
+                                          std::vector<u32>(segments + 1));
+    for (int ri = 1; ri < rings; ++ri)
     {
-        const f32 v = static_cast<f32>(ri) / rings;           // 0 topo
-        const f32 theta = v * 3.14159265f;                     // 0..pi
+        const f32 v = static_cast<f32>(ri) / rings;
+        const f32 theta = v * 3.14159265f;
         const f32 y = std::cos(theta);
         const f32 ringR = std::sin(theta);
         for (int si = 0; si <= segments; ++si)
@@ -160,21 +164,33 @@ MeshPNU MakeSpherePNU(int segments, int rings)
             const f32 phi = u * 6.28318531f;
             const f32 nx = std::cos(phi) * ringR;
             const f32 nz = std::sin(phi) * ringR;
+            ringIds[ri - 1][si] = static_cast<u32>(m.vertices.size());
             m.vertices.push_back({nx * radius, y * radius, nz * radius,
                                   nx, y, nz, u, v});
         }
     }
-    // índices: quads entre anéis consecutivos
-    for (int ri = 0; ri < rings; ++ri)
+    const u32 poleBot = static_cast<u32>(m.vertices.size());
+    m.vertices.push_back({0, -radius, 0, 0, -1, 0, 0.5f, 1});
+
+    // leque do polo superior (CCW visto de fora)
+    for (int si = 0; si < segments; ++si)
+        m.indices.insert(m.indices.end(),
+                         {poleTop, ringIds[0][si + 1], ringIds[0][si]});
+    // bandas entre anéis
+    for (int ri = 0; ri + 1 < rings - 1; ++ri)
         for (int si = 0; si < segments; ++si)
         {
-            const u32 a = static_cast<u32>(ri * (segments + 1) + si);
-            const u32 b = a + 1;
-            const u32 c = a + static_cast<u32>(segments + 1);
-            const u32 d = c + 1;
-            // CCW visto de fora
-            m.indices.insert(m.indices.end(), {a, c, d, a, d, b});
+            const u32 a = ringIds[ri][si];
+            const u32 b = ringIds[ri][si + 1];
+            const u32 c = ringIds[ri + 1][si + 1];
+            const u32 d = ringIds[ri + 1][si];
+            m.indices.insert(m.indices.end(), {a, b, c, a, c, d});
         }
+    // leque do polo inferior
+    for (int si = 0; si < segments; ++si)
+        m.indices.insert(m.indices.end(),
+                         {poleBot, ringIds[rings - 2][si],
+                          ringIds[rings - 2][si + 1]});
     return m;
 }
 
@@ -215,15 +231,18 @@ MeshPNU MakeCylinderPNU(int segments)
     }
     for (int si = 0; si < segments; ++si)
     {
-        const u32 a = static_cast<u32>(si);
-        const u32 b = a + 1;
-        const u32 c = a + static_cast<u32>(segments + 1);
-        const u32 d = c + 1;
-        m.indices.insert(m.indices.end(), {c, a, b, c, b, d});
+        // mesmo padrão da cápsula/esfera: (topSi, topSi+1, botSi+1),
+        // (topSi, botSi+1, botSi) — CCW visto de fora (regressões T5)
+        const u32 a = static_cast<u32>(si);            // topo si
+        const u32 b = a + 1;                            // topo si+1
+        const u32 c = static_cast<u32>(segments + 1) + a + 1; // fundo si+1
+        const u32 d = c - 1;                            // fundo si
+        m.indices.insert(m.indices.end(), {a, b, c, a, c, d});
     }
 
-    // tampas: leque com normal ±Y (UV planar do círculo)
-    const auto addCap = [&](f32 y, f32 ny, f32 vFlip)
+    // tampas: leque com normal ±Y (UV planar do círculo; a tampa de
+    // baixo espelha v para se manter em [0,1])
+    const auto addCap = [&](f32 y, f32 ny)
     {
         const u32 center = static_cast<u32>(m.vertices.size());
         m.vertices.push_back({0, y, 0, 0, ny, 0, 0.5f, 0.5f});
@@ -233,9 +252,10 @@ MeshPNU MakeCylinderPNU(int segments)
             const f32 phi = u * 6.28318531f;
             const f32 nx = std::cos(phi);
             const f32 nz = std::sin(phi);
+            const f32 v = (ny > 0.0f) ? (nz * 0.5f + 0.5f)
+                                      : (1.0f - (nz * 0.5f + 0.5f));
             m.vertices.push_back({nx * radius, y, nz * radius,
-                                  0, ny, 0, nx * 0.5f + 0.5f,
-                                  (nz * 0.5f + 0.5f) * vFlip});
+                                  0, ny, 0, nx * 0.5f + 0.5f, v});
         }
         for (int si = 0; si < segments; ++si)
         {
@@ -245,8 +265,8 @@ MeshPNU MakeCylinderPNU(int segments)
             else        m.indices.insert(m.indices.end(), {center, a, b});
         }
     };
-    addCap(halfH, 1.0f, 1.0f);   // topo
-    addCap(-halfH, -1.0f, -1.0f); // base
+    addCap(halfH, 1.0f);    // topo
+    addCap(-halfH, -1.0f);  // base
     return m;
 }
 
@@ -263,7 +283,8 @@ MeshPNU MakeConePNU(int segments)
     const f32 invLen = 1.0f / std::sqrt(1.0f + slope * slope);
     {
         const u32 apex = static_cast<u32>(m.vertices.size());
-        m.vertices.push_back({0, halfH, 0, 0, invLen, 0, 0.5f, 1.0f});
+        // normal do ápice: cone simétrico => +Y (unitária)
+        m.vertices.push_back({0, halfH, 0, 0, 1, 0, 0.5f, 1.0f});
         for (int si = 0; si <= segments; ++si)
         {
             const f32 u = static_cast<f32>(si) / segments;
@@ -278,11 +299,13 @@ MeshPNU MakeConePNU(int segments)
         {
             const u32 a = apex + 1 + static_cast<u32>(si);
             const u32 b = apex + 1 + static_cast<u32>(si) + 1;
-            m.indices.insert(m.indices.end(), {apex, a, b});
+            // CCW visto de fora (volume assinado positivo; testado)
+            m.indices.insert(m.indices.end(), {apex, b, a});
         }
     }
 
-    // base: leque com normal -Y (visível de baixo)
+    // base: leque com normal -Y (visível de baixo; arestas casam com a
+    // lateral: lateral tem b->a, base tem a->b)
     {
         const u32 center = static_cast<u32>(m.vertices.size());
         m.vertices.push_back({0, -halfH, 0, 0, -1, 0, 0.5f, 0.5f});
@@ -334,9 +357,10 @@ MeshPNU MakeTorusPNU(int segments, int rings)
         {
             const u32 a = static_cast<u32>(ri * (segments + 1) + si);
             const u32 b = a + 1;
-            const u32 c = a + static_cast<u32>(segments + 1);
-            const u32 d = c + 1;
-            m.indices.insert(m.indices.end(), {a, c, d, a, d, b});
+            const u32 c = a + static_cast<u32>(segments + 1) + 1;
+            const u32 d = c - 1;
+            // mesmo padrão CCW das bandas da esfera/cápsula (volume +)
+            m.indices.insert(m.indices.end(), {a, b, c, a, c, d});
         }
     return m;
 }
@@ -351,9 +375,14 @@ MeshPNU MakeCapsulePNU(int segments, int ringsPerCap)
 
     auto pushV = [&](f32 x, f32 y, f32 z, f32 u, f32 v) -> u32
     {
-        const f32 len = std::sqrt(x * x + y * y + z * z);
-        const f32 inv = (len > 1e-6f) ? 1.0f / len : 0.0f;
-        m.vertices.push_back({x, y, z, x * inv, y * inv, z * inv, u, v});
+        // NORMAL EXPLÍCITA: o anel pertence a um hemisfério centrado em
+        // (0, ±cylHalf, 0) — a posição normalizada NÃO é a normal (o
+        // centro da cápsula não é o centro da esfera).
+        vc::math::Vec3 n{0, (y >= 0.0f) ? 1.0f : -1.0f, 0};
+        const f32 dy = y - ((y >= 0.0f) ? cylHalf : -cylHalf);
+        const vc::math::Vec3 rel{x, dy, z};
+        if (rel.LengthSq() > 1e-10f) n = rel.Normalized();
+        m.vertices.push_back({x, y, z, n.x, n.y, n.z, u, v});
         return static_cast<u32>(m.vertices.size() - 1);
     };
 

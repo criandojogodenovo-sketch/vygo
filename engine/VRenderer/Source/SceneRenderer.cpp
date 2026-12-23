@@ -98,9 +98,12 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
 
             const vc::math::Mat4 world = obj->WorldMatrix();
             RenderSystem::ShaderLight& sl = lights[nLights];
-            // Mat4 é m[col][row]: translação em [0][3],[1][3],[2][3]
+            // ETAPA 4 (bug de raiz): a convenção da Mat4 é m[LINHA][COL],
+            // translação em m[3][0..2] (ver Compose/LookAt). As leituras
+            // anteriores m[0][3]..m[2][3] estavam TRANSPOSTAS => as luzes
+            // point/spot eram sempre renderizadas NA ORIGEM.
             const vc::math::Vec3 worldPos =
-                vc::math::Vec3(world.m[0][3], world.m[1][3], world.m[2][3]);
+                vc::math::Vec3(world.m[3][0], world.m[3][1], world.m[3][2]);
 
             switch (l->type)
             {
@@ -198,7 +201,8 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
     scene.ForEach([&](vo::VObject* obj)
     {
         const vc::math::Mat4 world = obj->WorldMatrix();
-        const vc::math::Vec3 pos{world.m[0][3], world.m[1][3], world.m[2][3]};
+        // ETAPA 4: translação em m[3][0..2] (m[linha][col] — ver Compose)
+        const vc::math::Vec3 pos{world.m[3][0], world.m[3][1], world.m[3][2]};
         const vc::math::Vec3 accent{0.85f, 0.22f, 0.26f};
         const vc::math::Vec3 soft{0.55f, 0.57f, 0.62f};
 

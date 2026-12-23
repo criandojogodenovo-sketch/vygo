@@ -185,10 +185,16 @@ public:
     [[nodiscard]] usize ComponentCount() const { return m_components.size(); }
 
     /// Transform garantido (criado on-demand).
+    /// ETAPA 4 (bug de raiz): ligar o cache ao CRIAR — qualquer
+    /// GetTransform() tardio (após AddComponent noutro sítio que não o
+    /// SceneManager) deixava m_transformCache nulo => WorldMatrix()
+    /// identidade => objectos câmara/luz "presos" à origem.
     [[nodiscard]] VTransform* GetTransform()
     {
         if (auto* t = FindComponent<VTransform>()) return t;
-        return AddComponent<VTransform>();
+        VTransform* t = AddComponent<VTransform>();
+        m_transformCache = t; // cache válido desde a criação
+        return t;
     }
 
     // hierarquia (gerida pelo SceneManager; não mexer diretamente)

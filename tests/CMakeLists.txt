@@ -88,3 +88,10 @@ target_compile_definitions(vygo_test_fase1 PRIVATE
     VYGO_TEST_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../engine/VRenderer/Source")
 target_link_libraries(vygo_test_fase1 PRIVATE vygo_engine)
 add_test(NAME fase1 COMMAND vygo_test_fase1)
+
+# ETAPA 4: suites das etapas 1-3 (comandos, objectos, serialização,
+# retro-compatibilidade). Testes que exigem dispositivo saem como NOT
+# TESTED (VTEST_SKIP) — nunca PASS.
+add_executable(vygo_test_etapas test_etapas.cpp)
+target_link_libraries(vygo_test_etapas PRIVATE vygo_engine)
+add_test(NAME etapas COMMAND vygo_test_etapas)

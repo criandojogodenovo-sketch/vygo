@@ -65,7 +65,14 @@ public:
 
     // ------------------------------------------------------------ bind
     void BindScene(vs::SceneManager* scene) { m_scene = scene; }
-    void BindEditor(Editor* editor) { m_editor = editor; }
+    /// Liga o editor (e a cena dele, se ainda não ligada — defesa
+    /// contra testes/integrações que só ligam o editor).
+    void BindEditor(Editor* editor)
+    {
+        m_editor = editor;
+        if (m_scene == nullptr && editor != nullptr)
+            m_scene = editor->Scene();
+    }
     void BindCamera(vo::CameraController* camera) { m_camera = camera; }
     void BindProject(const ProjectDesc* project) { m_project = project; }
 
