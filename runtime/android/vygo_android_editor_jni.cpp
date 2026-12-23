@@ -1,0 +1,813 @@
+// VYGO Engine — runtime/android/vygo_android_editor_jni.cpp
+// ETAPA 2: bridge JNI da INTERFACE ANDROID NATIVA (Java Views).
+//
+// O editor Android NÃO desenha Dear ImGui: a UI é Android Views por
+// cima da viewport Vulkan do SDL (ver EditorUi.java). Esta bridge
+// expõe a CAMADA DE COMANDOS (EditorCommands, ETAPA 1) ao Java — as
+// mesmas ações da UI ImGui no desktop, sem duplicação do núcleo.
+//
+// Modelo de threads: o SDL_main corre no thread SDL ("SDLThread").
+// Os métodos JNI chamados do thread de UI do Android são despachados
+// para o thread SDL através de uma fila sem locks (poll no hook do
+// frame) — NUNCA se toca na cena/Vulkan fora do thread SDL. As
+// consultas de leitura (hierarquia, inspector) usam um snapshot
+// actualizado por frame e protegido por mutex (leves, só strings).
+
+#include "VEditor/EditorCommands.hpp"
+#include "VEditor/Editor.hpp"
+#include "VScene/Scene.hpp"
+#include "VObjects/Object.hpp"
+#include "VObjects/CameraController.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+#include "VRuntime/Runtime.hpp"
+
+#include <SDL3/SDL.h>
+#include <jni.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#if defined(__ANDROID__)
+#include <android/log.h>
+#define VYGO_LOG(...) __android_log_print(ANDROID_LOG_INFO, "VYGO", __VA_ARGS__)
+#else
+#define VYGO_LOG(...) do {} while (0)
+#endif
+
+using namespace vygo;
+
+namespace
+{
+
+// ------------------------------------------------------------- estado global
+// preenchido pelo arranque do editor (VygoAndroidUiBind) — ver
+// vygo-editor.cpp, que continua a ser o ÚNICO main (SDL_main).
+
+ved::EditorCommands* g_cmds  = nullptr;
+vrt::Runtime*        g_rt    = nullptr;
+
+// ------------------------------------------------- fila de comandos (UI->SDL)
+// Comandos emitidos pelos botões Java; consumidos no hook do frame
+// (thread SDL). Produtor: qualquer thread. Consumidor: thread SDL.
+struct UiCommand
+{
+    int   type = 0;
+    i64   a = 0;      // id packed / tool / índice
+    f32   f[4] = {};  // valores numéricos (TRS, cor, snap)
+    char  text[160] = {}; // nome / novo nome
+};
+
+std::mutex               g_cmdMu;
+std::deque<UiCommand>    g_pending;
+
+void PostCommand(const UiCommand& c)
+{
+    std::lock_guard<std::mutex> lk(g_cmdMu);
+    if (g_pending.size() > 128) g_pending.pop_front(); // pressão: drop antigo
+    g_pending.push_back(c);
+}
+
+bool TakeCommand(UiCommand* out)
+{
+    std::lock_guard<std::mutex> lk(g_cmdMu);
+    if (g_pending.empty()) return false;
+    *out = g_pending.front();
+    g_pending.pop_front();
+    return true;
+}
+
+// IDs de comando (espelham EditorUi.java — manter em sincronia)
+enum UiCmd
+{
+    CMD_SET_TOOL = 1,
+    CMD_SET_SPACE = 2,
+    CMD_TOGGLE_SNAP = 3,
+    CMD_SNAP_VALUES = 4,
+    CMD_UNDO = 5,
+    CMD_REDO = 6,
+    CMD_SAVE = 7,
+    CMD_CREATE_OBJECT = 8,   // a = índice no catálogo
+    CMD_SELECT = 9,          // a = id packed
+    CMD_RENAME = 10,         // a = id packed, text = novo nome
+    CMD_DUPLICATE = 11,
+    CMD_DELETE = 12,
+    CMD_CREATE_CHILD = 13,   // a = id packed do pai
+    CMD_SET_TRS = 14,        // a = id packed; f[0..2]=pos, f[3..5]=rot deg, f[6..8]=scale
+    CMD_SET_LIGHT = 15,      // a = id; f=color rgb, intens, range, outer, inner, enabled
+    CMD_FOCUS = 16,
+    CMD_RESET_VIEW = 17,
+    CMD_VIEWPORT_TOUCH = 18, // f[0..3] = x,y (px), 0/1 down
+    CMD_VIEWPORT_DRAG = 19,  // f[0..1] = x,y (px)
+    CMD_VIEWPORT_UP = 20,
+    CMD_IMPORT_GLB = 21,     // text = caminho relativo copiado pela Activity
+    CMD_TOGGLE_LIGHT_ENABLED = 22,
+    CMD_NEW_PROJECT = 23,    // text = rootDir
+    CMD_OPEN_PROJECT = 24,   // text = rootDir
+    CMD_CLEAR_TERMINAL = 25, // limpar o ring de diagnóstico (terminal)
+};
+
+// --------------------------------------------------- snapshot (SDL->UI Java)
+// Hierarquia + inspector serializados em JSON simples, actualizado no
+// fim de cada frame (thread SDL) e lido pelo Java (qualquer thread)
+// sob mutex. Formato:
+//  {"dirty":1,"count":3,"tool":2,"space":0,"objects":[
+//    {"id":123,"name":"Cubo","icon":"cube","sel":1,"children":[...]}]}
+struct Snapshot
+{
+    std::string hierarchy;   // árvore
+    std::string inspector;   // objecto selecionado (TRS + componentes)
+    std::string assets;      // lista de assets importados
+    std::vector<std::string> terminal; // linhas do terminal
+    std::string terminalTag; // última tag de severidade
+    u32        objectCount = 0;
+    bool       dirty = false;
+    bool       canUndo = false;
+    bool       canRedo = false;
+    int        tool = 0;
+    int        space = 0;    // 0 global 1 local
+    bool       snapOn = false;
+    f32        snapPos = 0, snapRot = 0, snapScale = 0;
+};
+
+Snapshot             g_snap;
+std::mutex           g_snapMu;
+std::string          g_pendingImport; // import SAF pendente (Java->SDL)
+std::mutex           g_pendingImportMu;
+
+// ------------------------------------------------------------- helpers JSON
+
+void JsonEscape(std::string& out, const std::string& s)
+{
+    for (char c : s)
+    {
+        switch (c)
+        {
+        case '"':  out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n";  break;
+        case '\r': out += "\\r";  break;
+        case '\t': out += "\\t";  break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20)
+            {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                out += buf;
+            }
+            else out += c;
+        }
+    }
+}
+
+std::string JsonStr(const std::string& s)
+{
+    std::string out = "\"";
+    JsonEscape(out, s);
+    out += "\"";
+    return out;
+}
+
+/// Ícone por tipo de objecto (mesma fonte do catálogo — ETAPA 3).
+std::string IconForObject(const vo::VObject* obj)
+{
+    if (obj == nullptr) return "empty";
+    if (obj->FindComponent<vo::VCamera>() != nullptr) return "camera";
+    if (const auto* l = obj->FindComponent<vo::VLight>())
+    {
+        if (l->type == 0) return "light_dir";
+        if (l->type == 1) return "light_point";
+        return "light_spot";
+    }
+    if (const auto* mr = obj->FindComponent<vo::VMeshRenderer>())
+        return mr->meshName; // cube/sphere/capsule/... (ícone por malha)
+    return "empty";
+}
+
+/// Ícone para uma entrada do catálogo (menu "+").
+std::string IconForType(const ved::ObjectTypeDesc& t)
+{
+    if (t.isCamera) return "camera";
+    if (t.lightType != 255)
+    {
+        if (t.lightType == 0) return "light_dir";
+        if (t.lightType == 1) return "light_point";
+        return "light_spot";
+    }
+    return t.mesh[0] ? t.mesh : "empty";
+}
+
+void AppendObjectJson(std::string& out, const vo::VObject* obj,
+                      bool selected)
+{
+    out += "{\"id\":";
+    out += std::to_string(obj->Id().Packed());
+    out += ",\"name\":" + JsonStr(obj->Name());
+    out += ",\"icon\":\"" + IconForObject(obj) + "\"";
+    out += ",\"sel\":" + std::string(selected ? "1" : "0");
+    out += ",\"children\":[";
+    for (usize i = 0; i < obj->Children().size(); ++i)
+    {
+        if (i > 0) out += ",";
+        AppendObjectJson(out, obj->Children()[i], selected);
+    }
+    out += "]}";
+}
+
+// Raio do toque (px da janela -> mundo). Reutiliza ved::ScreenPointToRay
+// com a viewProj da câmara do editor.
+ved::Ray TouchRay(f32 x, f32 y)
+{
+    if (g_rt == nullptr || g_rt->Render() == nullptr) return {};
+    const vo::CameraController& cam = g_rt->EditorCamera();
+    int lw = 0, lh = 0;
+    if (g_rt->Platform() != nullptr &&
+        g_rt->Platform()->NativeWindow().handle != nullptr)
+    {
+        SDL_GetWindowSize(static_cast<SDL_Window*>(
+            g_rt->Platform()->NativeWindow().handle), &lw, &lh);
+    }
+    if (lw <= 0 || lh <= 0)
+    {
+        lw = static_cast<int>(g_rt->Render()->Width());
+        lh = static_cast<int>(g_rt->Render()->Height());
+    }
+    const vc::math::Mat4 viewProj =
+        cam.ProjectionMatrix(static_cast<f32>(lw) / static_cast<f32>(lh)) *
+        cam.ViewMatrix();
+    return ved::ScreenPointToRay(x, y, static_cast<f32>(lw),
+                                 static_cast<f32>(lh), viewProj);
+}
+
+// ------------------------------------------------- processa um comando (SDL)
+void ProcessCommand(const UiCommand& c)
+{
+    if (g_cmds == nullptr || g_rt == nullptr) return;
+    ved::Editor* ed = g_cmds->CoreEditor();
+    vs::SceneManager& scene = *g_rt->Scene();
+
+    const auto objFromPacked = [&](i64 packed) -> vo::VObject*
+    {
+        return scene.Find(vc::ObjectId{static_cast<u32>(packed & 0xFFFF'FFFFu),
+                                       static_cast<u32>(packed >> 32)});
+    };
+
+    switch (c.type)
+    {
+    case CMD_SET_TOOL:      ed->SetTool(static_cast<ved::Tool>(c.a)); break;
+    case CMD_SET_SPACE:
+        ed->SetSpace(c.a == 0 ? ved::GizmoSpace::Global
+                              : ved::GizmoSpace::Local);
+        break;
+    case CMD_TOGGLE_SNAP:   ed->SnapMut().enabled = (c.a != 0); break;
+    case CMD_SNAP_VALUES:
+        ed->SnapMut().positionStep   = c.f[0];
+        ed->SnapMut().rotationStepDeg = c.f[1];
+        ed->SnapMut().scaleStep      = c.f[2];
+        break;
+    case CMD_UNDO:          g_cmds->Undo(); break;
+    case CMD_REDO:          g_cmds->Redo(); break;
+    case CMD_SAVE:          g_cmds->SaveScene(); break;
+
+    case CMD_CREATE_OBJECT:
+    {
+        const auto& catalog = ved::ObjectTypeCatalog();
+        if (c.a >= 0 && static_cast<usize>(c.a) < catalog.size())
+            g_cmds->CreateObjectByType(catalog[static_cast<usize>(c.a)].id);
+        break;
+    }
+
+    case CMD_SELECT:
+    {
+        if (c.a == 0) g_cmds->ClearSelection();
+        else if (vo::VObject* o = objFromPacked(c.a)) g_cmds->Select(o->Id());
+        break;
+    }
+
+    case CMD_RENAME:
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            g_cmds->Select(o->Id());
+            g_cmds->RenameSelected(c.text);
+        }
+        break;
+
+    case CMD_DUPLICATE:     g_cmds->DuplicateSelected(); break;
+    case CMD_DELETE:        g_cmds->DeleteSelected(); break;
+
+    case CMD_CREATE_CHILD:
+    {
+        if (vo::VObject* parent = objFromPacked(c.a))
+        {
+            g_cmds->Select(parent->Id());
+            g_cmds->CreateChild("Filho");
+        }
+        break;
+    }
+
+    case CMD_SET_TRS:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* t = o->GetTransform())
+            {
+                t->position = {c.f[0], c.f[1], c.f[2]};
+                t->rotation = vc::math::Quat::FromEulerDegrees(
+                    {c.f[3], c.f[4], c.f[5]});
+                t->scale = {c.f[6], c.f[7], c.f[8]};
+            }
+        }
+        break;
+    }
+
+    case CMD_SET_LIGHT:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* l = o->FindComponent<vo::VLight>())
+            {
+                l->color = {c.f[0], c.f[1], c.f[2]};
+                l->intensity = c.f[3];
+                l->range = c.f[4];
+                l->outerCutoffDeg = c.f[5];
+                l->innerCutoffDeg = c.f[6];
+            }
+        }
+        break;
+    }
+
+    case CMD_TOGGLE_LIGHT_ENABLED:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* l = o->FindComponent<vo::VLight>())
+                l->enabled = !l->enabled;
+        }
+        break;
+    }
+
+    case CMD_FOCUS:         g_cmds->FocusSelected(); break;
+    case CMD_RESET_VIEW:    g_cmds->ResetView(); break;
+
+    case CMD_VIEWPORT_TOUCH:
+    {
+        // toque na viewport (a UI Java já garantiu que NÃO é num painel):
+        // selecciona; o gizmo agarra se o toque começa numa alça
+        const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
+        if (c.f[3] > 0.5f) // down
+        {
+            if (!ed->BeginGizmoDrag(ray)) ed->ViewportDown(ray);
+        }
+        else ed->ViewportUp();
+        break;
+    }
+
+    case CMD_VIEWPORT_DRAG:
+    {
+        const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
+        if (ed->State().gizmoDragging) ed->UpdateGizmoDrag(ray);
+        else ed->UpdateGizmoHover(ray);
+        break;
+    }
+
+    case CMD_VIEWPORT_UP:   ed->ViewportUp(); break;
+
+    case CMD_IMPORT_GLB:
+    {
+        std::lock_guard<std::mutex> lk(g_pendingImportMu);
+        g_pendingImport = c.text;
+        break;
+    }
+
+    case CMD_NEW_PROJECT:
+    case CMD_OPEN_PROJECT:
+        // gestão de projectos fica no activity (SAF); o editor reage
+        // por reinício de sessão — documentado no relatório
+        break;
+
+    case CMD_CLEAR_TERMINAL:
+        if (g_rt != nullptr) g_rt->Diag().ClearRing();
+        break;
+
+    default: break;
+    }
+}
+
+// ------------------------------------------------- snapshot por frame (SDL)
+void BuildSnapshot()
+{
+    if (g_rt == nullptr || g_cmds == nullptr) return;
+    ved::Editor* ed = g_cmds->CoreEditor();
+    vs::SceneManager& scene = *g_rt->Scene();
+    const ved::EditorState& st = ed->State();
+
+    Snapshot s;
+    s.dirty = g_cmds->Dirty();
+    s.canUndo = g_cmds->CanUndo();
+    s.canRedo = g_cmds->CanRedo();
+    s.objectCount = scene.ObjectCount();
+    s.tool = static_cast<int>(st.tool);
+    s.space = (st.space == ved::GizmoSpace::Local) ? 1 : 0;
+    s.snapOn = ed->Snap().enabled;
+    s.snapPos = ed->Snap().positionStep;
+    s.snapRot = ed->Snap().rotationStepDeg;
+    s.snapScale = ed->Snap().scaleStep;
+
+    // hierarquia
+    s.hierarchy = "{\"objects\":[";
+    bool first = true;
+    for (const vo::VObject* root : scene.Roots())
+    {
+        if (!first) s.hierarchy += ",";
+        first = false;
+        AppendObjectJson(s.hierarchy, root,
+                         st.selected == root->Id());
+    }
+    s.hierarchy += "]}";
+
+    // inspector do seleccionado
+    if (const vo::VObject* sel = ed->Selected())
+    {
+        const auto* t = sel->GetTransform();
+        const vc::math::Vec3 euler = t->rotation.ToEulerDegrees();
+        s.inspector = "{\"id\":" + std::to_string(sel->Id().Packed());
+        s.inspector += ",\"name\":" + JsonStr(sel->Name());
+        s.inspector += ",\"pos\":[" + std::to_string(t->position.x) + "," +
+                       std::to_string(t->position.y) + "," +
+                       std::to_string(t->position.z) + "]";
+        s.inspector += ",\"rot\":[" + std::to_string(euler.x) + "," +
+                       std::to_string(euler.y) + "," +
+                       std::to_string(euler.z) + "]";
+        s.inspector += ",\"scale\":[" + std::to_string(t->scale.x) + "," +
+                       std::to_string(t->scale.y) + "," +
+                       std::to_string(t->scale.z) + "]";
+        s.inspector += ",\"icon\":\"" + IconForObject(sel) + "\"";
+        // componentes
+        s.inspector += ",\"comps\":[";
+        bool cf = true;
+        if (sel->FindComponent<vo::VMeshRenderer>() != nullptr)
+        {
+            s.inspector += "{\"type\":\"mesh\"}";
+            cf = false;
+        }
+        if (sel->FindComponent<vo::VCamera>() != nullptr)
+        {
+            if (!cf) s.inspector += ",";
+            s.inspector += "{\"type\":\"camera\"}";
+            cf = false;
+        }
+        if (const auto* l = sel->FindComponent<vo::VLight>())
+        {
+            if (!cf) s.inspector += ",";
+            s.inspector += "{\"type\":\"light\",\"ltype\":" +
+                           std::to_string(l->type) +
+                           ",\"color\":[" + std::to_string(l->color.x) + "," +
+                           std::to_string(l->color.y) + "," +
+                           std::to_string(l->color.z) + "]" +
+                           ",\"intensity\":" + std::to_string(l->intensity) +
+                           ",\"range\":" + std::to_string(l->range) +
+                           ",\"inner\":" + std::to_string(l->innerCutoffDeg) +
+                           ",\"outer\":" + std::to_string(l->outerCutoffDeg) +
+                           ",\"on\":" + std::string(l->enabled ? "1" : "0") +
+                           "}";
+        }
+        s.inspector += "]}";
+    }
+    else s.inspector = "{}";
+
+    // terminal (últimos 200 registos do ring de diagnóstico)
+    if (const vd::RingBufferSink* ring = g_rt->Diag().Ring())
+    {
+        const auto& recs = ring->Records();
+        const usize start = (recs.size() > 200) ? recs.size() - 200 : 0;
+        for (usize i = start; i < recs.size(); ++i)
+        {
+            const vd::Record& r = recs[i];
+            std::string line = std::string(vd::ToString(r.severity)) + " " +
+                               r.code.ToString() + ": " + r.message;
+            if (!r.detail.empty()) line += " [" + r.detail + "]";
+            s.terminal.push_back(std::move(line));
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(g_snapMu);
+        g_snap = std::move(s);
+    }
+}
+
+} // namespace
+
+// ----------------------------------------------------- API usada pelo editor
+
+namespace vygo::vandroid
+{
+
+/// Chamado pelo arranque do editor (vygo-editor.cpp, Android): liga a
+/// bridge ao runtime + camada de comandos e devolve true se a UI nativa
+/// deve substituir o ImGui (EditorFrameHook passa a não desenhar UI).
+bool BindEditorUi(vrt::Runtime* rt, ved::EditorCommands* cmds)
+{
+    g_rt = rt;
+    g_cmds = cmds;
+    VYGO_LOG("ETAPA2: UI nativa Android ligada (Java Views via JNI)");
+    return true;
+}
+
+/// Consome comandos pendentes + constrói o snapshot. Chamado NO hook do
+/// frame do editor (thread SDL), antes do render.
+void PumpAndroidUi()
+{
+    UiCommand c;
+    while (TakeCommand(&c)) ProcessCommand(c);
+    BuildSnapshot();
+}
+
+/// Import SAF pendente (a Activity copiou o ficheiro para a pasta do
+/// projecto). O AssetManager importa no thread SDL (falha controlada).
+std::string TakePendingImport()
+{
+    std::lock_guard<std::mutex> lk(g_pendingImportMu);
+    std::string out;
+    out.swap(g_pendingImport);
+    return out;
+}
+
+} // namespace vygo::vandroid
+
+// ================================================ JNI exports (Java -> C++)
+
+extern "C"
+{
+
+// Estado geral (poll da UI Java, ~10 Hz)
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_state(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_snapMu);
+    std::string json = "{";
+    json += "\"dirty\":" + std::string(g_snap.dirty ? "1" : "0");
+    json += ",\"count\":" + std::to_string(g_snap.objectCount);
+    json += ",\"tool\":" + std::to_string(g_snap.tool);
+    json += ",\"space\":" + std::to_string(g_snap.space);
+    json += ",\"canUndo\":" + std::string(g_snap.canUndo ? "1" : "0");
+    json += ",\"canRedo\":" + std::string(g_snap.canRedo ? "1" : "0");
+    json += ",\"snapOn\":" + std::string(g_snap.snapOn ? "1" : "0");
+    json += ",\"snapPos\":" + std::to_string(g_snap.snapPos);
+    json += ",\"snapRot\":" + std::to_string(g_snap.snapRot);
+    json += ",\"snapScale\":" + std::to_string(g_snap.snapScale);
+    json += "}";
+    return env->NewStringUTF(json.c_str());
+}
+
+// Hierarquia (árvore completa com ícones)
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_hierarchy(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_snapMu);
+    return env->NewStringUTF(g_snap.hierarchy.c_str());
+}
+
+// Inspector (objecto seleccionado)
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_inspector(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_snapMu);
+    return env->NewStringUTF(g_snap.inspector.c_str());
+}
+
+// Terminal (linhas separadas por \n)
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_terminal(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_snapMu);
+    std::string all;
+    for (const std::string& l : g_snap.terminal)
+    {
+        if (!all.empty()) all += "\n";
+        all += l;
+    }
+    return env->NewStringUTF(all.c_str());
+}
+
+// Catálogo de tipos (menu "+"): pares id|nome|categoria|ícone \n
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_objectCatalog(JNIEnv* env, jclass)
+{
+    std::string all;
+    for (const ved::ObjectTypeDesc& t : ved::ObjectTypeCatalog())
+    {
+        if (!all.empty()) all += "\n";
+        all += std::string(t.id) + "|" + t.name + "|" + t.category +
+               "|" + (t.mesh[0] ? t.mesh : IconForType(t));
+    }
+    return env->NewStringUTF(all.c_str());
+}
+
+// --- comandos (post para o thread SDL) ---
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setTool(JNIEnv*, jclass, jint tool)
+{
+    UiCommand c; c.type = CMD_SET_TOOL; c.a = tool; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setSpace(JNIEnv*, jclass, jint space)
+{
+    UiCommand c; c.type = CMD_SET_SPACE; c.a = space; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_toggleSnap(JNIEnv*, jclass, jboolean on)
+{
+    UiCommand c; c.type = CMD_TOGGLE_SNAP; c.a = on ? 1 : 0; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setSnapValues(JNIEnv*, jclass, jfloat pos,
+                                             jfloat rot, jfloat scale)
+{
+    UiCommand c; c.type = CMD_SNAP_VALUES;
+    c.f[0] = pos; c.f[1] = rot; c.f[2] = scale; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_undo(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_UNDO; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_redo(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_REDO; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_save(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_SAVE; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_createObject(JNIEnv*, jclass, jint index)
+{
+    UiCommand c; c.type = CMD_CREATE_OBJECT; c.a = index; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_select(JNIEnv*, jclass, jlong packed)
+{
+    UiCommand c; c.type = CMD_SELECT; c.a = packed; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_rename(JNIEnv* env, jclass, jlong packed,
+                                      jstring name)
+{
+    UiCommand c; c.type = CMD_RENAME; c.a = packed;
+    const char* utf = env->GetStringUTFChars(name, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(name, utf);
+    }
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_duplicate(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_DUPLICATE; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_deleteSelected(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_DELETE; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_createChild(JNIEnv*, jclass, jlong packed)
+{
+    UiCommand c; c.type = CMD_CREATE_CHILD; c.a = packed; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setTransform(JNIEnv*, jclass, jlong packed,
+    jfloat px, jfloat py, jfloat pz,
+    jfloat rx, jfloat ry, jfloat rz,
+    jfloat sx, jfloat sy, jfloat sz)
+{
+    UiCommand c; c.type = CMD_SET_TRS; c.a = packed;
+    c.f[0] = px; c.f[1] = py; c.f[2] = pz;
+    c.f[3] = rx; c.f[4] = ry; c.f[5] = rz;
+    c.f[6] = sx; c.f[7] = sy; c.f[8] = sz;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setLight(JNIEnv*, jclass, jlong packed,
+    jfloat r, jfloat g, jfloat b, jfloat intensity, jfloat range,
+    jfloat outerDeg, jfloat innerDeg)
+{
+    UiCommand c; c.type = CMD_SET_LIGHT; c.a = packed;
+    c.f[0] = r; c.f[1] = g; c.f[2] = b; c.f[3] = intensity;
+    c.f[4] = range; c.f[5] = outerDeg; c.f[6] = innerDeg;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_toggleLightEnabled(JNIEnv*, jclass, jlong packed)
+{
+    UiCommand c; c.type = CMD_TOGGLE_LIGHT_ENABLED; c.a = packed;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_focus(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_FOCUS; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_resetView(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_RESET_VIEW; PostCommand(c);
+}
+
+// --- gestos da viewport (a UI Java filtra painéis; só chega o que é
+//     da viewport) ---
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_viewportTouch(JNIEnv*, jclass, jfloat x,
+                                             jfloat y, jboolean down)
+{
+    UiCommand c; c.type = CMD_VIEWPORT_TOUCH;
+    c.f[0] = x; c.f[1] = y; c.f[2] = 0; c.f[3] = down ? 1.0f : 0.0f;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_viewportDrag(JNIEnv*, jclass, jfloat x,
+                                            jfloat y)
+{
+    UiCommand c; c.type = CMD_VIEWPORT_DRAG; c.f[0] = x; c.f[1] = y;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_viewportUp(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_VIEWPORT_UP; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_importGlb(JNIEnv* env, jclass, jstring relPath)
+{
+    UiCommand c; c.type = CMD_IMPORT_GLB;
+    const char* utf = env->GetStringUTFChars(relPath, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(relPath, utf);
+    }
+    PostCommand(c);
+}
+
+// Autosave síncrono: chamado do onPause da Activity (thread UI). O
+// evento WILL_ENTER_BACKGROUND pode nunca chegar a ser processado
+// (o SDL bloqueia o thread SDL no pause) — gravar AQUI garante que a
+// cena está no disco mesmo que o Android mate o processo em seguida.
+// Thread-safety: o thread SDL está bloqueado no pause quando isto
+// corre (o pause é sequencial na Activity); o pior caso é gravar o
+// estado do último frame completo.
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_MainActivity_nativeSaveNow(JNIEnv*, jclass)
+{
+    if (g_cmds != nullptr)
+    {
+        if (g_cmds->SaveScene())
+            VYGO_LOG("autosave onPause: cena gravada");
+        else
+            VYGO_LOG("autosave onPause: falha ao gravar cena");
+    }
+}
+
+// Terminal: limpar o ring de diagnóstico (botão "Limpar" da folha
+// inferior). Vai pela FILA de comandos: o ClearRing corre no thread
+// SDL (junto ao BuildSnapshot), sem corrida com a iteração do ring.
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_clearTerminal(JNIEnv*, jclass)
+{
+    UiCommand c;
+    c.type = CMD_CLEAR_TERMINAL;
+    PostCommand(c);
+}
+
+} // extern "C"

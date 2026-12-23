@@ -1,0 +1,71 @@
+package com.vygo.engine;
+
+/**
+ * ETAPA 2 — fachada JNI da camada de comandos (C++ EditorCommands).
+ * Os métodos nativos vivem em vygo_android_editor_jni.cpp e são
+ * despachados para o thread SDL (o editor processa-os no hook do
+ * frame). Comandos = fila; consultas = snapshot por frame.
+ * Todas as chamadas são seguras de QUALQUER thread.
+ */
+public final class EditorJni {
+    private EditorJni() {}
+
+    // ---- ferramentas (espelha ved::Tool) ----
+    public static final int TOOL_SELECT = 0;
+    public static final int TOOL_MOVE = 1;
+    public static final int TOOL_ROTATE = 2;
+    public static final int TOOL_SCALE = 3;
+
+    // ---- consultas (snapshot; JSON simples) ----
+    /** Estado geral: dirty, count, tool, space, canUndo, canRedo, snap. */
+    public static native String state();
+    /** Hierarquia: {"objects":[{id,name,icon,sel,children:[...]}]}. */
+    public static native String hierarchy();
+    /** Inspector do selecionado: id,name,pos,rot,scale,comps[] (ou {}). */
+    public static native String inspector();
+    /** Terminal: linhas separadas por \n. */
+    public static native String terminal();
+    /** Catálogo "menu +": linhas id|nome|categoria|ícone. */
+    public static native String objectCatalog();
+
+    // ---- comandos (fila -> thread SDL) ----
+    public static native void setTool(int tool);
+    /** 0 = Global, 1 = Local. */
+    public static native void setSpace(int space);
+    public static native void toggleSnap(boolean on);
+    public static native void setSnapValues(float pos, float rot, float scale);
+    public static native void undo();
+    public static native void redo();
+    public static native void save();
+    /** Índice no catálogo (objectCatalog por ordem). */
+    public static native void createObject(int catalogIndex);
+    public static native void select(long packedId);
+    public static native void rename(long packedId, String newName);
+    public static native void duplicate();
+    public static native void deleteSelected();
+    public static native void createChild(long parentPackedId);
+    public static native void setTransform(long packedId,
+        float px, float py, float pz,
+        float rx, float ry, float rz,
+        float sx, float sy, float sz);
+    /** Luz: cor rgb [0..1], intensidade, alcance, ângulos em graus. */
+    public static native void setLight(long packedId,
+        float r, float g, float b, float intensity, float range,
+        float outerDeg, float innerDeg);
+    public static native void toggleLightEnabled(long packedId);
+    public static native void focus();
+    public static native void resetView();
+
+    // ---- gestos da viewport (a UI já filtrou painéis) ----
+    /** down=true: início do toque; down=false: fim (select/viewport). */
+    public static native void viewportTouch(float x, float y, boolean down);
+    /** Arrasto do dedo (px da janela). */
+    public static native void viewportDrag(float x, float y);
+    public static native void viewportUp();
+
+    /** Import GLB: caminho relativo copiado pela Activity (SAF). */
+    public static native void importGlb(String relPath);
+
+    /** Limpa o terminal (ring de diagnóstico). */
+    public static native void clearTerminal();
+}

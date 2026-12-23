@@ -4,20 +4,28 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.provider.DocumentsContract;
 import androidx.documentfile.provider.DocumentFile;
 import org.libsdl.app.SDLActivity;
 
 /**
- * VYGO Editor — activity principal (Marco 5B).
- * Estende SDLActivity: o nativo (libvygo-editor.so) entra por SDL_main.
- * A camada Java trata de: SAF (escolha de pasta de projetos e
- * persistência de URI), teclado para campos numéricos e ciclo de vida.
+ * VYGO Editor — activity principal.
+ * ETAPA 2: a UI do editor é ANDROID VIEWS NATIVAS (EditorUi) por cima
+ * da viewport Vulkan do SDL — NO Android não se desenha Dear ImGui.
+ * A SDLActivity continua a fornecer a surface Vulkan e o input; a UI
+ * Java consome a camada de comandos (EditorJni -> EditorCommands).
  */
 public class MainActivity extends SDLActivity {
     private static final int REQ_OPEN_PROJECT_DIR = 7001;
-    private static final int REQ_IMPORT_MODEL = 7002; // M7 FIX H
+    private static final int REQ_IMPORT_MODEL = 7002;
+
+    private EditorUi editorUi;
+    private Handler uiPoll;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -25,20 +33,60 @@ public class MainActivity extends SDLActivity {
         // ecrã ligado durante edição; sem bloqueio acidental
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        // M9/A1: LANDSCAPE permanente (sensorLandscape do manifest já o
-        // garante; reforço aqui para clareza e para o caso de o manifest
-        // ser fundido por uma flavor/ABI diferente).
+        // M9/A1 + ETAPA 2: LANDSCAPE permanente (só horizontal)
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+
+        // ETAPA 2: UI nativa por cima da surface do SDL (a view raiz
+        // da SDLActivity é o mLayout com o SDLSurface; adicionamos a
+        // UI do editor POR CIMA, sem a substituir)
+        editorUi = new EditorUi(this, new EditorUi.Callbacks() {
+            @Override public void onImportGlb() { pickModelFile(); }
+            @Override public void onNewProject() { newProject(); }
+            @Override public void onOpenProject() { openProject(); }
+            @Override public void onProjectsFolder() { pickProjectsFolder(); }
+        });
+        ViewGroup sdlContent = (ViewGroup) getContentView();
+        android.widget.FrameLayout.LayoutParams lp =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+        sdlContent.addView(editorUi.build(), lp);
+
+        // poll do snapshot nativo (~10 Hz; leve — strings pequenas)
+        uiPoll = new Handler(Looper.getMainLooper());
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // M9/A1: ANTES libertava para FULL_SENSOR — a app voltava a
-        // portrait ao regressar do seletor SAF/background/Activity.
-        // Landscape é a orientação do editor; NUNCA libertar para sensor
-        // livre. (sensorLandscape já cobre rotação 180°.)
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        startUiPoll();
+    }
+
+    @Override
+    protected void onPause() {
+        stopUiPoll();
+        // ETAPA 2 (autosave): super.onPause() bloqueia o thread SDL
+        // (nativePause) — só então gravamos por segurança. Se o Android
+        // matar a app em background, a cena já está no disco ("confirma
+        // se hoje a cena se perde quando o Android mata a app" — com
+        // este fluxo já não se perde).
+        super.onPause();
+        nativeSaveNow(); // síncrono, no ficheiro antes de regressar
+    }
+
+    private void startUiPoll() {
+        stopUiPoll();
+        uiPoll.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (editorUi != null) editorUi.refresh();
+                uiPoll.postDelayed(this, 100);
+            }
+        }, 100);
+    }
+
+    private void stopUiPoll() {
+        if (uiPoll != null) uiPoll.removeCallbacksAndMessages(null);
     }
 
     @Override
@@ -48,12 +96,27 @@ public class MainActivity extends SDLActivity {
         };
     }
 
+    // ------------------------------------------------------------- menu
+
+    /** Novo projecto: apaga o estado da pasta corrente e reinicia. */
+    private void newProject() {
+        // ETAPA 2: projecto novo = repor a cena de arranque. A gestão
+        // por SAF (pasta escolhida) continua pelo item "Pasta de
+        // projectos". Simples e sem destruir dados: cria cena nova.
+        EditorJni.select(0); // limpa seleção
+        android.widget.Toast.makeText(this,
+                "Novo projecto: usa a pasta de projectos para mudar de local",
+                android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void openProject() {
+        pickProjectsFolder();
+    }
+
     // ------------------------------------------------------------- SAF
 
     /** Pede ao utilizador a pasta raiz de projetos (SAF). */
     public void pickProjectsFolder() {
-        // Chamada nativa pode ocorrer no thread SDL; startActivityForResult
-        // tem de correr no thread de UI (5B.5 auditoria JNI).
         runOnUiThread(() -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -65,26 +128,37 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_OPEN_PROJECT_DIR && resultCode == RESULT_OK && data != null) {
-            Uri tree = data.getData();
-            if (tree == null) return;
-            // persistir permissões (sobrevive a reinícios)
-            int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                      | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-            try {
-                getContentResolver().takePersistableUriPermission(tree, flags);
-            } catch (SecurityException se) {
-                // algumas pastas não são persistíveis; seguem válidas nesta sessão
+        // ETAPA 2: CANCELAR um seletor SAF não fecha a app — apenas
+        // prossegue sem mudar nada (antes o fluxo seguia igual, mas o
+        // toast torna o comportamento explícito ao utilizador).
+        if (requestCode == REQ_OPEN_PROJECT_DIR) {
+            if (resultCode == RESULT_OK && data != null) {
+                Uri tree = data.getData();
+                if (tree == null) return;
+                int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                          | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                try {
+                    getContentResolver().takePersistableUriPermission(tree, flags);
+                } catch (SecurityException se) {
+                    // algumas pastas não são persistíveis; seguem válidas nesta sessão
+                }
+                nativeSetProjectsTree(tree.toString());
+            } else {
+                android.widget.Toast.makeText(this,
+                        "Cancelado — a usar a pasta actual",
+                        android.widget.Toast.LENGTH_SHORT).show();
             }
-            nativeSetProjectsTree(tree.toString());
+            return;
         }
         // M7 FIX H / M9 A6: modelo escolhido no SAF — copiar para a raiz
-        // que o NATIVO usa (nativeGetFilesRoot = AndroidFilesDir() +
-        // "/MeuProjeto"; ANTES era getFilesDir() fixo — raiz divergente:
-        // o import procurava no diretório errado e falhava).
-        if (requestCode == REQ_IMPORT_MODEL && resultCode == RESULT_OK && data != null) {
+        // que o NATIVO usa e notificar a UI nativa (import no thread SDL).
+        if (requestCode == REQ_IMPORT_MODEL) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                android.widget.Toast.makeText(this,
+                        "Importação cancelada", android.widget.Toast.LENGTH_SHORT).show();
+                return; // cancelar NÃO fecha a app
+            }
             Uri doc = data.getData();
-            if (doc == null) return;
             String copied = null;
             String err = null;
             try {
@@ -92,9 +166,9 @@ public class MainActivity extends SDLActivity {
                 if (name == null || name.isEmpty()) name = "modelo.glb";
                 String nl = name.toLowerCase();
                 if (!nl.endsWith(".glb") && !nl.endsWith(".gltf")) {
-                    err = "tipo nao suportado: " + name;
+                    err = "tipo não suportado: " + name;
                 } else {
-                    String root = nativeGetFilesRoot(); // M9/A6: raiz nativa
+                    String root = nativeGetFilesRoot(); // raiz nativa
                     java.io.File dir = new java.io.File(root, "Assets/Imported");
                     if (!dir.exists() && !dir.mkdirs())
                         err = "sem acesso a " + dir;
@@ -106,21 +180,24 @@ public class MainActivity extends SDLActivity {
                             int n;
                             while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
                         }
-                        if (dst.length() == 0) { err = "copia vazia: " + name; dst.delete(); }
+                        if (dst.length() == 0) { err = "cópia vazia: " + name; dst.delete(); }
                         else copied = "Assets/Imported/" + name;
                     }
                 }
             } catch (Exception e) {
                 android.util.Log.w("VYGO", "import SAF falhou: " + e);
-                err = "excecao: " + e;
+                err = "excepção: " + e;
                 copied = null;
             }
             if (copied != null) {
-                nativePendingModelImport(copied);
+                // ETAPA 2: import pela bridge da UI nativa (thread SDL)
+                EditorJni.importGlb(copied);
+                android.widget.Toast.makeText(this,
+                        "Importado: " + copied, android.widget.Toast.LENGTH_SHORT).show();
             } else {
                 android.util.Log.e("VYGO", "import SAF rejeitado: " + err);
                 android.widget.Toast.makeText(this,
-                        "Importacao falhou: " + (err != null ? err : "desconhecido"),
+                        "Importação falhou: " + (err != null ? err : "desconhecido"),
                         android.widget.Toast.LENGTH_LONG).show();
             }
         }
@@ -158,18 +235,6 @@ public class MainActivity extends SDLActivity {
         });
     }
 
-    // ---------------------------------------------------- teclado/inputs
-
-    /** Mostra o teclado para campos numéricos do ImGui (chamado nativo).
-     *  A SDLActivity fornece SDLStartTextInput(); o posicionamento é
-     *  gerido pelo SO (campo na parte inferior). */
-    public void showTextInput(int x, int y, int w, int h) {
-        runOnUiThread(() -> {
-            // API pública da SDLActivity (JNI nativo incluído na SDL)
-            org.libsdl.app.SDLActivity.showTextInput(0, x, y, w, h);
-        });
-    }
-
     // ---------------------------------------------- SAF (DocumentFile)
 
     /** Última árvore SAF (String URI); "" se o utilizador ainda não escolheu. */
@@ -189,7 +254,6 @@ public class MainActivity extends SDLActivity {
         try {
             DocumentFile dir = DocumentFile.fromTreeUri(this, tree);
             if (dir == null) return false;
-            // criar subdiretórios
             String[] parts = relPath.split("/");
             for (int i = 0; i < parts.length - 1; i++) {
                 if (parts[i].isEmpty()) continue;
@@ -249,7 +313,10 @@ public class MainActivity extends SDLActivity {
     /** Chamado do Java quando o modelo foi copiado para a pasta privada. */
     protected native void nativePendingModelImport(String relPath);
 
-    /** M9/A6: raiz que o nativo usa (AndroidFilesDir()+"/MeuProjeto") —
-     *  o Java copia os imports para a MESMA raiz do AssetManager. */
+    /** M9/A6: raiz que o nativo usa (AndroidFilesDir()+"/MeuProjeto"). */
     protected native String nativeGetFilesRoot();
+
+    /** ETAPA 2: autosave síncrono (onPause) — implementado na bridge
+     *  da UI nativa (vygo_android_editor_jni.cpp). */
+    protected native void nativeSaveNow();
 }

@@ -26,6 +26,7 @@
 #include <SDL3/SDL_main.h>
 #if defined(VYGO_ANDROID)
 #include "android/vygo_android_fixtures.h" // fixtures embutidas (5B.1)
+#include "android/vygo_android_editor_jni.hpp" // ETAPA 2: UI nativa
 #endif // define main->SDL_main; em Android exporta
                            // SDL_main (chamado pela SDLActivity via JNI);
                            // em desktop fornece main() que invoca SDL_main
@@ -56,6 +57,9 @@ struct EditorApp
     bool              imguiReady = false;
     bool              noUI = false; // modo debug: render sem UI
     bool              importDemo = false; // importar fixture na 1ª vez
+#if defined(VYGO_ANDROID)
+    bool              androidNativeUi = true; // ETAPA 2: Views nativas
+#endif
 };
 
 EditorApp g_app;
@@ -263,6 +267,80 @@ bool EditorSDLEventHook(void*, const void* sdlEvent)
 ///   5. ViewportUp termina a operação sem perder a transformação.
 void EditorFrameHook(void*)
 {
+#if defined(VYGO_ANDROID)
+    // ETAPA 2: NO Android não se desenha Dear ImGui — a UI é Android
+    // Views (EditorUi.java) por cima da viewport. Este hook apenas
+    // bombeará a bridge (comandos + snapshot) + input da viewport.
+    if (g_app.androidNativeUi)
+    {
+        vandroid::PumpAndroidUi();
+
+        // import SAF pendente (a Activity copiou o ficheiro para
+        // Assets/Imported); importar com a AssetManager no thread SDL
+        if (const std::string pend = vandroid::TakePendingImport();
+            !pend.empty())
+        {
+            std::printf("[VYGO] ETAPA2: import SAF: %s\n", pend.c_str());
+            va::AssetResult r = g_app.assets.ImportModel(pend);
+            if (!r.ok)
+                std::fprintf(stderr,
+                             "[VYGO] import SAF falhou (controlado): %s\n",
+                             r.message.c_str());
+        }
+
+        vr::RenderSystem* rsA = g_app.runtime->Render();
+        // input da viewport: 1 dedo = rato emulado pelo PlatformSDL3
+        // (mesmo espaço lógico da UI); toque selecciona, arrasto sobre
+        // uma alça do gizmo transforma. A UI Java consome os toques
+        // nos painéis (Android Views) — o SDL só vê os da viewport.
+        if (rsA != nullptr)
+        {
+            float mx = 0.0f, my = 0.0f;
+            SDL_GetMouseState(&mx, &my);
+            const ved::Ray ray = CursorRay(static_cast<int>(mx),
+                                           static_cast<int>(my));
+
+            if (g_app.editor.State().gizmoDragging)
+            {
+                g_app.editor.UpdateGizmoDrag(ray);
+                const bool anyDown = SDL_GetMouseState(nullptr, nullptr) != 0;
+                if (!anyDown) g_app.editor.ViewportUp(); // dedo soltou
+            }
+            else
+            {
+                g_app.editor.UpdateGizmoHover(ray);
+                // toque novo (sem botão antes)? — o PlatformSDL3 marca
+                // mousePressed no FINGER_DOWN do dedo lead
+                const vp::InputState& in =
+                    g_app.runtime->Platform()->Input();
+                if (in.mousePressed[static_cast<usize>(
+                        vp::MouseButton::Left)])
+                {
+                    if (!g_app.editor.BeginGizmoDrag(ray))
+                        g_app.editor.ViewportDown(ray); // só selecciona
+                }
+            }
+        }
+
+        // gizmos do frame (a UI Java não desenha gizmos — o núcleo sim)
+        if (rsA != nullptr && g_app.runtime->SceneRenderer() != nullptr)
+        {
+            auto& gizmos = g_app.runtime->SceneRenderer()->gizmos;
+            gizmos.Clear();
+            const vo::CameraController& cam = g_app.runtime->EditorCamera();
+            for (const auto& line :
+                 g_app.editor.BuildGizmoLines(cam.EyePosition()))
+                gizmos.AddWorldLine(line.a, line.b, line.color);
+        }
+        // 1 dedo orbita / 2 dedos pan+pinça (PumpCameraInput do Runtime,
+        // com os gestos já implementados no PlatformSDL3). Suprimir
+        // apenas quando um drag do gizmo está ativo.
+        g_app.runtime->SetCameraInputSuppressed(
+            g_app.editor.ManipulationActive());
+        return;
+    }
+#endif
+
     ImGuiIO& io = ImGui::GetIO();
 
     // backends: novo frame (na ordem documentada do ImGui)
@@ -794,6 +872,30 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
 
     // M7: ferramenta inicial do CLI (--tool) — depois da cena pronta
     g_app.editor.SetTool(g_startTool);
+
+#if defined(VYGO_ANDROID)
+    // ETAPA 2: interface Android NATIVA (Java Views via EditorJni).
+    // Não se cria ImGui no Android; a bridge JNI liga-se à camada de
+    // comandos e o hook do frame (EditorFrameHook) bombeará os
+    // comandos + snapshot. O teclado numérico e o SAF são da Activity.
+    if (g_app.androidNativeUi)
+    {
+        vandroid::BindEditorUi(&runtime, &g_app.commands);
+        VYGO_STAGE("ETAPA2: UI nativa Android activa (sem ImGui)");
+        runtime.SetEditorHook(nullptr, EditorFrameHook);
+        runtime.SetBackgroundHook(nullptr,
+                                  [](void*) { EditorBackgroundSave(); });
+        VYGO_STAGE("VYGO_BOOT_010 ciclo principal (UI nativa)");
+        const int exitCodeNative = runtime.Run();
+        VYGO_STAGE("ciclo terminou (exit %d)", exitCodeNative);
+        // gravar ao sair (persistir trabalho) — camada de comandos
+        g_app.commands.SaveScene();
+        g_app.runtime = nullptr;
+        runtime.Shutdown();
+        std::printf("VYGO Editor terminou (%d)\n", exitCodeNative);
+        return exitCodeNative;
+    }
+#endif
 
     // ---- ImGui: contexto + tema + backends SDL3/Vulkan
     IMGUI_CHECKVERSION();
