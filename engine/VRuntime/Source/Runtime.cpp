@@ -478,11 +478,14 @@ void Runtime::PumpCameraInput()
 
 void Runtime::RenderOneFrame()
 {
-    // P3+FIX 9 (ecrã escuro): janela restaurada (Android: voltar do
-    // selector SAF / de minimizado) => o ANativeWindow foi RECONSTRUÍDO;
-    // a VkSurfaceKHR antiga aponta para uma janela morta (só recriar a
-    // swapchain deixava o ecrã preto). Recria a SUPERFÍCIE pela
-    // plataforma (SDL, janela actual) e DEPOIS a swapchain.
+    // P3+FIX 9 (ecrã escuro): janela restaurada. NO ANDROID o
+    // ANativeWindow foi RECONSTRUÍDO em background — a VkSurfaceKHR
+    // antiga aponta para uma janela morta (só recriar a swapchain
+    // deixava o ecrã preto): recria a SUPERFÍCIE pela plataforma (SDL,
+    // janela actual) e DEPOIS a swapchain. No DESKTOP o EXPOSED é
+    // benigno (a superfície X11/Wayland continua válida — destruí-la a
+    // meio da sessão crasheia o llvmpipe; reproduzido com
+    // xvfb+lavapipe): só recria a swapchain sobre a MESMA superfície.
     if (m_platform->ConsumeWindowRestored() && m_renderSystem != nullptr)
     {
         const vp::NativeWindowHandle rn = m_platform->NativeWindow();
@@ -490,6 +493,7 @@ void Runtime::RenderOneFrame()
             ? rn.width : m_renderSystem->Width();
         const u32 rh = (rn.valid && rn.height > 0)
             ? rn.height : m_renderSystem->Height();
+#if defined(VYGO_ANDROID)
         if (m_renderSystem->RecreateSurface(rw, rh))
         {
             m_diag->Report(vd::Severity::Info,
@@ -508,6 +512,11 @@ void Runtime::RenderOneFrame()
             std::printf("[VYGO] FIX9: falha ao recriar superfície "
                         "(tenta de novo no próximo restauro)\n");
         }
+#else
+        m_renderSystem->NotifyResize(rw, rh);
+        std::printf("[VYGO] P3: janela restaurada — swapchain a recriar "
+                    "(%ux%u)\n", rw, rh);
+#endif
     }
 
     // resize pendente?
