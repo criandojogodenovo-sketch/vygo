@@ -95,3 +95,14 @@ add_test(NAME fase1 COMMAND vygo_test_fase1)
 add_executable(vygo_test_etapas test_etapas.cpp)
 target_link_libraries(vygo_test_etapas PRIVATE vygo_engine)
 add_test(NAME etapas COMMAND vygo_test_etapas)
+
+# A4 (evidência local): cenas de iluminação do gen_light_shots.sh
+# carregam no serializer (a CI gera as capturas reais com lavapipe).
+# O teste gera as cenas com o MESMO script da CI e valida-as.
+add_executable(vygo_test_light_scenes test_light_scenes.cpp)
+target_link_libraries(vygo_test_light_scenes PRIVATE vygo_engine)
+add_test(NAME light_scenes COMMAND vygo_test_light_scenes
+         ${CMAKE_CURRENT_BINARY_DIR}/light_scenes)
+add_custom_command(TARGET vygo_test_light_scenes PRE_BUILD
+    COMMAND ${CMAKE_COMMAND} -E env BASH_ENV= bash ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen_light_shots.sh
+            ${CMAKE_CURRENT_BINARY_DIR}/light_scenes $<TARGET_FILE:vygo-editor> || true)
