@@ -184,6 +184,10 @@ public:
 
     [[nodiscard]] usize ComponentCount() const { return m_components.size(); }
 
+    /// B2: componentes do objeto (leitura — Inspector/activo).
+    [[nodiscard]] const std::vector<std::unique_ptr<VComponent>>&
+    Components() const { return m_components; }
+
     /// Transform garantido (criado on-demand).
     /// ETAPA 4 (bug de raiz): ligar o cache ao CRIAR — qualquer
     /// GetTransform() tardio (após AddComponent noutro sítio que não o

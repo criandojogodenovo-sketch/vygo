@@ -53,6 +53,13 @@ public final class EditorJni {
         float r, float g, float b, float intensity, float range,
         float outerDeg, float innerDeg);
     public static native void toggleLightEnabled(long packedId);
+
+    // ---- B2: inspector (activo + componentes) ----
+    /** Activa/desactiva o objecto (activo = visível na cena). */
+    public static native void toggleActive(long packedId);
+    /** Adiciona componente: "mesh" | "camera" | "light_dir" |
+     *  "light_point" | "light_spot". Devolve true se adicionou. */
+    public static native boolean addComponent(long packedId, String type);
     public static native void focus();
     public static native void resetView();
 
@@ -77,4 +84,14 @@ public final class EditorJni {
 
     /** Limpa o terminal (ring de diagnóstico). */
     public static native void clearTerminal();
+
+    // ---- B4: definições (grelha + sensibilidade da câmara) ----
+    /** Grelha do chão visível? (definições) */
+    public static native boolean getGridVisible();
+    /** Mostra/esconde a grelha do chão. */
+    public static native void setGridVisible(boolean on);
+    /** Sensibilidade da câmara (0.1..4; 1 = base). */
+    public static native float getCameraSensitivity();
+    /** Define a sensibilidade da câmara (orbitar/pan/zoom). */
+    public static native void setCameraSensitivity(float multiplier);
 }

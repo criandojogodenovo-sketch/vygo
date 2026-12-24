@@ -141,7 +141,8 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             }
             ++nLights;
         });
-        m_rs->SetLights(lights, nLights, ambient);
+        // A4: a posição da câmara vai no extra do UBO (V do PBR)
+        m_rs->SetLights(lights, nLights, ambient, camera.EyePosition());
     }
 
     // ---- sólidos: VObjects com VMeshRenderer
@@ -208,24 +209,41 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
 
         if (const auto* cam = obj->FindComponent<vo::VCamera>())
         {
-            // corpo: caixa pequena + "lente" para -Z local
-            const f32 s = 0.12f;
+            // B3: CONE DE VISÃO (frustum) — antes era uma caixinha
+            // genérica (lia-se como "um cubo a mais" da cena). Agora:
+            // corpo pequeno + pirâmide de vista na direção -Z local,
+            // como os editores 3D (Godot/Unity).
+            const f32 s = 0.10f;            // corpo (câmara)
+            const f32 len = 0.55f;          // profundidade do cone
+            const f32 fovRad =
+                vc::math::Radians(cam->fovYDegrees) * 0.5f;
+            const f32 halfH = std::tan(fovRad) * len;
+            const f32 halfW = halfH * 0.75f; // aprox. 4:3
             const vc::math::Vec3 fwd =
                 obj->GetTransform()->rotation.Rotate({0, 0, -1}).Normalized();
             const vc::math::Vec3 right =
                 vc::math::Vec3::Cross(fwd, vc::math::Vec3::Up()).Normalized();
             const vc::math::Vec3 up =
                 vc::math::Vec3::Cross(right, fwd).Normalized();
+            // corpo (caixa compacta na origem do objecto)
             gizmos.AddWireBox(pos - vc::math::Vec3{s, s, s},
                               pos + vc::math::Vec3{s, s, s}, soft);
-            gizmos.AddWorldLine(pos, pos + fwd * 0.3f, accent);
-            gizmos.AddWorldLine(pos + fwd * 0.3f,
-                                pos + fwd * 0.3f + right * 0.1f + up * 0.08f,
-                                accent);
-            gizmos.AddWorldLine(pos + fwd * 0.3f,
-                                pos + fwd * 0.3f - right * 0.1f + up * 0.08f,
-                                accent);
-            (void)cam;
+            // frustum: 4 arestas do ápice (frente da câmara) ao rectângulo
+            const vc::math::Vec3 apex = pos + fwd * (s * 1.4f);
+            const vc::math::Vec3 farC = pos + fwd * len;
+            const vc::math::Vec3 c000 = farC - right * halfW - up * halfH;
+            const vc::math::Vec3 c100 = farC + right * halfW - up * halfH;
+            const vc::math::Vec3 c110 = farC + right * halfW + up * halfH;
+            const vc::math::Vec3 c010 = farC - right * halfW + up * halfH;
+            const vc::math::Vec3 col = cam->isActive ? accent : soft;
+            gizmos.AddWorldLine(apex, c000, col);
+            gizmos.AddWorldLine(apex, c100, col);
+            gizmos.AddWorldLine(apex, c110, col);
+            gizmos.AddWorldLine(apex, c010, col);
+            gizmos.AddWorldLine(c000, c100, col);
+            gizmos.AddWorldLine(c100, c110, col);
+            gizmos.AddWorldLine(c110, c010, col);
+            gizmos.AddWorldLine(c010, c000, col);
         }
         else if (const auto* l = obj->FindComponent<vo::VLight>())
         {

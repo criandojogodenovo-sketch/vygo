@@ -190,8 +190,11 @@ public:
 
     /// Coleta luzes da cena e escreve o UBO global (set=1 do pipeline PBR).
     /// Máximo 8 luzes (kMaxShaderLights); extra são ignoradas com aviso.
+    /// A4: cameraPos = posição mundial da câmara (V do PBR — o
+    /// specular depende dela; a UNORM swapchain recebe gama no shader).
     void SetLights(const ShaderLight* lights, u32 count,
-                   const vc::math::Vec3& ambient);
+                   const vc::math::Vec3& ambient,
+                   const vc::math::Vec3& cameraPos = vc::math::Vec3(0, 0, 0));
 
     inline static constexpr u32 kMaxShaderLights = 8;
 

@@ -130,6 +130,22 @@ public:
     /// ligado).
     u32 CreateStartupScene();
 
+    /// C2 (importar => instanciar): cria os VObjects de um modelo
+    /// importado na cena (hierarquia do modelo preservada, um
+    /// VMeshRenderer por node com malha, apontando o assetPath).
+    /// Camada PARTILHADA: Android (import SAF) e desktop (drop de
+    /// asset) instanciam pelo MESMO código. Devolve o id da raiz
+    /// criada (ou inválido). Requer BindScene + BindEditor.
+    [[nodiscard]] vc::ObjectId InstantiateImportedModel(
+        const std::string& assetPath,
+        const std::vector<vc::math::Vec3>& nodePositions,
+        const std::vector<vc::math::Quat>& nodeRotations,
+        const std::vector<vc::math::Vec3>& nodeScales,
+        const std::vector<std::string>& nodeNames,
+        const std::vector<std::vector<usize>>& nodeChildren,
+        const std::vector<usize>& rootNodes,
+        const std::vector<u8>& nodeHasMesh);
+
     // ------------------------------------------------------- objetos
     /// ETAPA 3: cria por TIPO do catálogo ("sphere", "camera",
     /// "spot"...). Devolve o id (ou inválido). Registra undo.

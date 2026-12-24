@@ -38,7 +38,8 @@ std::string Editor::UniqueName(const std::string& base) const
 GizmoStyle Editor::TouchStyle(bool touch)
 {
     GizmoStyle s;
-    if (touch) s.touchScale = 1.8f; // os restantes valores multiplicam-se
+    // A3: alças com área de toque maior (2.6 — ver GizmoStyle)
+    if (touch) s.touchScale = 2.6f; // os restantes valores multiplicam-se
     return s;
 }
 
@@ -312,6 +313,62 @@ EditorResult Editor::RenameSelected(const std::string& newName)
     return EditorResult::Ok;
 }
 
+// ------------------------------------------------ B2: activo + componentes
+
+void Editor::ToggleActive(vc::ObjectId id)
+{
+    VObject* obj = (m_scene != nullptr) ? m_scene->Find(id) : nullptr;
+    if (obj == nullptr) return;
+    // B2: "activo" do objecto = todos os componentes ligados/desligados
+    // de uma vez (o VObject não tem flag própria; os componentes sim).
+    // O VTransform mantém-se ACTIVO (senão o objeto "perde" a
+    // transformação ao reactivar): só mesh/câmara/luz mudam.
+    bool anyEnabled = false;
+    for (auto& c : obj->Components())
+        if (c->Kind() != vygo::vo::ComponentKind::Transform && c->Enabled())
+        { anyEnabled = true; break; }
+    for (auto& c : obj->Components())
+        if (c->Kind() != vygo::vo::ComponentKind::Transform)
+            c->SetEnabled(!anyEnabled);
+}
+
+bool Editor::AddComponent(vc::ObjectId id, const std::string& type)
+{
+    VObject* obj = (m_scene != nullptr) ? m_scene->Find(id) : nullptr;
+    if (obj == nullptr) return false;
+    if (type == "mesh" || type == "mesh_renderer")
+    {
+        if (obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr)
+            return false; // já tem
+        obj->AddComponent<vygo::vo::VMeshRenderer>()->meshName = "cube";
+        return true;
+    }
+    if (type == "camera")
+    {
+        if (obj->FindComponent<vygo::vo::VCamera>() != nullptr) return false;
+        obj->AddComponent<vygo::vo::VCamera>();
+        return true;
+    }
+    // luzes: light_dir / light_point / light_spot
+    int lightType = -1;
+    if (type == "light_dir" || type == "light") lightType = 0;
+    else if (type == "light_point") lightType = 1;
+    else if (type == "light_spot") lightType = 2;
+    if (lightType < 0) return false;
+    if (obj->FindComponent<vygo::vo::VLight>() != nullptr) return false;
+    if (auto* l = obj->AddComponent<vygo::vo::VLight>())
+    {
+        l->type = static_cast<u8>(lightType);
+        if (lightType == 2)
+        {
+            l->localDirection = {0.0f, -1.0f, 0.0f};
+            l->range = 12.0f;
+        }
+        return true;
+    }
+    return false;
+}
+
 EditorResult Editor::ReparentSelected(vc::ObjectId newParent)
 {
     if (m_scene == nullptr) return EditorResult::InvalidArgument;
@@ -425,14 +482,32 @@ std::vector<Gizmo::Line> Editor::BuildGizmoLines(const Vec3& camPos) const
 
 bool Editor::ViewportDown(const Ray& cursorRay)
 {
-    // um toque no viewport: primeiro SELECIONA (nunca transforma);
-    // a manipulação só começa se o arrasto partir de uma alça do gizmo.
-    // FASE1/P0.3: tocar no VAZIO desseleciona (o destaque da hierarquia
-    // acompanha — sem isto a seleção antiga ficava "presa").
+    // A3: um toque no viewport ARMAZENA o candidato de selecção — a
+    // selecção/desselecção só acontece no TAP (up sem arrasto). Antes:
+    // o down desseleccionava logo; orbitar/pan (arrasto do mesmo dedo)
+    // limpava a selecção a cada gesto de câmara.
+    m_tapDownPos = cursorRay.origin;
+    m_tapMovedBeyondSlop = false;
+    return true;
+}
+
+void Editor::ViewportMove(const Ray& cursorRay)
+{
+    // A3: deslocação desde o down além da tolerância (≈24 px em unidades
+    // do near plane — 0.02 do raio) = arrasto de câmara/gizmo, não um tap
+    if (m_tapMovedBeyondSlop) return;
+    const vc::math::Vec3 d = cursorRay.origin - m_tapDownPos;
+    if (d.LengthSq() > 0.02f * 0.02f) m_tapMovedBeyondSlop = true;
+}
+
+void Editor::ViewportTap(const Ray& cursorRay)
+{
+    // A3: toque CURTO (sem arrasto) — selecciona o objecto tocado ou
+    // DESSELECIONA no vazio. Orbitar/pan/pinch nunca chegam aqui.
+    if (m_tapMovedBeyondSlop) return;
     const vc::ObjectId hit = PickObject(cursorRay);
     if (hit != vc::kInvalidObjectId) Select(hit);
     else ClearSelection();
-    return (Selected() != nullptr);
 }
 
 void Editor::ViewportUp()

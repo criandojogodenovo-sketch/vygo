@@ -172,6 +172,61 @@ bool EditorCommands::SwitchProject(const std::string& rootDir,
     return true;
 }
 
+// --------------------------------------------- C2: instanciar importado
+
+vc::ObjectId EditorCommands::InstantiateImportedModel(
+    const std::string& assetPath,
+    const std::vector<vc::math::Vec3>& nodePositions,
+    const std::vector<vc::math::Quat>& nodeRotations,
+    const std::vector<vc::math::Vec3>& nodeScales,
+    const std::vector<std::string>& nodeNames,
+    const std::vector<std::vector<usize>>& nodeChildren,
+    const std::vector<usize>& rootNodes,
+    const std::vector<u8>& nodeHasMesh)
+{
+    if (m_scene == nullptr || m_editor == nullptr) return vc::kInvalidObjectId;
+    const usize n = nodePositions.size();
+    if (n == 0 || nodeRotations.size() != n || nodeScales.size() != n)
+        return vc::kInvalidObjectId;
+
+    // cria VObjects por node (pré-ordem: pais primeiro, como o drop do
+    // desktop — EditorUI::InstantiateModelToScene; a lógica vive AGORA
+    // na camada partilhada para Android e desktop instanciarem igual)
+    std::vector<vc::ObjectId> created(n, vc::kInvalidObjectId);
+    for (usize ni = 0; ni < n; ++ni)
+    {
+        const std::string name = (ni < nodeNames.size() && !nodeNames[ni].empty())
+            ? nodeNames[ni] : "Node";
+        const vc::ObjectId id = m_scene->CreateObject(name);
+        created[ni] = id;
+        if (vo::VObject* obj = m_scene->Find(id))
+        {
+            auto* t = obj->GetTransform();
+            t->position = nodePositions[ni];
+            t->rotation = nodeRotations[ni];
+            t->scale = nodeScales[ni];
+            if (ni < nodeHasMesh.size() && nodeHasMesh[ni] != 0)
+            {
+                auto* mr = obj->AddComponent<vo::VMeshRenderer>();
+                if (mr != nullptr) mr->meshName = assetPath;
+            }
+        }
+    }
+    // relações pai/filho
+    for (usize ni = 0; ni < n && ni < nodeChildren.size(); ++ni)
+        for (usize ci : nodeChildren[ni])
+            if (ci < created.size())
+                m_scene->SetParent(created[ci], created[ni]);
+
+    // seleccionar a primeira raiz
+    vc::ObjectId rootId = vc::kInvalidObjectId;
+    if (!rootNodes.empty() && rootNodes[0] < created.size())
+        rootId = created[rootNodes[0]];
+    if (rootId != vc::kInvalidObjectId) m_editor->Select(rootId);
+    NotifyChanged();
+    return rootId;
+}
+
 u32 EditorCommands::CreateStartupScene()
 {
     if (m_scene == nullptr) return 0;

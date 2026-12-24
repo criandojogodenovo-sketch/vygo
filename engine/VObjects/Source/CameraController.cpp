@@ -16,10 +16,13 @@ void CameraController::Update(const CameraInput& in, f32 dt)
     // 2 dedos) = pan; zoomDelta (roda/pinch) = zoom.
     const bool primary = (in.orbitDX != 0.0f || in.orbitDY != 0.0f);
 
+    // B4: sensibilidade global (definições do editor, 0.1..4)
+    const f32 sens = m_sensitivity;
+
     if (primary && in.mode == CamNav::Orbit)
     {
-        m_yaw   -= in.orbitDX * m_orbitSpeed;
-        m_pitch += in.orbitDY * m_orbitSpeed;
+        m_yaw   -= in.orbitDX * m_orbitSpeed * sens;
+        m_pitch += in.orbitDY * m_orbitSpeed * sens;
         m_pitch = ClampPitch(m_pitch);
     }
 
@@ -36,7 +39,7 @@ void CameraController::Update(const CameraInput& in, f32 dt)
         const vc::math::Vec3 fwd = (m_target - EyePosition()).Normalized();
         const vc::math::Vec3 right = vc::math::Vec3::Cross(fwd, vc::math::Vec3::Up()).Normalized();
         const vc::math::Vec3 up = vc::math::Vec3::Cross(right, fwd).Normalized();
-        const f32 scale = m_distance * m_panSpeed;
+        const f32 scale = m_distance * m_panSpeed * sens;
         m_target = m_target + right * (-dx * scale) + up * (dy * scale);
     }
 
@@ -47,7 +50,8 @@ void CameraController::Update(const CameraInput& in, f32 dt)
         zoom += -in.orbitDY * 0.025f;
     if (zoom != 0.0f)
     {
-        m_distance = ClampDistance(m_distance * (1.0f - zoom * m_zoomSpeed * 100.0f));
+        m_distance = ClampDistance(m_distance *
+            (1.0f - zoom * m_zoomSpeed * sens * 100.0f));
     }
 
     // ---- movimento livre (WASD + QE) — move alvo no plano da câmara

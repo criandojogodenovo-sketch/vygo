@@ -246,21 +246,42 @@ VTEST(f1_selecao_toque_objeto_certo)
 
 VTEST(f1_selecao_toque_vazio_desseleciona)
 {
-    // P0.3: tocar no VAZIO desseleciona (ClearSelection via ViewportDown)
+    // P0.3 + AUDITORIA A3: tocar no VAZIO desselecciona — mas SÓ no TAP
+    // (up sem arrasto). O ViewportDown arma; ViewportTap decide.
     vs::SceneManager scene;
     ved::Editor editor;
     editor.BindScene(&scene);
     editor.CreateObjectWithMesh("Cubo", "cube");
     VTEST_CHECK(editor.Selected() != nullptr); // Create seleciona
 
-    // toque longe de tudo => desseleciona
-    const bool any = editor.ViewportDown({{50, 50, 0}, {0, 0, 1}});
-    VTEST_CHECK(!any);
+    // toque longe de tudo: down (arma) + tap => desseleciona
+    editor.ViewportDown({{50, 50, 0}, {0, 0, 1}});
+    editor.ViewportTap({{50, 50, 0}, {0, 0, 1}});
     VTEST_CHECK(editor.Selected() == nullptr);
 
     // e re-selecionar volta a dar objeto
-    VTEST_CHECK(editor.ViewportDown({{0, 0, 8}, {0, 0, -1}}));
+    editor.ViewportDown({{0, 0, 8}, {0, 0, -1}});
+    editor.ViewportTap({{0, 0, 8}, {0, 0, -1}});
     VTEST_CHECK(editor.Selected() != nullptr);
+}
+
+VTEST(f1_a3_arrasto_nao_desselecciona)
+{
+    // A3: orbitar/pan (arrasto do mesmo toque) NÃO desselecciona — só o
+    // toque curto (sem arrasto) no vazio desselecciona.
+    vs::SceneManager scene;
+    ved::Editor editor;
+    editor.BindScene(&scene);
+    editor.CreateObjectWithMesh("Cubo", "cube");
+    VTEST_CHECK(editor.Selected() != nullptr);
+
+    // down no vazio + MOVE (arrasto além do slop) + up: SEM tap
+    const ved::Ray downRay{{50, 50, 0}, {0, 0, 1}};
+    editor.ViewportDown(downRay);
+    // 0.05 em unidades do near plane >> slop (0.02)
+    editor.ViewportMove({{50, 55, 0}, {0, 0, 1}});
+    editor.ViewportTap({{50, 55, 0}, {0, 0, 1}}); // tap ignorado (houve arrasto)
+    VTEST_CHECK(editor.Selected() != nullptr); // selecção intacta
 }
 
 // ============================================== P1.4: Move/Scale por eixo

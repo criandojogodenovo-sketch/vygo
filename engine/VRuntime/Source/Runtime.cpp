@@ -486,6 +486,12 @@ void Runtime::RenderOneFrame()
     // benigno (a superfície X11/Wayland continua válida — destruí-la a
     // meio da sessão crasheia o llvmpipe; reproduzido com
     // xvfb+lavapipe): só recria a swapchain sobre a MESMA superfície.
+    // AUDITORIA A1: VYGO_ANDROID só existe no ALVO vygo-editor
+    // (runtime/CMakeLists.txt); o Runtime.cpp compila no vygo_engine e
+    // nunca via aquele ramo. VYGO_PLATFORM_ANDROID é definido pelo
+    // CMake raiz para TODOS os alvos Android — é ele que decide aqui.
+    // Log de PROVA (A1): o ramo entra vê-se no logcat por
+    //   adb logcat -s VYGO | grep FIX9
     if (m_platform->ConsumeWindowRestored() && m_renderSystem != nullptr)
     {
         const vp::NativeWindowHandle rn = m_platform->NativeWindow();
@@ -493,7 +499,10 @@ void Runtime::RenderOneFrame()
             ? rn.width : m_renderSystem->Width();
         const u32 rh = (rn.valid && rn.height > 0)
             ? rn.height : m_renderSystem->Height();
-#if defined(VYGO_ANDROID)
+#if defined(VYGO_PLATFORM_ANDROID)
+        std::printf("[VYGO] FIX9: janela restaurada — RAMO ANDROID activo "
+                    "(VYGO_PLATFORM_ANDROID=%d)\n",
+                    VYGO_PLATFORM_ANDROID);
         if (m_renderSystem->RecreateSurface(rw, rh))
         {
             m_diag->Report(vd::Severity::Info,

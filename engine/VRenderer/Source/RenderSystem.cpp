@@ -2026,7 +2026,8 @@ bool RenderSystem::CreateLightsResources()
 }
 
 void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
-                             const vc::math::Vec3& ambient)
+                             const vc::math::Vec3& ambient,
+                             const vc::math::Vec3& cameraPos)
 {
     if (m_lightsUbo == VK_NULL_HANDLE) return;
     if (count > kMaxShaderLights) count = kMaxShaderLights;
@@ -2042,6 +2043,11 @@ void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
     data.ambient[1] = ambient.y;
     data.ambient[2] = ambient.z;
     data.ambient[3] = static_cast<f32>(count);
+    // A4: extra.xyz = posição da câmara (V do PBR — ver pbr.frag)
+    data.extra[0] = cameraPos.x;
+    data.extra[1] = cameraPos.y;
+    data.extra[2] = cameraPos.z;
+    data.extra[3] = 0.0f;
     for (u32 i = 0; i < count; ++i)
     {
         f32* l = data.lightData[i];

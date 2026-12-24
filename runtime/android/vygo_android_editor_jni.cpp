@@ -110,6 +110,8 @@ enum UiCmd
     CMD_OPEN_PROJECT = 24,   // text = rootDir
     CMD_CLEAR_TERMINAL = 25, // limpar o ring de diagnóstico (terminal)
     CMD_IMPORT_RESULT = 26,  // P4: resultado do import (text= motivo, a= ok)
+    CMD_TOGGLE_ACTIVE = 27,  // B2: a = id packed (ligar/desligar objecto)
+    CMD_ADD_COMPONENT = 28,  // B2: a = id packed, text = tipo
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -152,6 +154,8 @@ bool       g_lastImportOk = true;
 char       g_lastImportMsg[256] = {};
 // P2: rebind dos assets ao trocar de projecto (registado pelo editor)
 void (*g_assetsRebind)(const std::string& root) = nullptr;
+// A3: true entre o DOWN (sem gizmo) e o UP — o up sem arrasto é TAP
+bool g_tapArmed = false;
 
 // ------------------------------------------------------------- helpers JSON
 
@@ -369,14 +373,26 @@ void ProcessCommand(const UiCommand& c)
 
     case CMD_VIEWPORT_TOUCH:
     {
-        // toque na viewport (a UI Java já garantiu que NÃO é num painel):
-        // selecciona; o gizmo agarra se o toque começa numa alça
+        // A3: toque na viewport (a UI Java já garantiu que NÃO é num
+        // painel). DOWN tenta agarrar o gizmo ou ARMA o tap (a selecção
+        // só acontece no up sem arrasto — orbitar/pan não desselecciona);
+        // UP sem arrasto = TAP (selecciona/desselecciona).
         const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
         if (c.f[3] > 0.5f) // down
         {
-            if (!ed->BeginGizmoDrag(ray)) ed->ViewportDown(ray);
+            g_tapArmed = false;
+            if (!ed->BeginGizmoDrag(ray))
+            {
+                ed->ViewportDown(ray);
+                g_tapArmed = true;
+            }
         }
-        else ed->ViewportUp();
+        else
+        {
+            if (g_tapArmed) ed->ViewportTap(ray);
+            g_tapArmed = false;
+            ed->ViewportUp();
+        }
         break;
     }
 
@@ -384,11 +400,21 @@ void ProcessCommand(const UiCommand& c)
     {
         const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
         if (ed->State().gizmoDragging) ed->UpdateGizmoDrag(ray);
-        else ed->UpdateGizmoHover(ray);
+        else
+        {
+            // A3: arrasto do dedo ainda baixo => câmara (não é tap)
+            if (g_tapArmed) ed->ViewportMove(ray);
+            ed->UpdateGizmoHover(ray);
+        }
         break;
     }
 
-    case CMD_VIEWPORT_UP:   ed->ViewportUp(); break;
+    case CMD_VIEWPORT_UP:
+        // A3: up genérico (sem coordenadas — ex. cancelamento). O tap
+        // só é avaliado no CMD_VIEWPORT_TOUCH(up), que traz x/y.
+        g_tapArmed = false;
+        ed->ViewportUp();
+        break;
 
     case CMD_IMPORT_GLB:
     {
@@ -427,6 +453,15 @@ void ProcessCommand(const UiCommand& c)
 
     case CMD_CLEAR_TERMINAL:
         if (g_rt != nullptr) g_rt->Diag().ClearRing();
+        break;
+
+    case CMD_TOGGLE_ACTIVE: // B2: activo do objecto (componentes on/off)
+        if (vo::VObject* o = objFromPacked(c.a)) ed->ToggleActive(o->Id());
+        break;
+
+    case CMD_ADD_COMPONENT: // B2: "+ Componente" funcional
+        if (vo::VObject* o = objFromPacked(c.a))
+            ed->AddComponent(o->Id(), c.text);
         break;
 
     default: break;
@@ -485,6 +520,12 @@ void BuildSnapshot()
         const vc::math::Vec3 euler = t->rotation.ToEulerDegrees();
         s.inspector = "{\"id\":" + std::to_string(sel->Id().Packed());
         s.inspector += ",\"name\":" + JsonStr(sel->Name());
+        // B2: activo = algum componente não-transform ligado
+        bool anyEnabled = false;
+        for (auto& c : sel->Components())
+            if (c->Kind() != vo::ComponentKind::Transform && c->Enabled())
+            { anyEnabled = true; break; }
+        s.inspector += ",\"active\":" + std::string(anyEnabled ? "1" : "0");
         s.inspector += ",\"pos\":[" + std::to_string(t->position.x) + "," +
                        std::to_string(t->position.y) + "," +
                        std::to_string(t->position.z) + "]";
@@ -919,6 +960,64 @@ Java_com_vygo_engine_EditorJni_importResult(JNIEnv* env, jclass)
         ? "ok"
         : std::string("erro: ") + g_lastImportMsg;
     return env->NewStringUTF(r.c_str());
+}
+
+// ---- B2: inspector (activo + adicionar componente) ----------------------
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_toggleActive(JNIEnv*, jclass, jlong packed)
+{
+    UiCommand c; c.type = CMD_TOGGLE_ACTIVE; c.a = packed; PostCommand(c);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_vygo_engine_EditorJni_addComponent(JNIEnv* env, jclass,
+                                            jlong packed, jstring type)
+{
+    // valida o tipo AQUI (a adição real corre no thread SDL)
+    const char* utf = env->GetStringUTFChars(type, nullptr);
+    if (utf == nullptr) return JNI_FALSE;
+    const std::string t = utf;
+    env->ReleaseStringUTFChars(type, utf);
+    const bool known = (t == "mesh" || t == "mesh_renderer" ||
+                        t == "camera" || t == "light_dir" ||
+                        t == "light_point" || t == "light_spot" ||
+                        t == "light");
+    if (!known) return JNI_FALSE;
+    UiCommand c; c.type = CMD_ADD_COMPONENT; c.a = packed;
+    std::snprintf(c.text, sizeof(c.text), "%s", t.c_str());
+    PostCommand(c);
+    return JNI_TRUE;
+}
+
+// ---- B4: definições (grelha + sensibilidade da câmara) ------------------
+
+JNIEXPORT jboolean JNICALL
+Java_com_vygo_engine_EditorJni_getGridVisible(JNIEnv*, jclass)
+{
+    return (g_rt != nullptr && g_rt->SceneRenderer() != nullptr &&
+            g_rt->SceneRenderer()->GridVisible()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setGridVisible(JNIEnv*, jclass, jboolean on)
+{
+    if (g_rt != nullptr && g_rt->SceneRenderer() != nullptr)
+        g_rt->SceneRenderer()->SetGridVisible(on == JNI_TRUE);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_vygo_engine_EditorJni_getCameraSensitivity(JNIEnv*, jclass)
+{
+    return (g_rt != nullptr) ? g_rt->EditorCamera().Sensitivity() : 1.0f;
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setCameraSensitivity(JNIEnv*, jclass,
+                                                    jfloat multiplier)
+{
+    if (g_rt != nullptr)
+        g_rt->EditorCamera().SetSensitivity(multiplier);
 }
 
 } // extern "C"

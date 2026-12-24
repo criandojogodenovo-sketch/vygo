@@ -57,6 +57,9 @@ struct EditorApp
     bool              imguiReady = false;
     bool              noUI = false; // modo debug: render sem UI
     bool              importDemo = false; // importar fixture na 1ª vez
+    // A3: true desde o ViewportDown até o dedo/rato soltar — só então
+    // o tap (up sem arrasto) selecciona/desselecciona
+    bool              viewportArmed = false;
 #if defined(VYGO_ANDROID)
     bool              androidNativeUi = true; // ETAPA 2: Views nativas
 #endif
@@ -286,6 +289,38 @@ void EditorFrameHook(void*)
                 std::fprintf(stderr,
                              "[VYGO] import SAF falhou (controlado): %s\n",
                              r.message.c_str());
+            else if (std::shared_ptr<va::ImportedModel> model =
+                     g_app.assets.Get(g_app.assets.Find(pend)))
+            {
+                // C2: instanciar o modelo NA CENA pela camada partilhada
+                // (mesma via do drop de asset no desktop — hierarquia do
+                // modelo preservada, VMeshRenderer por node com malha)
+                std::vector<vc::math::Vec3> pos, scl;
+                std::vector<vc::math::Quat> rot;
+                std::vector<std::string> names;
+                std::vector<std::vector<usize>> children;
+                std::vector<usize> roots;
+                std::vector<u8> hasMesh;
+                const usize nn = model->scene.nodes.size();
+                pos.reserve(nn); rot.reserve(nn); scl.reserve(nn);
+                names.reserve(nn); hasMesh.reserve(nn);
+                for (usize i = 0; i < nn; ++i)
+                {
+                    const va::ModelNode& n = model->scene.nodes[i];
+                    pos.push_back(n.position);
+                    rot.push_back(n.rotation);
+                    scl.push_back(n.scale);
+                    names.emplace_back(n.name);
+                    children.push_back(n.children);
+                    hasMesh.push_back(n.meshSubmeshCount > 0 ? 1 : 0);
+                }
+                for (usize rIdx : model->scene.roots) roots.push_back(rIdx);
+                const vc::ObjectId rootId =
+                    g_app.commands.InstantiateImportedModel(
+                        pend, pos, rot, scl, names, children, roots, hasMesh);
+                std::printf("[VYGO] C2: modelo instanciado na cena (raiz %u)\n",
+                            rootId.Packed());
+            }
             // P4: o MOTIVO chega ao ecrã (toast/terminal) via poll Java
             vandroid::ReportImportResult(r.ok, r.message);
         }
@@ -301,25 +336,46 @@ void EditorFrameHook(void*)
             SDL_GetMouseState(&mx, &my);
             const ved::Ray ray = CursorRay(static_cast<int>(mx),
                                            static_cast<int>(my));
+            const vp::InputState& in =
+                g_app.runtime->Platform()->Input();
+            const bool anyDown =
+                SDL_GetMouseState(nullptr, nullptr) != 0;
+            const bool downThisFrame = in.mousePressed[static_cast<usize>(
+                vp::MouseButton::Left)];
 
             if (g_app.editor.State().gizmoDragging)
             {
                 g_app.editor.UpdateGizmoDrag(ray);
-                const bool anyDown = SDL_GetMouseState(nullptr, nullptr) != 0;
                 if (!anyDown) g_app.editor.ViewportUp(); // dedo soltou
             }
             else
             {
                 g_app.editor.UpdateGizmoHover(ray);
-                // toque novo (sem botão antes)? — o PlatformSDL3 marca
-                // mousePressed no FINGER_DOWN do dedo lead
-                const vp::InputState& in =
-                    g_app.runtime->Platform()->Input();
-                if (in.mousePressed[static_cast<usize>(
-                        vp::MouseButton::Left)])
+                if (downThisFrame)
                 {
+                    // A3: o down tenta agarrar uma alça do gizmo; se
+                    // agarrou, é manipulação (nunca tap). Se não, o down
+                    // só ARMAZENA o candidato — a selecção acontece no
+                    // TAP (up sem arrasto), nunca ao orbitar.
                     if (!g_app.editor.BeginGizmoDrag(ray))
-                        g_app.editor.ViewportDown(ray); // só selecciona
+                    {
+                        g_app.editor.ViewportDown(ray);
+                        g_app.viewportArmed = true;
+                    }
+                }
+                else if (anyDown)
+                {
+                    // A3: dedo ainda baixo e a mover => arrasto (câmara
+                    // orbita/pan) — marca "não é um tap"
+                    if (g_app.viewportArmed)
+                        g_app.editor.ViewportMove(ray);
+                }
+                else if (g_app.viewportArmed)
+                {
+                    // A3: up sem drag nem arrasto = TAP: selecciona o
+                    // objecto tocado ou desselecciona no vazio
+                    g_app.editor.ViewportTap(ray);
+                    g_app.viewportArmed = false;
                 }
             }
         }
@@ -439,14 +495,31 @@ void EditorFrameHook(void*)
         {
             g_app.editor.UpdateGizmoHover(ray);
 
-            // clique no viewport (não sobre UI): seleciona / agarra alça
-            if (!g_app.noUI && ImGui::IsMouseClicked(0) && !io.WantCaptureMouse)
+            // A3: clique no viewport (não sobre UI): down arma o tap;
+            // o arrasto marca "não-tap"; o up sem arrasto selecciona.
+            // (Desktop mantém o comportamento de sempre: clique curto
+            // = seleccionar/desseleccionar; arrastar = câmara/gizmo.)
+            const bool mouseClicked = !g_app.noUI && ImGui::IsMouseClicked(0)
+                                      && !io.WantCaptureMouse;
+            const bool mouseDown = ImGui::IsMouseDown(0) && !io.WantCaptureMouse;
+            if (mouseClicked)
             {
                 if (!g_app.editor.BeginGizmoDrag(ray))
-                    g_app.editor.ViewportDown(ray); // só seleciona
+                {
+                    g_app.editor.ViewportDown(ray);
+                    g_app.viewportArmed = true;
+                }
             }
-            // no desktop a câmara precisa do clique SEM o arrasto da UI:
-            // WantCaptureMouse=false => o PumpCameraInput processa
+            else if (mouseDown)
+            {
+                if (g_app.viewportArmed)
+                    g_app.editor.ViewportMove(ray);
+            }
+            else if (g_app.viewportArmed)
+            {
+                g_app.editor.ViewportTap(ray);
+                g_app.viewportArmed = false;
+            }
         }
 
         // atalhos de ferramenta (Q/W/E/R — significados desktop intactos)

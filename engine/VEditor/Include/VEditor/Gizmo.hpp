@@ -59,11 +59,13 @@ struct GizmoPick
 struct GizmoStyle
 {
     f32 axisLength     = 1.2f;   // comprimento dos eixos à distância de referência
-    f32 pickRadius     = 0.14f;  // raio de picking do eixo (mundo; ~11px a 6u)
+    f32 pickRadius     = 0.18f;  // A3: raio de picking do eixo (era 0.14 —
+                                 // dedo de ~9mm falhava a alça no primeiro toque)
     f32 rotateRadius   = 1.1f;   // raio dos círculos de rotação
-    f32 rotatePickArc  = 0.14f;  // espessura de picking do círculo
+    f32 rotatePickArc  = 0.18f;  // A3: espessura de picking do círculo (era 0.14)
     f32 scaleBoxSize   = 0.12f;  // caixa na ponta do eixo de escala
-    f32 touchScale     = 1.8f;   // multiplicador de alvos em toque (dedo)
+    f32 touchScale     = 2.6f;   // A3: multiplicador de alvos em toque (era 1.8 —
+                                 // alças com área de toque maior p/ dedo)
     // ---- MARCO 6 -----------------------------------------------------
     f32 referenceDistance = 6.0f; // distância onde os valores acima são 1:1
     f32 planeHandleMin    = 0.30f; // início do manipulador de plano (fração do eixo)

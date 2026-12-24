@@ -88,6 +88,8 @@ public final class EditorUi {
         /** P2: gravar o projecto corrente na pasta SAF escolhida. */
         void onSaveToSaf();
         void onProjectsFolder();
+        /** B4: ecrã de definições (projecto, grelha, snap, câmara). */
+        void onSettings();
     }
 
     public EditorUi(Activity activity, Callbacks cb) {
@@ -212,7 +214,7 @@ public final class EditorUi {
         pm.getMenu().add("Abrir projecto");
         pm.getMenu().add("Gravar na pasta (SAF)");
         pm.getMenu().add("Pasta de projectos");
-        pm.getMenu().add("Definições (snap)");
+        pm.getMenu().add("Definições");
         pm.getMenu().add("Repor disposição");
         pm.setOnMenuItemClickListener(item -> {
             String t = String.valueOf(item.getTitle());
@@ -220,7 +222,7 @@ public final class EditorUi {
             else if (t.startsWith("Abrir")) cb.onOpenProject();
             else if (t.startsWith("Gravar")) cb.onSaveToSaf();
             else if (t.startsWith("Pasta")) cb.onProjectsFolder();
-            else if (t.startsWith("Definições")) showSnapDialog(anchor);
+            else if (t.startsWith("Definições")) showSettings();
             else if (t.startsWith("Repor")) resetLayout();
             return true;
         });
@@ -228,27 +230,163 @@ public final class EditorUi {
     }
 
     private void showSnapDialog(View anchor) {
-        float[] snap = parseSnap();
+        // B4: o snap migrou para o ecrã de DEFINIÇÕES (showSettings);
+        // o toque longo no botão Snap abre lá a secção respectiva.
+        showSettings();
+    }
+
+    // ------------------------------------------------ B4: ecrã definições
+
+    private PopupWindow settingsWin;
+
+    /** Ecrã de definições: projecto, grelha, snap e sensibilidade. */
+    public void showSettings() {
         LinearLayout box = panel(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(12), dp(16), dp(12));
-        box.addView(textView("Passo de posição", 12, COL_TEXT_DIM));
-        final EditText ePos = numericField(snap[0]);
-        box.addView(ePos);
-        box.addView(textView("Passo de rotação (graus)", 12, COL_TEXT_DIM));
-        final EditText eRot = numericField(snap[1]);
-        box.addView(eRot);
-        box.addView(textView("Passo de escala", 12, COL_TEXT_DIM));
-        final EditText eScl = numericField(snap[2]);
-        box.addView(eScl);
-        Button ok = new Button(activity);
-        ok.setText("Aplicar");
-        ok.setOnClickListener(v -> {
+
+        TextView title = textView("Definições", 15, COL_TEXT);
+        title.setPadding(0, 0, 0, dp(8));
+        box.addView(title);
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final JSONObject st;
+        try { st = new JSONObject(EditorJni.state()); }
+        catch (Exception e) { toast("Estado indisponível"); return; }
+
+        // ---- secção: projecto ----
+        body.addView(sectionLabel("Projecto"));
+        LinearLayout projRow = new LinearLayout(activity);
+        projRow.setOrientation(LinearLayout.HORIZONTAL);
+        projRow.setGravity(Gravity.CENTER_VERTICAL);
+        String projName = st.optString("project", "—");
+        if (projName.isEmpty()) projName = "—";
+        projRow.addView(textView(projName, 13, COL_TEXT),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button saveBtn = settingsButton("Gravar cena");
+        saveBtn.setOnClickListener(v -> {
+            EditorJni.save();
+            toast("Cena gravada");
+        });
+        projRow.addView(saveBtn);
+        body.addView(projRow);
+
+        // ---- secção: grelha ----
+        body.addView(sectionLabel("Viewport"));
+        final boolean[] gridOn = { EditorJni.getGridVisible() };
+        LinearLayout gridRow = new LinearLayout(activity);
+        gridRow.setOrientation(LinearLayout.HORIZONTAL);
+        gridRow.setGravity(Gravity.CENTER_VERTICAL);
+        gridRow.setMinimumHeight(dp(48));
+        gridRow.addView(textView("Mostrar grelha", 13, COL_TEXT),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final Button gridBtn = settingsButton(gridOn[0] ? "Ligada" : "Desligada");
+        gridBtn.setOnClickListener(v -> {
+            gridOn[0] = !gridOn[0];
+            EditorJni.setGridVisible(gridOn[0]);
+            gridBtn.setText(gridOn[0] ? "Ligada" : "Desligada");
+        });
+        gridRow.addView(gridBtn);
+        body.addView(gridRow);
+
+        // ---- secção: snap ----
+        body.addView(sectionLabel("Snap"));
+        LinearLayout snapToggleRow = new LinearLayout(activity);
+        snapToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        snapToggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        snapToggleRow.setMinimumHeight(dp(48));
+        boolean snapOn = st.optInt("snapOn", 0) == 1;
+        snapToggleRow.addView(textView("Snap activo", 13, COL_TEXT),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final Button snapBtn = settingsButton(snapOn ? "Ligado" : "Desligado");
+        snapBtn.setOnClickListener(v -> {
+            boolean on = EditorJni_getSnapOn();
+            EditorJni.toggleSnap(!on);
+            snapBtn.setText(!on ? "Ligado" : "Desligado");
+        });
+        snapToggleRow.addView(snapBtn);
+        body.addView(snapToggleRow);
+
+        body.addView(textView("Passo de posição", 12, COL_TEXT_DIM));
+        final EditText ePos = numericField((float) st.optDouble("snapPos", 0.5));
+        body.addView(ePos);
+        body.addView(textView("Passo de rotação (graus)", 12, COL_TEXT_DIM));
+        final EditText eRot = numericField((float) st.optDouble("snapRot", 15));
+        body.addView(eRot);
+        body.addView(textView("Passo de escala", 12, COL_TEXT_DIM));
+        final EditText eScl = numericField((float) st.optDouble("snapScale", 0.25));
+        body.addView(eScl);
+        Button applySnap = settingsButton("Aplicar passos de snap");
+        applySnap.setOnClickListener(v -> {
             EditorJni.setSnapValues(parseFloat(ePos, 0.5f),
                     parseFloat(eRot, 15f), parseFloat(eScl, 0.25f));
-            dismissActivePopover();
+            toast("Passos de snap aplicados");
         });
-        box.addView(ok);
-        showPopover(box);
+        body.addView(applySnap);
+
+        // ---- secção: sensibilidade da câmara ----
+        body.addView(sectionLabel("Câmara"));
+        float sens = EditorJni.getCameraSensitivity();
+        body.addView(textView("Sensibilidade (toque/arrasto) — "
+                + String.format(Locale.US, "%.2f", sens), 12, COL_TEXT_DIM));
+        final EditText eSens = numericField(sens);
+        body.addView(eSens);
+        Button applySens = settingsButton("Aplicar sensibilidade");
+        applySens.setOnClickListener(v -> {
+            float s = Math.max(0.1f, Math.min(4.0f, parseFloat(eSens, 1.0f)));
+            EditorJni.setCameraSensitivity(s);
+            toast("Sensibilidade: " + String.format(Locale.US, "%.2f", s));
+        });
+        body.addView(applySens);
+
+        // fechar
+        Button close = settingsButton("Fechar");
+        close.setOnClickListener(v -> dismissSettings());
+        body.addView(close);
+
+        if (settingsWin != null) settingsWin.dismiss();
+        settingsWin = new PopupWindow(box, dp(300), dp(340), true);
+        settingsWin.setBackgroundDrawable(new ColorDrawable(COL_PANEL));
+        settingsWin.setOutsideTouchable(true);
+        settingsWin.showAtLocation(root, Gravity.CENTER, 0, 0);
+    }
+
+    /** Consulta rápida do snap activo (poll do estado). */
+    private boolean EditorJni_getSnapOn() {
+        try {
+            return new JSONObject(EditorJni.state()).optInt("snapOn", 0) == 1;
+        } catch (Exception e) { return false; }
+    }
+
+    private Button settingsButton(String label) {
+        Button b = new Button(activity);
+        b.setText(label);
+        b.setTextColor(COL_TEXT);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setAllCaps(false);
+        b.setBackgroundColor(COL_PANEL_HI);
+        b.setSingleLine(true);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
+        return b;
+    }
+
+    public void dismissSettings() {
+        if (settingsWin != null) {
+            settingsWin.dismiss();
+            settingsWin = null;
+        }
     }
 
     private void resetLayout() {
@@ -399,27 +537,149 @@ public final class EditorUi {
         return p;
     }
 
-    private void showAddMenu(View anchor) {
-        PopupMenu pm = new PopupMenu(activity, anchor);
-        final List<String[]> catalog = parseCatalog();
-        String lastCat = null;
-        for (String[] e : catalog) {
-            if (lastCat != null && !e[2].equals(lastCat))
-                pm.getMenu().add("— " + e[2]);
-            lastCat = e[2];
-            pm.getMenu().add(e[1]);
-        }
-        pm.setOnMenuItemClickListener(item -> {
-            String t = String.valueOf(item.getTitle());
-            if (t.startsWith("—")) return true; // cabeçalho de categoria
-            for (int i = 0; i < catalog.size(); i++)
-                if (catalog.get(i)[1].contentEquals(t)) {
-                    EditorJni.createObject(i);
-                    return true;
-                }
-            return false;
+    // A7/B1: janela "Adicionar objecto" (em vez do menu comprido).
+    // O PopupMenu antigo quebrava o cabeçalho de categoria "— 3D" em
+    // duas linhas ("—" e "3D") e não tinha pesquisa nem descrição.
+    // Agora: categorias com título próprio, ícone por tipo, pesquisa
+    // por nome e botão Criar (tudo >= 48dp, tema escuro VYGO).
+    private PopupWindow addObjectWin;
+    private EditText addObjectSearch;
+    private LinearLayout addObjectList;
+    private int addObjectSelected = -1; // índice no catálogo
+
+    private void showAddObjectDialog() {
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        TextView title = textView("Adicionar objecto", 15, COL_TEXT);
+        title.setPadding(0, 0, 0, dp(6));
+        box.addView(title);
+
+        addObjectSearch = new EditText(activity);
+        addObjectSearch.setHint("Pesquisar (ex.: esfera, luz)");
+        addObjectSearch.setTextColor(COL_TEXT);
+        addObjectSearch.setHintTextColor(COL_TEXT_DIM);
+        addObjectSearch.setSingleLine();
+        addObjectSearch.setMinimumHeight(dp(48));
+        addObjectSearch.addTextChangedListener(
+                new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a,
+                    int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a,
+                    int b, int c) { rebuildAddObjectList(); }
+            @Override public void afterTextChanged(android.text.Editable s) { }
         });
-        pm.show();
+        box.addView(addObjectSearch, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ScrollView scroll = new ScrollView(activity);
+        addObjectList = new LinearLayout(activity);
+        addObjectList.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(addObjectList, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button create = new Button(activity);
+        create.setText("Criar");
+        create.setMinimumHeight(dp(48));
+        create.setOnClickListener(v -> {
+            if (addObjectSelected >= 0) {
+                EditorJni.createObject(addObjectSelected);
+                dismissAddObject();
+            } else {
+                toast("Escolhe primeiro um tipo de objecto");
+            }
+        });
+        box.addView(create, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        rebuildAddObjectList();
+
+        dismissAddObject();
+        addObjectWin = new PopupWindow(box, dp(300), dp(320), true);
+        addObjectWin.setBackgroundDrawable(new ColorDrawable(COL_PANEL));
+        addObjectWin.setOutsideTouchable(true);
+        addObjectWin.showAtLocation(root, Gravity.CENTER, 0, 0);
+    }
+
+    private void dismissAddObject() {
+        if (addObjectWin != null) {
+            addObjectWin.dismiss();
+            addObjectWin = null;
+        }
+    }
+
+    /** Descrição curta por tipo (janela Adicionar objecto). */
+    private String typeDescription(String id) {
+        switch (id) {
+            case "empty": return "Objecto vazio (só transformação)";
+            case "camera": return "Câmara de jogo com cone de visão";
+            case "light_dir": return "Sol — luz paralela sem posição";
+            case "light_point": return "Luz omnidireccional com alcance";
+            case "light_spot": return "Foco com ângulo e alcance";
+            default: return "Primitiva 3D com malha e material";
+        }
+    }
+
+    private void rebuildAddObjectList() {
+        if (addObjectList == null) return;
+        addObjectList.removeAllViews();
+        final List<String[]> catalog = parseCatalog();
+        final String query = (addObjectSearch != null)
+                ? addObjectSearch.getText().toString().trim().toLowerCase()
+                : "";
+        String lastCat = null;
+        for (int i = 0; i < catalog.size(); i++) {
+            String[] e = catalog.get(i); // [0]=id [1]=nome [2]=categoria [3]=ícone
+            if (!query.isEmpty()
+                    && !e[1].toLowerCase().contains(query)
+                    && !e[0].toLowerCase().contains(query))
+                continue;
+            if (!e[2].equals(lastCat)) { // cabeçalho de categoria (não "-"
+                lastCat = e[2];
+                TextView cat = textView(e[2], 12, COL_ACCENT);
+                cat.setPadding(dp(4), dp(8), 0, dp(2));
+                addObjectList.addView(cat);
+            }
+            final int idx = i;
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            row.setPadding(dp(4), 0, dp(4), 0);
+            ImageView ic = new ImageView(activity);
+            ic.setImageDrawable(VectorIcons.get(activity, "obj_" + e[3]));
+            ic.setColorFilter(idx == addObjectSelected
+                    ? COL_ACCENT : COL_TEXT_DIM);
+            row.addView(ic, sized(dp(26), dp(26)));
+            LinearLayout txt = new LinearLayout(activity);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            txt.addView(textView(e[1], 13,
+                    idx == addObjectSelected ? COL_TEXT : COL_TEXT));
+            txt.addView(textView(typeDescription(e[0]), 10, COL_TEXT_DIM));
+            row.addView(txt, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.setOnClickListener(v -> {
+                addObjectSelected = idx;
+                rebuildAddObjectList();
+            });
+            row.setBackgroundColor(idx == addObjectSelected
+                    ? COL_PANEL_HI : Color.TRANSPARENT);
+            addObjectList.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (addObjectList.getChildCount() == 0)
+            addObjectList.addView(textView("(sem resultados)", 12,
+                    COL_TEXT_DIM));
+    }
+
+    private void showAddMenu(View anchor) {
+        showAddObjectDialog(); // B1: janela em vez do menu comprido
     }
 
     /** Linha da hierarquia: ícone por tipo + nome; filhos indentados. */
@@ -517,68 +777,186 @@ public final class EditorUi {
         return p;
     }
 
-    /** Reconstrói o inspector a partir do snapshot JSON. */
+    // ------------------------------------- B2: inspector por secções
+
+    // secções recolhíveis (persistem durante a sessão; Godot-like)
+    private final boolean[] secNameOpen = {true};
+    private final boolean[] secActiveOpen = {true};
+    private final boolean[] secTrsOpen = {true};
+    private final boolean[] secCompsOpen = {true};
+
+    /** Cabeçalho de secção recolhível (toque abre/fecha). */
+    private LinearLayout sectionHeader(String label, final boolean[] open) {
+        LinearLayout h = new LinearLayout(activity);
+        h.setOrientation(LinearLayout.HORIZONTAL);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setMinimumHeight(dp(48));
+        h.setPadding(dp(2), 0, dp(2), 0);
+        ImageView arrow = new ImageView(activity);
+        arrow.setImageDrawable(VectorIcons.get(activity,
+                open[0] ? "chevron_down" : "chevron_right"));
+        arrow.setColorFilter(COL_ACCENT);
+        h.addView(arrow, sized(dp(22), dp(22)));
+        TextView t = textView(label, 13, COL_ACCENT);
+        h.addView(t, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        h.setOnClickListener(v -> {
+            open[0] = !open[0];
+            buildInspectorContent(lastInspectorObj);
+        });
+        return h;
+    }
+
+    private JSONObject lastInspectorObj = null;
+
+    /** Reconstrói o inspector a partir do snapshot JSON (B2: secções). */
     private void buildInspectorContent(JSONObject obj) {
         inspContent.removeAllViews();
+        lastInspectorObj = obj;
         if (obj == null || !obj.has("id")) {
-            inspContent.addView(textView("(nada seleccionado)", 13,
-                    COL_TEXT_DIM));
+            inspContent.addView(textView("(nada seleccionado — toca num "
+                    + "objecto na hierarquia ou no 3D)", 13, COL_TEXT_DIM));
             return;
         }
         final long id = obj.optLong("id", 0);
 
-        // nome (editável, grava no Done)
-        final EditText name = new EditText(activity);
-        name.setText(obj.optString("name", "?"));
-        name.setTextColor(COL_TEXT);
-        name.setSingleLine();
-        name.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        name.setOnEditorActionListener((v, action, ev) -> {
-            if (action == EditorInfo.IME_ACTION_DONE) {
-                String n = name.getText().toString().trim();
-                if (!n.isEmpty()) EditorJni.rename(id, n);
-                return true;
-            }
-            return false;
-        });
-        inspContent.addView(name, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // TRS: 3 grupos x 3 campos com teclado numérico
-        final float[] p = jsonArrayFloats(obj.optJSONArray("pos"), 0, 0, 0);
-        final float[] r = jsonArrayFloats(obj.optJSONArray("rot"), 0, 0, 0);
-        final float[] s = jsonArrayFloats(obj.optJSONArray("scale"), 1, 1, 1);
-        inspContent.addView(sectionLabel("Posição"));
-        inspContent.addView(trsRow(id, p, r, s, 0));
-        inspContent.addView(sectionLabel("Rotação (graus)"));
-        inspContent.addView(trsRow(id, p, r, s, 1));
-        inspContent.addView(sectionLabel("Escala"));
-        inspContent.addView(trsRow(id, p, r, s, 2));
-
-        // componentes
-        inspContent.addView(sectionLabel("Componentes"));
-        JSONArray comps = obj.optJSONArray("comps");
-        if (comps != null) {
-            for (int i = 0; i < comps.length(); i++) {
-                JSONObject c = comps.optJSONObject(i);
-                String type = c != null ? c.optString("type", "") : "";
-                if (type.equals("mesh"))
-                    inspContent.addView(compRow("Malha (renderer)"));
-                else if (type.equals("camera"))
-                    inspContent.addView(compRow("Câmara"));
-                else if (type.equals("light"))
-                    addLightSection(id, c);
-            }
+        // ---- secção: NOME ----
+        inspContent.addView(sectionHeader("Nome", secNameOpen));
+        if (secNameOpen[0])
+        {
+            final EditText name = new EditText(activity);
+            name.setText(obj.optString("name", "?"));
+            name.setTextColor(COL_TEXT);
+            name.setSingleLine();
+            name.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            // B2: aplica LOGO (Done/foco perdido) — sem botão "Aplicar"
+            name.setOnEditorActionListener((v, action, ev) -> {
+                if (action == EditorInfo.IME_ACTION_DONE) {
+                    String n = name.getText().toString().trim();
+                    if (!n.isEmpty()) EditorJni.rename(id, n);
+                    return true;
+                }
+                return false;
+            });
+            name.setOnFocusChangeListener((v, hasFocus) -> {
+                if (!hasFocus) {
+                    String n = name.getText().toString().trim();
+                    if (!n.isEmpty()
+                            && !n.equals(obj.optString("name", "?")))
+                        EditorJni.rename(id, n);
+                }
+            });
+            inspContent.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        Button addComp = new Button(activity);
-        addComp.setText("+ Componente");
-        addComp.setOnClickListener(v ->
-                toast("Catálogo de componentes: em desenvolvimento"));
-        addComp.setMinimumHeight(dp(48));
-        inspContent.addView(addComp, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // ---- secção: ACTIVO ----
+        inspContent.addView(sectionHeader("Activo", secActiveOpen));
+        if (secActiveOpen[0])
+        {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(48));
+            boolean active = obj.optInt("active", 1) == 1;
+            row.addView(textView(active ? "Objecto activo" : "Objecto inactivo",
+                    12, active ? COL_TEXT : COL_TEXT_DIM),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button toggle = settingsButton(active ? "Desactivar" : "Activar");
+            toggle.setOnClickListener(v -> EditorJni.toggleActive(id));
+            row.addView(toggle);
+            inspContent.addView(row);
+        }
+
+        // ---- secção: TRANSFORMAÇÃO ----
+        inspContent.addView(sectionHeader("Transformação", secTrsOpen));
+        if (secTrsOpen[0])
+        {
+            final float[] p = jsonArrayFloats(obj.optJSONArray("pos"), 0, 0, 0);
+            final float[] r = jsonArrayFloats(obj.optJSONArray("rot"), 0, 0, 0);
+            final float[] s = jsonArrayFloats(obj.optJSONArray("scale"), 1, 1, 1);
+            inspContent.addView(textView("Posição", 11, COL_TEXT_DIM));
+            inspContent.addView(trsRow(id, p, r, s, 0));
+            inspContent.addView(textView("Rotação (graus)", 11, COL_TEXT_DIM));
+            inspContent.addView(trsRow(id, p, r, s, 1));
+            inspContent.addView(textView("Escala", 11, COL_TEXT_DIM));
+            inspContent.addView(trsRow(id, p, r, s, 2));
+        }
+
+        // ---- secção: COMPONENTES ----
+        inspContent.addView(sectionHeader("Componentes", secCompsOpen));
+        if (secCompsOpen[0])
+        {
+            JSONArray comps = obj.optJSONArray("comps");
+            int nComps = 0;
+            if (comps != null)
+            {
+                for (int i = 0; i < comps.length(); i++)
+                {
+                    JSONObject c = comps.optJSONObject(i);
+                    String type = c != null ? c.optString("type", "") : "";
+                    if (type.equals("mesh"))
+                    {
+                        inspContent.addView(compRow("Malha (renderer)"));
+                        ++nComps;
+                    }
+                    else if (type.equals("camera"))
+                    {
+                        inspContent.addView(compRow("Câmara"));
+                        ++nComps;
+                    }
+                    else if (type.equals("light"))
+                    {
+                        addLightSection(id, c);
+                        ++nComps;
+                    }
+                }
+            }
+            if (nComps == 0)
+                inspContent.addView(textView("(sem componentes)", 11,
+                        COL_TEXT_DIM));
+            // B2: "+ Componente" FUNCIONAL — adiciona um dos componentes
+            // existentes no núcleo (VLight / VCamera / VMeshRenderer)
+            Button addComp = new Button(activity);
+            addComp.setText("+ Componente");
+            addComp.setOnClickListener(v -> showAddComponentMenu(v, id, obj));
+            addComp.setMinimumHeight(dp(48));
+            inspContent.addView(addComp, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    /** B2: menu de adição de componente (os que o núcleo suporta). */
+    private void showAddComponentMenu(View anchor, long id, JSONObject obj) {
+        PopupMenu pm = new PopupMenu(activity, anchor);
+        JSONArray comps = obj.optJSONArray("comps");
+        boolean hasMesh = false, hasCam = false, hasLight = false;
+        if (comps != null)
+            for (int i = 0; i < comps.length(); i++) {
+                String t = comps.optJSONObject(i).optString("type", "");
+                if (t.equals("mesh")) hasMesh = true;
+                if (t.equals("camera")) hasCam = true;
+                if (t.equals("light")) hasLight = true;
+            }
+        if (!hasMesh) pm.getMenu().add("Malha (renderer)");
+        if (!hasCam) pm.getMenu().add("Câmara");
+        if (!hasLight) pm.getMenu().add("Luz direccional");
+        if (!hasLight) pm.getMenu().add("Luz pontual");
+        if (!hasLight) pm.getMenu().add("Luz foco (spot)");
+        pm.getMenu().add("(nada — o objecto já tem tudo)");
+        pm.setOnMenuItemClickListener(item -> {
+            String t = String.valueOf(item.getTitle());
+            if (t.startsWith("Malha")) EditorJni.addComponent(id, "mesh");
+            else if (t.startsWith("Câmara")) EditorJni.addComponent(id, "camera");
+            else if (t.startsWith("Luz direccional")) EditorJni.addComponent(id, "light_dir");
+            else if (t.startsWith("Luz pontual")) EditorJni.addComponent(id, "light_point");
+            else if (t.startsWith("Luz foco")) EditorJni.addComponent(id, "light_spot");
+            return true;
+        });
+        pm.show();
     }
 
     private void addLightSection(long id, JSONObject light) {
@@ -598,13 +976,24 @@ public final class EditorUi {
         final float outer = (float) light.optDouble("outer", 35);
         final boolean on = light.optInt("on", 1) == 1;
 
-        // cor: 3 campos numéricos 0..1
-        box.addView(textView("Cor (R G B)", 11, COL_TEXT_DIM));
+        // B2: selector de COR — swatch + 3 campos R G B
+        box.addView(textView("Cor", 11, COL_TEXT_DIM));
+        LinearLayout cRow = new LinearLayout(activity);
+        cRow.setOrientation(LinearLayout.HORIZONTAL);
+        cRow.setGravity(Gravity.CENTER_VERTICAL);
+        final View swatch = new View(activity);
+        android.graphics.drawable.GradientDrawable sw =
+                new android.graphics.drawable.GradientDrawable();
+        sw.setColor(Color.rgb((int) (col[0] * 255), (int) (col[1] * 255),
+                (int) (col[2] * 255)));
+        sw.setCornerRadius(dp(6));
+        swatch.setBackground(sw);
+        swatch.setMinimumWidth(dp(40));
+        swatch.setMinimumHeight(dp(40));
+        cRow.addView(swatch, new LinearLayout.LayoutParams(dp(44), dp(44)));
         final EditText eR = numericField(col[0]);
         final EditText eG = numericField(col[1]);
         final EditText eB = numericField(col[2]);
-        LinearLayout cRow = new LinearLayout(activity);
-        cRow.setOrientation(LinearLayout.HORIZONTAL);
         cRow.addView(eR, hor(1));
         cRow.addView(eG, hor(1));
         cRow.addView(eB, hor(1));
@@ -636,20 +1025,37 @@ public final class EditorUi {
             }
         }
 
-        Button apply = new Button(activity);
-        apply.setText("Aplicar luz");
-        apply.setMinimumHeight(dp(48));
-        final EditText fRange = eRange, fOuter = eOuter, fInner = eInner;
-        apply.setOnClickListener(v -> {
+        // B2: aplica LOGO (ao perder o foco / escolher cor / Done) —
+        // SEM botão "Aplicar". Fecha sobre os campos JÁ declarados.
+        final Runnable apply = () -> {
             float defRange = (ltype == 0) ? 10 : range;
             EditorJni.setLight(id,
-                    parseFloat(eR, col[0]), parseFloat(eG, col[1]),
-                    parseFloat(eB, col[2]), parseFloat(eI, intensity),
-                    fRange != null ? parseFloat(fRange, range) : defRange,
-                    fOuter != null ? parseFloat(fOuter, outer) : outer,
-                    fInner != null ? parseFloat(fInner, inner) : inner);
-        });
-        box.addView(apply);
+                    clamp01(parseFloat(eR, col[0])),
+                    clamp01(parseFloat(eG, col[1])),
+                    clamp01(parseFloat(eB, col[2])),
+                    Math.max(0, parseFloat(eI, intensity)),
+                    eRange != null ? parseFloat(eRange, range) : defRange,
+                    eOuter != null ? parseFloat(eOuter, outer) : outer,
+                    eInner != null ? parseFloat(eInner, inner) : inner);
+        };
+        // toque no swatch abre um picker rápido de cores predefinidas
+        swatch.setOnClickListener(v -> showColorPicker(v, rgb -> {
+            eR.setText(String.format(Locale.US, "%.2f",
+                    ((rgb >> 16) & 0xFF) / 255.0f));
+            eG.setText(String.format(Locale.US, "%.2f",
+                    ((rgb >> 8) & 0xFF) / 255.0f));
+            eB.setText(String.format(Locale.US, "%.2f",
+                    (rgb & 0xFF) / 255.0f));
+            apply.run();
+        }));
+
+        // B2: aplicação IMEDIATA ao perder o foco (todos os campos)
+        for (EditText e : new EditText[]{eR, eG, eB, eI, eRange, eOuter,
+                eInner})
+            if (e != null)
+                e.setOnFocusChangeListener((v, hasFocus) -> {
+                    if (!hasFocus) apply.run();
+                });
 
         Button toggle = new Button(activity);
         toggle.setText(on ? "Desactivar" : "Activar");
@@ -657,6 +1063,45 @@ public final class EditorUi {
         toggle.setOnClickListener(v -> EditorJni.toggleLightEnabled(id));
         box.addView(toggle);
         inspContent.addView(box);
+    }
+
+    private float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+
+    /** B2: picker rápido de cores (paleta escura VYGO + cores vivas). */
+    private void showColorPicker(View anchor, java.util.function.IntConsumer pick) {
+        final int[] palette = {
+                0xFFFFFFFF, 0xFFFFE9A8, 0xFFFFB74D, 0xFFEF9A9A, 0xFFC93434,
+                0xFFF06292, 0xFFBA68C8, 0xFF9575CD, 0xFF64B5F6, 0xFF4DD0E1,
+                0xFF81C784, 0xFFAED581, 0xFFFFD54F, 0xFFA1887F, 0xFFE0E0E0,
+                0xFF9E9E9E};
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(12), dp(12), dp(12));
+        box.addView(textView("Cor da luz", 13, COL_TEXT));
+        LinearLayout grid = new LinearLayout(activity);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        for (int r = 0; r < 4; r++) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 4; c++) {
+                final int color = palette[r * 4 + c];
+                View sw = new View(activity);
+                android.graphics.drawable.GradientDrawable d =
+                        new android.graphics.drawable.GradientDrawable();
+                d.setColor(color);
+                d.setCornerRadius(dp(8));
+                sw.setBackground(d);
+                sw.setOnClickListener(v -> {
+                    pick.accept(color);
+                    dismissActivePopover();
+                });
+                row.addView(sw, new LinearLayout.LayoutParams(0, dp(44), 1f));
+            }
+            grid.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        box.addView(grid);
+        showPopover(box);
     }
 
     /** Linha X Y Z com teclado numérico; grava ao perder o foco. */
@@ -829,9 +1274,18 @@ public final class EditorUi {
 
         // FIX 6: Foco/Vista PEQUENOS no canto INFERIOR DIREITO (antes:
         // caixa grande no topo a tapar o 3D). Pill compacto 32dp.
+        // A5: >= 48dp (alvo de toque) e "Foco" AVISA sem selecção.
         LinearLayout btns = new LinearLayout(activity);
         btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.addView(smallButton("Foco", () -> EditorJni.focus()));
+        btns.addView(smallButton("Foco", () -> {
+            boolean hasSelection = false;
+            try {
+                hasSelection = new JSONObject(EditorJni.inspector())
+                        .optLong("id", 0) != 0;
+            } catch (Exception ignored) { }
+            if (hasSelection) EditorJni.focus();
+            else toast("Foco: nada seleccionado — toca num objecto primeiro");
+        }));
         btns.addView(smallButton("Vista", () -> EditorJni.resetView()));
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -851,34 +1305,52 @@ public final class EditorUi {
         b.setBackgroundColor(COL_PANEL);
         b.setSingleLine(true);
         b.setPadding(dp(10), 0, dp(10), 0);
-        b.setMinHeight(dp(32));
-        b.setMinimumHeight(dp(32));
+        // A5: alvo de toque >= 48dp (antes 32dp — abaixo do mínimo)
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
         b.setOnClickListener(v -> r.run());
         return b;
     }
 
     // ============================================================ refresh
 
+    // A2: assinaturas do último refresh — só reconstrói a view quando os
+    // DADOS mudaram. Antes: hierarquia/terminal refeitos a cada 100ms,
+    // destruindo views durante toque/scroll/toque longo (o clique era
+    // "comido" pela reconstrução). Um toque selecciona de forma fiável.
+    private String lastStateJson = "";
+    private String lastHierarchyJson = "";
+    private String lastTerminalText = "";
+    private int lastTermFilterShown = -1;
+
     /** Chamado pela Activity ~10 Hz: actualiza a UI com o snapshot. */
     public void refresh() {
         if (root == null) return;
         try {
             JSONObject st = new JSONObject(EditorJni.state());
-            dirtyMark.setText(st.optInt("dirty", 0) == 1 ? "● por guardar" : "");
-            countLabel.setText(st.optInt("count", 0) + " objectos");
-            // FIX 5: nome REAL do projecto e da cena (snapshot JNI)
-            String proj = st.optString("project", "—");
-            String scene = st.optString("scene", "—");
-            if (!proj.isEmpty() && !scene.isEmpty())
-                projectLabel.setText(proj + " / " + scene);
-            btnUndo.setEnabled(st.optInt("canUndo", 0) == 1);
-            btnRedo.setEnabled(st.optInt("canRedo", 0) == 1);
-            int tool = st.optInt("tool", 0);
-            for (int i = 0; i < 4; i++)
-                highlightTool(toolButtonIds[i], i == tool);
-            int space = st.optInt("space", 0);
-            highlightNav(spaceBtnId, space == 1);
-            highlightNav(snapBtnId, st.optInt("snapOn", 0) == 1);
+            // A2: diff do estado — labels/botões só quando muda (barato:
+            // setText idempotente custa layout; o diff evita-o)
+            String stRaw = st.toString();
+            boolean stateChanged = !stRaw.equals(lastStateJson);
+            if (stateChanged)
+            {
+                lastStateJson = stRaw;
+                dirtyMark.setText(st.optInt("dirty", 0) == 1 ? "● por guardar" : "");
+                countLabel.setText(st.optInt("count", 0) + " objectos");
+                // FIX 5: nome REAL do projecto e da cena (snapshot JNI)
+                String proj = st.optString("project", "—");
+                String scene = st.optString("scene", "—");
+                if (!proj.isEmpty() && !scene.isEmpty())
+                    projectLabel.setText(proj + " / " + scene);
+                btnUndo.setEnabled(st.optInt("canUndo", 0) == 1);
+                btnRedo.setEnabled(st.optInt("canRedo", 0) == 1);
+                int tool = st.optInt("tool", 0);
+                for (int i = 0; i < 4; i++)
+                    highlightTool(toolButtonIds[i], i == tool);
+                int space = st.optInt("space", 0);
+                highlightNav(spaceBtnId, space == 1);
+                highlightNav(snapBtnId, st.optInt("snapOn", 0) == 1);
+            }
 
             refreshHierarchy();
             refreshInspector();
@@ -889,9 +1361,17 @@ public final class EditorUi {
     }
 
     private void refreshHierarchy() {
+        // A2: só reconstrói quando a árvore mudou (ids/nomes/selecção).
+        // A hierarquia serializada inclui "sel" — a selecção acompanha.
+        String raw;
+        try {
+            raw = EditorJni.hierarchy();
+        } catch (Exception e) { return; }
+        if (raw == null || raw.equals(lastHierarchyJson)) return;
+        lastHierarchyJson = raw;
         hierList.removeAllViews();
         try {
-            JSONObject h = new JSONObject(EditorJni.hierarchy());
+            JSONObject h = new JSONObject(raw);
             JSONArray objs = h.optJSONArray("objects");
             if (objs == null || objs.length() == 0) {
                 hierList.addView(textView("(cena vazia — toca no + vermelho "
@@ -915,7 +1395,7 @@ public final class EditorUi {
                 return; // sem mudanças: não roubar o foco dos campos
             lastInspectorId = id;
             lastInspectorJson = raw;
-            buildInspectorContent(obj);
+            buildInspectorContent(obj.has("id") ? obj : null);
         } catch (Exception ignored) { }
     }
 
@@ -941,9 +1421,19 @@ public final class EditorUi {
     }
 
     private void refreshTerminal() {
+        String term;
+        try { term = EditorJni.terminal(); }
+        catch (Exception e) { return; }
+        // A2: diff — só reconstrói a lista quando o texto (ou o filtro
+        // visível) mudou; o auto-scroll deixa de "roubar" o scroll do
+        // utilizador a cada 100ms quando nada há de novo.
+        if (term == null) term = "";
+        if (term.equals(lastTerminalText) && termFilter == lastTermFilterShown)
+            return;
+        lastTerminalText = term;
+        lastTermFilterShown = termFilter;
         terminalList.removeAllViews();
-        String term = EditorJni.terminal();
-        if (term == null || term.isEmpty()) {
+        if (term.isEmpty()) {
             terminalList.addView(textView("(sem registos)", 12, COL_TEXT_DIM));
             return;
         }
@@ -1157,8 +1647,12 @@ public final class EditorUi {
         if (raw == null) return out;
         for (String line : raw.split("\n")) {
             String[] parts = line.split("\\|");
-            if (parts.length >= 3)
-                out.add(new String[]{parts[0], parts[1], parts[2]});
+            // A7/B1: [id, nome, categoria, ícone] — o ícone vem na 4ª
+            // coluna (o JNI já o emite; antes só se liam 3 colunas)
+            if (parts.length >= 4)
+                out.add(new String[]{parts[0], parts[1], parts[2], parts[3]});
+            else if (parts.length == 3)
+                out.add(new String[]{parts[0], parts[1], parts[2], "empty"});
         }
         return out;
     }

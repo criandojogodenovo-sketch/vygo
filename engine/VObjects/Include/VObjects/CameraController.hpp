@@ -97,6 +97,17 @@ public:
         m_far = 200.0f;
     }
 
+    // ------------------------------------------------ B4: sensibilidade
+    /// Multiplicador global das sensibilidades de órbita/pan/zoom
+    /// (0.1..4; 1 = valores base do editor). Partilhado pelas três
+    /// plataformas (Inspector Android / definições ImGui / CLI).
+    void SetSensitivity(f32 multiplier)
+    {
+        m_sensitivity = multiplier < 0.1f ? 0.1f
+                       : (multiplier > 4.0f ? 4.0f : multiplier);
+    }
+    [[nodiscard]] f32 Sensitivity() const { return m_sensitivity; }
+
 private:
     static f32 ClampPitch(f32 p)
     {
@@ -118,6 +129,7 @@ private:
     f32 m_panSpeed = 0.0022f;    // mundo/px (escala com distância)
     f32 m_zoomSpeed = 0.0016f;   // fração/px de roda
     f32 m_freeSpeed = 4.0f;      // unidades/s
+    f32 m_sensitivity = 1.0f;    // B4: multiplicador global (0.1..4)
 };
 
 } // namespace vygo::vo

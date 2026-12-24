@@ -24,9 +24,12 @@ import org.libsdl.app.SDLActivity;
 public class MainActivity extends SDLActivity {
     private static final int REQ_OPEN_PROJECT_DIR = 7001;
     private static final int REQ_IMPORT_MODEL = 7002;
+    private static final int REQ_MANAGE_STORAGE = 7003;
 
     private EditorUi editorUi;
     private Handler uiPoll;
+    private android.widget.FrameLayout projectPickerLayer; // C1
+    private boolean pickerDismissed = false; // C1: 1ª escolha feita
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,16 +55,348 @@ public class MainActivity extends SDLActivity {
             @Override public void onOpenProject() { openProject(); }
             @Override public void onSaveToSaf() { saveProjectToSaf(); }
             @Override public void onProjectsFolder() { pickProjectsFolder(); }
+            @Override public void onSettings() { editorUi.showSettings(); }
         });
         ViewGroup sdlContent = (ViewGroup) getContentView();
         android.widget.FrameLayout.LayoutParams lp =
                 new android.widget.FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT);
-        sdlContent.addView(editorUi.build(), lp);
+        View uiRoot = editorUi.build();
+        sdlContent.addView(uiRoot, lp);
+
+        // A6 (ecrã inteiro): o conteúdo já se estende ao recorte
+        // (shortEdges), mas as barras do sistema continuam LÁ — sem
+        // compensar os insets, a topbar/toolbar ficavam POR BAIXO do
+        // estado/cutout e a folha inferior sob a barra de gestos: eram
+        // as "margens à esquerda, em cima e em baixo". Padding nos
+        // insets + fundo do tema até às bordas = ecrã usado por
+        // inteiro, nada tapado.
+        applyInsetsPadding(uiRoot);
+
+        // C1: ecrã INICIAL de projectos (tipo Godot) por cima de tudo.
+        // Escolher/criar/abrir projecto ANTES de editar; a pasta é a
+        // que o utilizador escolher (SAF) e cada projecto fica lá com
+        // cena, assets e scripts dentro. Não apaga projectos existentes.
+        showProjectPicker();
 
         // poll do snapshot nativo (~10 Hz; leve — strings pequenas)
         uiPoll = new Handler(Looper.getMainLooper());
+    }
+
+    // ==================================================== C1: projectos
+
+    /**
+     * C1: ecrã inicial de projectos. Lista os projectos da pasta SAF
+     * escolhida (Projects/<nome> com project.vygo), com botões Novo e
+     * Abrir (Abrir = escolher OUTRA pasta/refresh). Toque num projecto
+     * abre-o (copia para a pasta da app e troca pelo núcleo partilhado).
+     */
+    private void showProjectPicker() {
+        if (projectPickerLayer != null) return; // já visível
+
+        projectPickerLayer = new android.widget.FrameLayout(this);
+        projectPickerLayer.setBackgroundColor(
+                android.graphics.Color.parseColor("#EE15171B"));
+
+        android.widget.LinearLayout box =
+                new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(16), dp(20), dp(16));
+        box.setBackgroundDrawable(makePanelBackground());
+
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("VYGO — Projectos");
+        title.setTextColor(android.graphics.Color.parseColor("#E5E7EB"));
+        title.setTextSize(17);
+        box.addView(title);
+
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText(pickerFolderLabel());
+        sub.setTextColor(android.graphics.Color.parseColor("#8B90A0"));
+        sub.setTextSize(11);
+        sub.setPadding(0, dp(2), 0, dp(8));
+        box.addView(sub);
+
+        // lista de projectos (scroll)
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        final android.widget.LinearLayout list =
+                new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(list, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(scroll, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // acções: [Novo] [Abrir]
+        android.widget.LinearLayout actions =
+                new android.widget.LinearLayout(this);
+        actions.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.widget.Button novo = pickerButton("Novo projecto");
+        novo.setOnClickListener(v -> {
+            dismissProjectPicker();
+            newProject();
+        });
+        android.widget.Button abrir = pickerButton("Abrir (escolher pasta)");
+        abrir.setOnClickListener(v -> {
+            dismissProjectPicker();
+            pickProjectsFolder();
+        });
+        actions.addView(novo, new android.widget.LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(abrir, new android.widget.LinearLayout.LayoutParams(
+                0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(actions);
+
+        // aviso de acesso total (C1: MANAGE_EXTERNAL_STORAGE)
+        if (android.os.Build.VERSION.SDK_INT >= 30 &&
+                !android.os.Environment.isExternalStorageManager()) {
+            android.widget.Button grant = pickerButton(
+                    "Autorizar acesso a todos os ficheiros");
+            grant.setOnClickListener(v -> {
+                try {
+                    Intent i = new Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName()));
+                    startActivityForResult(i, REQ_MANAGE_STORAGE);
+                } catch (Exception e) {
+                    Intent i2 = new Intent(
+                            android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                    startActivityForResult(i2, REQ_MANAGE_STORAGE);
+                }
+            });
+            box.addView(grant);
+        }
+
+        // preencher a lista (SAF; com acesso total usa ficheiros directos)
+        fillProjectList(list);
+
+        projectPickerLayer.addView(box, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        android.widget.FrameLayout.LayoutParams lp2 =
+                new android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+        lp2.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.62f);
+        lp2.gravity = android.view.Gravity.CENTER;
+        projectPickerLayer.removeAllViews();
+        projectPickerLayer.addView(box, lp2);
+        ((ViewGroup) getContentView()).addView(projectPickerLayer,
+                new android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private String pickerFolderLabel() {
+        Uri t = treeUri();
+        if (t != null) return "Pasta: " + t.getLastPathSegment()
+                + "  (toca para abrir, Novo para criar)";
+        return "Sem pasta escolhida — usa Abrir para escolher a pasta de "
+                + "projectos";
+    }
+
+    private android.widget.Button pickerButton(String label) {
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText(label);
+        b.setTextColor(android.graphics.Color.parseColor("#E5E7EB"));
+        b.setTextSize(12);
+        b.setAllCaps(false);
+        b.setBackgroundColor(android.graphics.Color.parseColor("#262932"));
+        b.setMinimumHeight(dp(48));
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(8), 0, dp(8), 0);
+        return b;
+    }
+
+    private android.graphics.drawable.Drawable makePanelBackground() {
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable();
+        d.setColor(android.graphics.Color.parseColor("#1E2127"));
+        d.setCornerRadius(dp(10));
+        d.setStroke(dp(1), android.graphics.Color.parseColor("#262932"));
+        return d;
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** C1: preenche a lista com os projectos encontrados (SAF/directo). */
+    private void fillProjectList(final android.widget.LinearLayout list) {
+        list.removeAllViews();
+        java.util.List<String> names = new java.util.ArrayList<>();
+        java.util.List<String> relDirs = new java.util.ArrayList<>();
+        // 1) acesso total concedido: /storage/emulated/0/<pasta>/Projects
+        if (android.os.Build.VERSION.SDK_INT >= 30 &&
+                android.os.Environment.isExternalStorageManager()) {
+            java.io.File root = android.os.Environment
+                    .getExternalStorageDirectory();
+            java.io.File[] roots = {new java.io.File(root, "VYGO/Projects"),
+                                    new java.io.File(root, "Projects"),
+                                    root};
+            for (java.io.File r : roots) {
+                java.io.File[] ds = r.listFiles(
+                        f -> f.isDirectory() &&
+                             new java.io.File(f, "project.vygo").exists());
+                if (ds == null) continue;
+                for (java.io.File d : ds) {
+                    if (!names.contains(d.getName())) {
+                        names.add(d.getName());
+                        relDirs.add(d.getAbsolutePath());
+                    }
+                }
+                if (!names.isEmpty()) break;
+            }
+        }
+        // 2) SAF: pasta escolhida
+        if (names.isEmpty() && treeUri() != null) {
+            try {
+                DocumentFile root = DocumentFile.fromTreeUri(this, treeUri());
+                DocumentFile projects = (root == null) ? null
+                        : root.findFile("Projects");
+                if (projects != null)
+                    for (DocumentFile d : projects.listFiles())
+                        if (d != null && d.isDirectory() &&
+                                d.findFile("project.vygo") != null) {
+                            names.add(d.getName() == null ? "?" : d.getName());
+                            relDirs.add("Projects/" + d.getName());
+                        }
+            } catch (Exception e) {
+                android.util.Log.w("VYGO", "listar projectos SAF: " + e);
+            }
+        }
+        // 3) últimos recurso: projectos na pasta da app (já abertos antes)
+        if (names.isEmpty()) {
+            String appRoot = new java.io.File(nativeGetFilesRoot())
+                    .getParentFile().getAbsolutePath();
+            java.io.File[] ds = new java.io.File(appRoot).listFiles(
+                    f -> f.isDirectory() &&
+                         new java.io.File(f, "project.vygo").exists());
+            if (ds != null)
+                for (java.io.File d : ds) {
+                    names.add(d.getName());
+                    relDirs.add(d.getAbsolutePath());
+                }
+        }
+
+        if (names.isEmpty()) {
+            android.widget.TextView empty = new android.widget.TextView(this);
+            empty.setText("(sem projectos — cria um com Novo projecto)");
+            empty.setTextColor(android.graphics.Color.parseColor("#8B90A0"));
+            empty.setTextSize(12);
+            empty.setPadding(0, dp(10), 0, dp(10));
+            list.addView(empty);
+            return;
+        }
+        for (int i = 0; i < names.size(); i++) {
+            final String name = names.get(i);
+            final String rel = relDirs.get(i);
+            android.widget.LinearLayout row =
+                    new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.VERTICAL);
+            row.setMinimumHeight(dp(56));
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            row.setBackgroundDrawable(makePanelBackground());
+            android.widget.TextView nm = new android.widget.TextView(this);
+            nm.setText(name);
+            nm.setTextColor(android.graphics.Color.parseColor("#E5E7EB"));
+            nm.setTextSize(14);
+            row.addView(nm);
+            android.widget.TextView path = new android.widget.TextView(this);
+            path.setText(rel.length() > 46 ? rel.substring(0, 46) + "…" : rel);
+            path.setTextColor(android.graphics.Color.parseColor("#8B90A0"));
+            path.setTextSize(10);
+            row.addView(path);
+            row.setOnClickListener(v -> {
+                dismissProjectPicker();
+                openProjectByPath(rel, name);
+            });
+            list.addView(row, new android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private void dismissProjectPicker() {
+        if (projectPickerLayer != null) {
+            ((ViewGroup) projectPickerLayer.getParent())
+                    .removeView(projectPickerLayer);
+            projectPickerLayer = null;
+        }
+    }
+
+    /** C1: refresca o ecrã de projectos (após permissão/alterações). */
+    private void showProjectPickerRefresh() {
+        dismissProjectPicker();
+        showProjectPicker();
+    }
+
+    /**
+     * C1: abre o projecto pelo caminho (acesso total) — copia para a
+     * pasta da app e troca pelo núcleo partilhado (mesma via do SAF).
+     */
+    private void openProjectByPath(String pathOrRel, String name) {
+        if (pathOrRel.startsWith("/")) {
+            // acesso total: caminho directo — copiar para a pasta da app
+            java.io.File src = new java.io.File(pathOrRel);
+            String appRoot = new java.io.File(nativeGetFilesRoot())
+                    .getParentFile().getAbsolutePath();
+            java.io.File dst = new java.io.File(appRoot, name);
+            try {
+                copyDir(src, dst);
+            } catch (Exception e) {
+                android.util.Log.w("VYGO", "copiar projecto: " + e);
+                toast("Falha ao copiar: " + e);
+                return;
+            }
+            EditorJni.switchProject(dst.getAbsolutePath(), 0);
+            toastResult("abrir " + name, EditorJni.projectSwitchResult());
+        } else {
+            openProjectInApp(pathOrRel, name);
+        }
+    }
+
+    /** Cópia recursiva (projecto inteiro: cenas, assets, scripts). */
+    private void copyDir(java.io.File src, java.io.File dst) throws Exception {
+        if (src.isDirectory()) {
+            if (!dst.exists() && !dst.mkdirs())
+                throw new Exception("mkdir " + dst);
+            java.io.File[] es = src.listFiles();
+            if (es != null)
+                for (java.io.File e : es)
+                    copyDir(e, new java.io.File(dst, e.getName()));
+        } else if (src.isFile()) {
+            dst.getParentFile().mkdirs();
+            try (java.io.InputStream is = new java.io.FileInputStream(src);
+                 java.io.OutputStream os =
+                         new java.io.FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+            }
+        }
+    }
+
+    /**
+     * A6: aplica padding dos insets do sistema (cutout/status/nav) à
+     * raiz da UI do editor. O fundo fica a cargo do tema (windowBackground
+     * #15171B) — sem faixas. Reaplicado quando os insets mudam (rotação
+     * 180° do sensorLandscape, teclado, gestos).
+     */
+    private void applyInsetsPadding(final View uiRoot) {
+        getWindow().getDecorView().setOnApplyWindowInsetsListener(
+                (v, insets) -> {
+                    android.graphics.Insets sys =
+                            insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                                    | android.view.WindowInsets.Type.displayCutout());
+                    uiRoot.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+                    return insets;
+                });
+        // força a entrega inicial dos insets (listener só dispara em mudança)
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            getWindow().getDecorView().requestApplyInsets();
     }
 
     @Override
@@ -73,16 +408,38 @@ public class MainActivity extends SDLActivity {
     }
 
     /**
+     * A7 (botão/gesto que fechava a app): o back do sistema caía no
+     * onBackPressed da SDLActivity => super.onBackPressed() => finish()
+     * => nativeQuit(): a app fechava "sozinha" (parecia um botão da UI
+     * a fechar). O editor NÃO fecha por back: o gesto é consumido com
+     * um aviso (o utilizador sai pelo gesto de recuo do sistema ou
+     * pelo lançador). Para fechar mesmo: back DUAS vezes em 2s.
+     */
+    @Override
+    public void onBackPressed() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastBackPress < 2000) {
+            super.onBackPressed(); // 2º back em <2s: sair mesmo
+            return;
+        }
+        lastBackPress = now;
+        android.widget.Toast.makeText(this,
+                "Prime outra vez para sair do editor",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private long lastBackPress = 0;
+
+    /**
      * FIX 2: modo imersivo (Android 11+ WindowInsetsController; fallback
      * systemUiVisibility para API < 30). Com layoutInDisplayCutoutMode=
      * shortEdges (tema/manifest) o conteúdo estende ao recorte SEM a
      * faixa preta de ~64px à direita que o telemóvel mostrava.
      */
     private void applyImmersiveFullscreen() {
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
-            // deixa os insets chegar às views (gestos do sistema)
-            return insets;
-        });
+        // A6: o listener de insets foi MOVido para applyInsetsPadding
+        // (aplica padding real à UI do editor; antes devolvia os insets
+        // sem os compensar — as margens que o telemóvel mostrava).
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             final android.view.WindowInsetsController c =
                     getWindow().getInsetsController();
@@ -300,6 +657,12 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // C1: volta das Definições de "acesso a todos os ficheiros" —
+        // refresca o ecrã de projectos se ainda estiver visível
+        if (requestCode == REQ_MANAGE_STORAGE) {
+            if (projectPickerLayer != null) showProjectPickerRefresh();
+            return;
+        }
         // ETAPA 2: CANCELAR um seletor SAF não fecha a app — apenas
         // prossegue sem mudar nada (antes o fluxo seguia igual, mas o
         // toast torna o comportamento explícito ao utilizador).
@@ -331,38 +694,67 @@ public class MainActivity extends SDLActivity {
             }
             return;
         }
-        // M7 FIX H / M9 A6: modelo escolhido no SAF — copiar para a raiz
-        // que o NATIVO usa e notificar a UI nativa (import no thread SDL).
+        // M7 FIX H / M9 A6 / C2: modelo escolhido no SAF — copiar para o
+        // projecto e notificar a UI nativa (import no thread SDL).
+        // C2: .gltf (texto) traz .bin + texturas AO LADO: o seletor
+        // permite escolher VÁRIOS ficheiros (multi-select) e todos são
+        // copiados para Assets/Imported preservando os nomes — o GLTF
+        // resolve os relativos pelo diretório do próprio ficheiro.
         if (requestCode == REQ_IMPORT_MODEL) {
-            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (resultCode != RESULT_OK || data == null) {
                 android.widget.Toast.makeText(this,
                         "Importação cancelada", android.widget.Toast.LENGTH_SHORT).show();
                 return; // cancelar NÃO fecha a app
             }
-            Uri doc = data.getData();
+            // junta o ficheiro principal + extras (clipData multi-select)
+            java.util.List<android.net.Uri> docs = new java.util.ArrayList<>();
+            if (data.getData() != null) docs.add(data.getData());
+            if (data.getClipData() != null)
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                    android.net.Uri u = data.getClipData().getItemAt(i).getUri();
+                    if (!docs.contains(u)) docs.add(u);
+                }
+            if (docs.isEmpty()) {
+                android.widget.Toast.makeText(this,
+                        "Nenhum ficheiro escolhido", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+
             String copied = null;
             String err = null;
             try {
-                String name = queryDisplayName(doc);
-                if (name == null || name.isEmpty()) name = "modelo.glb";
-                String nl = name.toLowerCase();
-                if (!nl.endsWith(".glb") && !nl.endsWith(".gltf")) {
-                    err = "tipo não suportado: " + name;
+                // C2: valida o PRINCIPAL pelo nome; extras copiam-se tal
+                // quais (.bin/.png/.jpg do .gltf)
+                String mainName = queryDisplayName(docs.get(0));
+                if (mainName == null || mainName.isEmpty()) mainName = "modelo.glb";
+                String ml = mainName.toLowerCase();
+                if (!ml.endsWith(".glb") && !ml.endsWith(".gltf")) {
+                    err = "escolhe primeiro o .glb ou .gltf (podes juntar "
+                          + "o .bin e texturas na mesma selecção): " + mainName;
                 } else {
                     String root = nativeGetFilesRoot(); // raiz nativa
                     java.io.File dir = new java.io.File(root, "Assets/Imported");
                     if (!dir.exists() && !dir.mkdirs())
                         err = "sem acesso a " + dir;
                     if (err == null) {
-                        java.io.File dst = new java.io.File(dir, name);
-                        try (java.io.InputStream is = getContentResolver().openInputStream(doc);
-                             java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
-                            byte[] buf = new byte[8192];
-                            int n;
-                            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                        for (android.net.Uri doc : docs) {
+                            String name = queryDisplayName(doc);
+                            if (name == null || name.isEmpty())
+                                name = "extra_" + doc.getLastPathSegment();
+                            java.io.File dst = new java.io.File(dir, name);
+                            try (java.io.InputStream is = getContentResolver().openInputStream(doc);
+                                 java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                            }
+                            if (dst.length() == 0) {
+                                err = "cópia vazia: " + name;
+                                dst.delete();
+                                break;
+                            }
+                            if (doc == docs.get(0)) copied = "Assets/Imported/" + name;
                         }
-                        if (dst.length() == 0) { err = "cópia vazia: " + name; dst.delete(); }
-                        else copied = "Assets/Imported/" + name;
                     }
                 }
             } catch (Exception e) {
@@ -402,15 +794,18 @@ public class MainActivity extends SDLActivity {
                .getString("projectsTree", "");
     }
 
-    /** M7 FIX H: abre o seletor de ficheiros SAF para importar .gltf/.glb. */
+    /** M7 FIX H / C2: abre o seletor SAF para importar .gltf/.glb
+     *  (multi-select: .gltf + .bin + texturas na mesma selecção). */
     public void pickModelFile() {
         runOnUiThread(() -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); // C2: .gltf+.bin+tex
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
                     "model/gltf+json", "model/gltf-binary",
-                    "application/octet-stream"});
+                    "application/octet-stream",
+                    "image/png", "image/jpeg", "image/ktx"});
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i, REQ_IMPORT_MODEL);
         });
