@@ -1218,6 +1218,59 @@ std::vector<u8> RenderSystem::ReadbackPixels()
 
 // ----------------------------------------------------------------- shutdown
 
+bool RenderSystem::RecreateSurface(u32 width, u32 height)
+{
+    // FIX 9 (ecrã escuro ao voltar do background): no Android o
+    // ANativeWindow é DESTRUÍDO em background e RECONSTRUÍDO ao voltar
+    // — a VkSurfaceKHR antiga aponta para uma janela morta (a swapchain
+    // recriada sobre ela continuava preta). Sequência: waitIdle ->
+    // destruir swapchain -> destruir superfície antiga -> criar a nova
+    // pela plataforma (SDL usa a janela ACTUAL) -> recriar swapchain.
+    if (!m_ready || m_desc.offscreen) return false;
+    if (m_ctx == nullptr || m_surface == nullptr) return false;
+
+    vkDeviceWaitIdle(m_ctx->Device());
+    m_swapchain.Destroy(); // liberta as VkImage da swapchain antiga
+
+    if (m_surfaceKHR != VK_NULL_HANDLE)
+    {
+        vkDestroySurfaceKHR(m_ctx->Instance(), m_surfaceKHR, nullptr);
+        m_surfaceKHR = VK_NULL_HANDLE;
+    }
+
+    if (!m_surface->CreateVulkanSurface(m_ctx->Instance(), &m_surfaceKHR))
+    {
+        RS_LOGE("FIX9: falha ao recriar VkSurfaceKHR (SDL erro acima)");
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Error,
+                            VYGO_DIAG_CODE(Renderer, 38),
+                            "RecreateSurface: falha ao criar VkSurfaceKHR");
+        m_swapchainValid = false;
+        return false;
+    }
+
+    std::string err;
+    if (!m_swapchain.Create(m_ctx->PhysicalDevice().handle, m_ctx->Device(),
+                            m_surfaceKHR, m_ctx->GraphicsQueueFamily(),
+                            m_presentFamily, width, height, m_desc.vsync,
+                            m_renderPass, &err))
+    {
+        RS_LOGE("FIX9: swapchain falhou ao recriar: %s", err.c_str());
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Error,
+                            VYGO_DIAG_CODE(Renderer, 39),
+                            "RecreateSurface: swapchain: " + err);
+        m_swapchainValid = false;
+        return false;
+    }
+    m_swapchainValid = true;
+    m_width = m_swapchain.Width();
+    m_height = m_swapchain.Height();
+    m_stats.swapchainRecreations++;
+    RS_LOGI("FIX9: superfície+swapchain recriadas (%ux%u)", m_width, m_height);
+    return true;
+}
+
 void RenderSystem::Shutdown()
 {
     ShutdownPbr();

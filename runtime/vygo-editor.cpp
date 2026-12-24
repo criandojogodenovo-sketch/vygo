@@ -841,37 +841,12 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
                 std::printf("cena inicial vazia — criando conteudo de arranque\n");
 
             runtime.Scene().Clear();
-            // T4: arranque MÍNIMO — Cubo, câmara e luz. Sem asset demo
-            // (duas_caixas.glb) e sem objetos-filho de demonstração.
-            const vc::ObjectId cubeId =
-                g_app.editor.CreateObject("Cubo", true);
-            if (vo::VObject* cube = runtime.Scene().Find(cubeId))
-            {
-                cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
-                cube->GetTransform()->scale = {1.0f, 1.0f, 1.0f};
-            }
-            const vc::ObjectId camId =
-                runtime.Scene().CreateObject("MainCamera");
-            if (vo::VObject* cam = runtime.Scene().Find(camId))
-            {
-                cam->AddComponent<vo::VCamera>();
-                runtime.Scene().SetActiveCamera(camId);
-            }
-
-            // 5A.4: luz solar direcional na cena de arranque (PBR dinâmico)
-            const vc::ObjectId sunId =
-                runtime.Scene().CreateObject("Sun");
-            if (vo::VObject* sun = runtime.Scene().Find(sunId))
-            {
-                auto* l = sun->AddComponent<vo::VLight>();
-                if (l != nullptr)
-                {
-                    l->type = 0; // directional
-                    l->intensity = 1.1f;
-                    l->localDirection = {0.45f, -0.8f, -0.4f};
-                }
-            }
-            g_app.editor.Select(cubeId);
+            // FIX 8: conteúdo de arranque pela CAMADA PARTILHADA
+            // (EditorCommands::CreateStartupScene — Cubo+Câmara+Luz), a
+            // mesma via do SwitchProject (novo projecto SAF). Sem
+            // duplicação do núcleo por plataforma.
+            const u32 n = g_app.commands.CreateStartupScene();
+            std::printf("conteudo de arranque: %u objetos\n", n);
         }
     }
 

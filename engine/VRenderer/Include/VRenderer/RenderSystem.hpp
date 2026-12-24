@@ -213,6 +213,14 @@ public:
         m_resizePending = true;
     }
 
+    /// FIX 9 (ecrã escuro): a superfície Vulkan do Android é destruída
+    /// quando a app vai para background (ANativeWindow recriado ao
+    /// voltar). Recria a VkSurfaceKHR pela PLATAFORMA (SDL cria a nova
+    /// a partir da janela actual) e depois a swapchain. Devolve false
+    /// se não conseguiu (mantém o render suspenso; tenta no próximo
+    /// restore). Idempotente no desktop (superfície válida recriada).
+    bool RecreateSurface(u32 width, u32 height);
+
     void Shutdown();
 
     // ------------------------------------------------------------- estado

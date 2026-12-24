@@ -148,6 +148,16 @@ bool EditorCommands::SwitchProject(const std::string& rootDir,
     if (outDesc != nullptr) *outDesc = desc;         // caller mantém o desc
     m_project = (outDesc != nullptr) ? outDesc : bindTarget;
     const bool loaded = LoadScene();
+
+    // FIX 8 (0 objectos): projecto NOVO => cena vazia => conteúdo de
+    // arranque (Cubo + Câmara + Luz) pela MESMA via do arranque do
+    // editor. Cenas existentes NÃO são tocadas (loaded com objectos).
+    u32 startupCreated = 0;
+    if (m_scene->ObjectCount() == 0)
+    {
+        startupCreated = CreateStartupScene();
+        NotifyChanged(); // arranque = alteração por gravar
+    }
     MarkSaved();
 
     // 5. caller religa a AssetManager à nova raiz (fora daqui: o
@@ -155,9 +165,65 @@ bool EditorCommands::SwitchProject(const std::string& rootDir,
     if (onAssetsRebind != nullptr)
         onAssetsRebind(rebindUser, rootDir);
 
-    std::printf("[VYGO] SwitchProject: %s (%s)\n", rootDir.c_str(),
-                loaded ? "cena carregada" : "cena vazia/nova");
+    std::printf("[VYGO] SwitchProject: %s (%s%u obj arranque)\n",
+                rootDir.c_str(),
+                loaded ? "cena carregada; " : "cena vazia/nova; ",
+                startupCreated);
     return true;
+}
+
+u32 EditorCommands::CreateStartupScene()
+{
+    if (m_scene == nullptr) return 0;
+    u32 created = 0;
+
+    // Cubo (com malha — cria via editor para undo consistente)
+    const vc::ObjectId cubeId = (m_editor != nullptr)
+        ? m_editor->CreateObjectWithMesh("Cubo", "cube")
+        : vc::kInvalidObjectId;
+    if (cubeId != vc::kInvalidObjectId)
+    {
+        ++created;
+        if (vo::VObject* cube = m_scene->Find(cubeId))
+            cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
+    }
+    else // sem editor ligado (testes): via SceneManager directo
+    {
+        const vc::ObjectId id = m_scene->CreateObject("Cubo");
+        if (vo::VObject* cube = m_scene->Find(id))
+        {
+            auto* mr = cube->AddComponent<vo::VMeshRenderer>();
+            if (mr != nullptr) mr->meshName = "cube";
+            cube->GetTransform()->position = {0.0f, 0.5f, 0.0f};
+            ++created;
+        }
+    }
+
+    // Câmara
+    const vc::ObjectId camId = m_scene->CreateObject("MainCamera");
+    if (vo::VObject* cam = m_scene->Find(camId))
+    {
+        auto* c = cam->AddComponent<vo::VCamera>();
+        if (c != nullptr) c->fovYDegrees = 60.0f;
+        cam->GetTransform()->position = {0.0f, 2.0f, 5.0f};
+        m_scene->SetActiveCamera(camId);
+        ++created;
+    }
+
+    // Luz direccional (Sol — PBR)
+    const vc::ObjectId sunId = m_scene->CreateObject("Sun");
+    if (vo::VObject* sun = m_scene->Find(sunId))
+    {
+        auto* l = sun->AddComponent<vo::VLight>();
+        if (l != nullptr)
+        {
+            l->type = 0; // directional
+            l->intensity = 1.1f;
+            l->localDirection = {0.45f, -0.8f, -0.4f};
+        }
+        ++created;
+    }
+    return created;
 }
 
 // --------------------------------------------------------------- objetos

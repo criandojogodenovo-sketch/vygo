@@ -120,6 +120,16 @@ public:
                                               const std::string& rootDir),
                        void* rebindUser = nullptr);
 
+    /// FIX 8 (0 objectos no telemóvel): conteúdo de arranque de uma
+    /// cena VAZIA — Cubo + Câmara + Luz. Camada PARTILHADA: usado pelo
+    /// arranque do editor E pelo SwitchProject (novo projecto SAF já
+    /// não abre com "0 objectos"). NÃO apaga cenas existentes: só se
+    /// chama quando a cena carregada tem 0 objectos. Devolve o nº de
+    /// objectos criados. onCamera (opcional): o caller activa a câmara
+    /// no runtime (SetActiveCamera é do SceneManager; mantido aqui se
+    /// ligado).
+    u32 CreateStartupScene();
+
     // ------------------------------------------------------- objetos
     /// ETAPA 3: cria por TIPO do catálogo ("sphere", "camera",
     /// "spot"...). Devolve o id (ou inválido). Registra undo.

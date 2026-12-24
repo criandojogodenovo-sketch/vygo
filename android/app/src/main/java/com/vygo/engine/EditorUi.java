@@ -64,7 +64,9 @@ public final class EditorUi {
     // disposição persistida
     private boolean hierOpen = true;
     private boolean inspOpen = true;
-    private int bottomSheetDp = 140;   // altura da folha inferior
+    // FIX 7: default 110dp — MENOS de metade (era 140 e a folha com a
+    // linha de abas em peso igual ocupava >metade e escondia a viewport)
+    private int bottomSheetDp = 110;   // altura da folha inferior
     private int bottomTab = -1;        // -1 fechado; 0 terminal; 1 assets
     private int termFilter = 0;        // 0 tudo; 1 avisos+; 2 erros+
 
@@ -156,46 +158,49 @@ public final class EditorUi {
 
     private LinearLayout buildTopBar() {
         LinearLayout bar = panel(LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(6), 0, dp(6), 0);
+        bar.setPadding(dp(4), 0, dp(4), 0);
 
         // menu (ícone vectorial próprio)
         bar.addView(iconButton("menu", v -> showMainMenu(v)),
                 sized(dp(44), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // "Projecto / Cena" + marca "por guardar"
+        // FIX 5: nome REAL do projecto e da cena (vem do snapshot JNI)
         LinearLayout titleBox = new LinearLayout(activity);
         titleBox.setOrientation(LinearLayout.VERTICAL);
         titleBox.setGravity(Gravity.CENTER_VERTICAL);
-        projectLabel = textView("Projecto / Cena", 13, COL_TEXT);
-        dirtyMark = textView("", 12, COL_ACCENT);
+        projectLabel = textView("— / —", 13, COL_TEXT);
+        projectLabel.setMaxLines(1);
+        dirtyMark = textView("", 11, COL_ACCENT);
         titleBox.addView(projectLabel);
         titleBox.addView(dirtyMark);
         bar.addView(titleBox, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        btnUndo = iconTextButton("Anular", () -> EditorJni.undo());
-        btnRedo = iconTextButton("Refazer", () -> EditorJni.redo());
-        bar.addView(btnUndo, sized(dp(56), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(btnRedo, sized(dp(56), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(iconTextButton("Guardar", () -> {
+        // FIX 1/FIX 4: botões com ícone + nome curto; "Refazer" inteiro
+        // numa linha (setSingleLine + paddings justos; 56dp era pouco)
+        btnUndo = iconTextButton("undo", "Anular", () -> EditorJni.undo());
+        btnRedo = iconTextButton("redo", "Refazer", () -> EditorJni.redo());
+        bar.addView(btnUndo, sized(dp(74), ViewGroup.LayoutParams.MATCH_PARENT));
+        bar.addView(btnRedo, sized(dp(80), ViewGroup.LayoutParams.MATCH_PARENT));
+        bar.addView(iconTextButton("save", "Guardar", () -> {
             EditorJni.save();
             toast("Cena gravada");
-        }), sized(dp(64), ViewGroup.LayoutParams.MATCH_PARENT));
+        }), sized(dp(86), ViewGroup.LayoutParams.MATCH_PARENT));
 
         bar.addView(iconToggleButton("hier", b -> {
             hierOpen = !hierOpen;
             applyPanelSizes();
             saveLayout();
-        }), sized(dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        }), sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         bar.addView(iconToggleButton("assets", b -> setBottomTab(1, true)),
-                sized(dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+                sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         bar.addView(iconToggleButton("terminal", b -> setBottomTab(0, true)),
-                sized(dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+                sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         bar.addView(iconToggleButton("inspector", b -> {
             inspOpen = !inspOpen;
             applyPanelSizes();
             saveLayout();
-        }), sized(dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
+        }), sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
@@ -247,13 +252,39 @@ public final class EditorUi {
     }
 
     private void resetLayout() {
-        hierOpen = true; inspOpen = true; bottomTab = -1; bottomSheetDp = 140;
+        hierOpen = true; inspOpen = true; bottomTab = -1; bottomSheetDp = 110;
         applyPanelSizes();
         saveLayout();
         toast("Disposição reposta");
     }
 
     // ------------------------------------------------------------ esquerda
+
+    // FIX 1/FIX 3: botão da esquerda = ícone + NOME CURTO por baixo;
+    // altura 54dp => 6 botões = 324dp <= 360dp (todos visíveis sem
+    // scroll no pior caso do enunciado; o ScrollView fica para ecrãs
+    // ainda mais pequenos).
+    private LinearLayout toolButton(String icon, String label,
+                                    View.OnClickListener l) {
+        LinearLayout b = new LinearLayout(activity);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(l);
+
+        ImageView ic = new ImageView(activity);
+        ic.setImageDrawable(VectorIcons.get(activity, icon));
+        ic.setColorFilter(COL_TEXT_DIM);
+        b.addView(ic, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        TextView t = textView(label, 9, COL_TEXT_DIM);
+        t.setMaxLines(1);
+        b.addView(t, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return b;
+    }
 
     private LinearLayout buildLeftBar() {
         LinearLayout bar = new LinearLayout(activity);
@@ -264,27 +295,30 @@ public final class EditorUi {
 
         // Escolher/Mover/Rodar/Escalar — ferramenta activa em vermelho
         String[] tools = {"select", "move", "rotate", "scale"};
+        String[] toolNames = {"Escolher", "Mover", "Rodar", "Escalar"};
         for (int i = 0; i < tools.length; i++) {
             final int idx = i;
-            ImageView b = iconButton(tools[i], v -> EditorJni.setTool(idx));
+            LinearLayout b = toolButton(tools[i], toolNames[i],
+                    v -> EditorJni.setTool(idx));
             b.setId(View.generateViewId());
             toolButtonIds[i] = b.getId();
             bar.addView(b, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(TOOL_BTN_DP)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         }
 
         // Global/Local
-        ImageView spaceBtn = iconButton("space_global", v -> {
-            int cur = parseSpace();
-            EditorJni.setSpace(cur == 0 ? 1 : 0);
-        });
+        LinearLayout spaceBtn = toolButton("space_global", "Local",
+                v -> {
+                    int cur = parseSpace();
+                    EditorJni.setSpace(cur == 0 ? 1 : 0);
+                });
         spaceBtn.setId(View.generateViewId());
         spaceBtnId = spaceBtn.getId();
         bar.addView(spaceBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(TOOL_BTN_DP)));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Snap: toque alterna; toque LONGO abre os valores
-        ImageView snapBtn = iconButton("snap", v -> {
+        LinearLayout snapBtn = toolButton("snap", "Snap", v -> {
             int on = parseSnapOn();
             EditorJni.toggleSnap(on == 0);
         });
@@ -292,7 +326,7 @@ public final class EditorUi {
         snapBtn.setId(View.generateViewId());
         snapBtnId = snapBtn.getId();
         bar.addView(snapBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(TOOL_BTN_DP)));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return bar;
     }
 
@@ -331,8 +365,25 @@ public final class EditorUi {
         head.addView(textView("Hierarquia", 13, COL_TEXT),
                 new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(iconButton("add", v -> showAddMenu(v)),
-                sized(dp(44), dp(44)));
+        // FIX 4: botão "+" BEM VISÍVEL — pill vermelho (acento) com
+        // bordo, 44x44dp; antes era uma barrinha 4x20 ilegível.
+        LinearLayout addBtn = new LinearLayout(activity);
+        addBtn.setGravity(Gravity.CENTER);
+        addBtn.setMinimumWidth(dp(44));
+        addBtn.setMinimumHeight(dp(44));
+        android.graphics.drawable.GradientDrawable addBg =
+                new android.graphics.drawable.GradientDrawable();
+        addBg.setColor(COL_ACCENT);
+        addBg.setCornerRadius(dp(22));
+        addBg.setStroke(dp(2), Color.WHITE);
+        addBtn.setBackground(addBg);
+        ImageView addIc = new ImageView(activity);
+        addIc.setImageDrawable(VectorIcons.get(activity, "add"));
+        addIc.setColorFilter(Color.WHITE);
+        addBtn.addView(addIc, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        addBtn.setOnClickListener(v -> showAddMenu(v));
+        head.addView(addBtn, new LinearLayout.LayoutParams(
+                dp(44), dp(44)));
         p.addView(head, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -648,12 +699,25 @@ public final class EditorUi {
 
     // ------------------------------------------------- folha inferior
 
+    /** FIX 7: cabeçalho compacto (36dp): [pegar|Terminal|Assets  ...  Filtro Limpar X] */
     private LinearLayout buildBottomSheet() {
         LinearLayout sheet = panel(LinearLayout.VERTICAL);
 
-        // pega de arrasto (altura ajustável por gesto)
+        // FIX 7: UMA linha compacta — pega de arrasto (à esquerda) +
+        // abas (à esquerda, após a pega) + filtro/limpar + FECHAR (X)
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(4), 0, dp(4), 0);
+        head.setBackgroundColor(COL_PANEL_HI);
+
+        // pega de arrasto (altura ajustável por gesto) — 28x28 no início
         View handle = new View(activity);
-        handle.setBackgroundColor(COL_PANEL_HI);
+        android.graphics.drawable.GradientDrawable hd =
+                new android.graphics.drawable.GradientDrawable();
+        hd.setColor(COL_TEXT_DIM);
+        hd.setCornerRadius(dp(2));
+        handle.setBackground(hd);
         handle.setOnTouchListener(new View.OnTouchListener() {
             float startY = 0;
             int startH = 0;
@@ -665,8 +729,13 @@ public final class EditorUi {
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         int h = (int) (startH + (startY - e.getRawY()));
+                        // FIX 7: default <metade do ecrã; arrastável
+                        // 80..(45% da altura actual) dp
+                        int maxDp = (int) ((root.getHeight()
+                                / Math.max(1, density)) * 0.45f);
                         bottomSheetDp = Math.max(80,
-                                Math.min(200, (int) (h / Math.max(1, density))));
+                                Math.min(Math.max(80, maxDp),
+                                        (int) (h / Math.max(1, density))));
                         applyPanelSizes();
                         return true;
                     default:
@@ -675,16 +744,21 @@ public final class EditorUi {
                 }
             }
         });
-        sheet.addView(handle, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(18)));
+        head.addView(handle, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
-        // linha de tabs + filtro (terminal) + limpar
-        LinearLayout tabs = new LinearLayout(activity);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        // abas à ESQUERDA (compactas, sem peso igual — wrap)
         Button bTerm = tabButton("Terminal", () -> setBottomTab(0, false));
         Button bAssets = tabButton("Assets", () -> setBottomTab(1, false));
-        tabs.addView(bTerm, hor(1));
-        tabs.addView(bAssets, hor(1));
+        head.addView(bTerm, new LinearLayout.LayoutParams(
+                dp(84), ViewGroup.LayoutParams.MATCH_PARENT));
+        head.addView(bAssets, new LinearLayout.LayoutParams(
+                dp(76), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // espaço flexível
+        View gap = new View(activity);
+        head.addView(gap, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
         Button filter = tabButton("Filtro", () -> {
             termFilter = (termFilter + 1) % 3;
             toast(termFilter == 0 ? "Terminal: tudo"
@@ -692,10 +766,22 @@ public final class EditorUi {
                     : "Terminal: só erros");
         });
         Button clear = tabButton("Limpar", () -> EditorJni.clearTerminal());
-        tabs.addView(filter, hor(1));
-        tabs.addView(clear, hor(1));
-        sheet.addView(tabs, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        head.addView(filter, new LinearLayout.LayoutParams(
+                dp(72), ViewGroup.LayoutParams.MATCH_PARENT));
+        head.addView(clear, new LinearLayout.LayoutParams(
+                dp(70), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // FIX 7: botão FECHAR visível (X vermelho) à direita
+        ImageView closeBtn = new ImageView(activity);
+        closeBtn.setImageDrawable(VectorIcons.get(activity, "close"));
+        closeBtn.setColorFilter(COL_ACCENT);
+        closeBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        closeBtn.setOnClickListener(v -> setBottomTab(-1, false));
+        head.addView(closeBtn, new LinearLayout.LayoutParams(
+                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        sheet.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
 
         // conteúdo com scroll (terminal OU assets, um de cada vez)
         termScroller = new ScrollView(activity);
@@ -717,6 +803,8 @@ public final class EditorUi {
         b.setTextColor(COL_TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         b.setAllCaps(false);
+        b.setSingleLine(true);
+        b.setPadding(dp(6), 0, dp(6), 0);
         b.setBackgroundColor(COL_PANEL);
         b.setOnClickListener(v -> action.run());
         return b;
@@ -739,7 +827,8 @@ public final class EditorUi {
         cp.setMargins(dp(10), dp(8), 0, 0);
         overlay.addView(countLabel, cp);
 
-        // Foco / Vista (canto superior direito)
+        // FIX 6: Foco/Vista PEQUENOS no canto INFERIOR DIREITO (antes:
+        // caixa grande no topo a tapar o 3D). Pill compacto 32dp.
         LinearLayout btns = new LinearLayout(activity);
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.addView(smallButton("Foco", () -> EditorJni.focus()));
@@ -747,8 +836,8 @@ public final class EditorUi {
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.END);
-        bp.setMargins(0, dp(4), dp(8), 0);
+                Gravity.BOTTOM | Gravity.END);
+        bp.setMargins(0, 0, dp(10), dp(10));
         overlay.addView(btns, bp);
         return overlay;
     }
@@ -760,6 +849,10 @@ public final class EditorUi {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         b.setAllCaps(false);
         b.setBackgroundColor(COL_PANEL);
+        b.setSingleLine(true);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setMinHeight(dp(32));
+        b.setMinimumHeight(dp(32));
         b.setOnClickListener(v -> r.run());
         return b;
     }
@@ -773,6 +866,11 @@ public final class EditorUi {
             JSONObject st = new JSONObject(EditorJni.state());
             dirtyMark.setText(st.optInt("dirty", 0) == 1 ? "● por guardar" : "");
             countLabel.setText(st.optInt("count", 0) + " objectos");
+            // FIX 5: nome REAL do projecto e da cena (snapshot JNI)
+            String proj = st.optString("project", "—");
+            String scene = st.optString("scene", "—");
+            if (!proj.isEmpty() && !scene.isEmpty())
+                projectLabel.setText(proj + " / " + scene);
             btnUndo.setEnabled(st.optInt("canUndo", 0) == 1);
             btnRedo.setEnabled(st.optInt("canRedo", 0) == 1);
             int tool = st.optInt("tool", 0);
@@ -796,8 +894,8 @@ public final class EditorUi {
             JSONObject h = new JSONObject(EditorJni.hierarchy());
             JSONArray objs = h.optJSONArray("objects");
             if (objs == null || objs.length() == 0) {
-                hierList.addView(textView("(cena vazia — usa +)", 12,
-                        COL_TEXT_DIM));
+                hierList.addView(textView("(cena vazia — toca no + vermelho "
+                        + "acima)", 12, COL_TEXT_DIM));
                 return;
             }
             for (int i = 0; i < objs.length(); i++)
@@ -870,21 +968,30 @@ public final class EditorUi {
 
     private void refreshAssets() {
         assetsList.removeAllViews();
+        // FIX 7: compacto — botão de importar + nota numa linha só,
+        // log/actividade do separador fica visível por baixo
         LinearLayout head = new LinearLayout(activity);
         head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
         Button imp = new Button(activity);
         imp.setText("Importar GLB (SAF)");
         imp.setTextColor(COL_TEXT);
         imp.setBackgroundColor(COL_PANEL);
-        imp.setMinimumHeight(dp(48));
+        imp.setSingleLine(true);
+        imp.setAllCaps(false);
+        imp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        imp.setPadding(dp(10), 0, dp(10), 0);
+        imp.setMinimumHeight(dp(36));
         imp.setOnClickListener(v -> cb.onImportGlb());
         head.addView(imp, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView note = textView(
+                "Importados ficam em Assets/Imported", 10, COL_TEXT_DIM);
+        note.setPadding(dp(10), 0, 0, 0);
+        head.addView(note, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         assetsList.addView(head);
-        assetsList.addView(textView(
-                "Os modelos importados ficam em Assets/Imported e são "
-                + "instanciáveis na cena.", 11, COL_TEXT_DIM));
     }
 
     private int lineColor(String line) {
@@ -942,29 +1049,59 @@ public final class EditorUi {
         return iconButton(icon, l);
     }
 
-    private Button iconTextButton(String label, Runnable r) {
+    private Button iconTextButton(String icon, String label, Runnable r) {
         Button b = new Button(activity);
         b.setText(label);
         b.setTextColor(COL_TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         b.setAllCaps(false);
         b.setBackgroundColor(COL_PANEL);
+        b.setSingleLine(true);           // FIX 4: "Refazer" nunca parte
+        b.setPadding(dp(6), 0, dp(6), 0);
+        // FIX 1: ícone real à esquerda do texto
+        android.graphics.drawable.Drawable ic =
+                VectorIcons.get(activity, icon);
+        if (ic != null) {
+            ic = ic.mutate();
+            ic.setBounds(0, 0, dp(14), dp(14));
+            b.setCompoundDrawables(ic, null, null, null);
+            b.setCompoundDrawablePadding(dp(4));
+        }
         b.setOnClickListener(v -> r.run());
         return b;
     }
 
     private void highlightTool(int viewId, boolean active) {
         View v = root.findViewById(viewId);
-        if (v instanceof ImageView) {
+        if (v instanceof LinearLayout) {
+            // FIX 1: botão composto (ícone+nome) — fundo vermelho + texto
+            // branco quando activo
             v.setBackgroundColor(active ? COL_ACCENT : Color.TRANSPARENT);
-            ((ImageView) v).setColorFilter(active ? Color.WHITE : COL_TEXT_DIM);
+            for (int i = 0; i < ((LinearLayout) v).getChildCount(); i++) {
+                View c = ((LinearLayout) v).getChildAt(i);
+                if (c instanceof ImageView)
+                    ((ImageView) c).setColorFilter(active
+                            ? Color.WHITE : COL_TEXT_DIM);
+                else if (c instanceof TextView)
+                    ((TextView) c).setTextColor(active
+                            ? Color.WHITE : COL_TEXT_DIM);
+            }
         }
     }
 
     private void highlightNav(int viewId, boolean active) {
         View v = root.findViewById(viewId);
-        if (v instanceof ImageView)
-            ((ImageView) v).setColorFilter(active ? COL_ACCENT : COL_TEXT_DIM);
+        if (v instanceof LinearLayout) {
+            for (int i = 0; i < ((LinearLayout) v).getChildCount(); i++) {
+                View c = ((LinearLayout) v).getChildAt(i);
+                if (c instanceof ImageView)
+                    ((ImageView) c).setColorFilter(active
+                            ? COL_ACCENT : COL_TEXT_DIM);
+                else if (c instanceof TextView)
+                    ((TextView) c).setTextColor(active
+                            ? COL_ACCENT : COL_TEXT_DIM);
+            }
+        }
     }
 
     private EditText numericField(float value) {
@@ -1087,6 +1224,7 @@ public final class EditorUi {
         hierOpen = p.getBoolean("hierOpen", true);
         inspOpen = p.getBoolean("inspOpen", true);
         bottomTab = p.getInt("bottomTab", -1);
-        bottomSheetDp = p.getInt("bottomSheetDp", 140);
+        // FIX 7: migrar valores antigos (>metade) para o novo default
+        bottomSheetDp = Math.min(110, p.getInt("bottomSheetDp", 110));
     }
 }

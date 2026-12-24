@@ -10,6 +10,7 @@ Comandos:
   analyze           gate estático do APK + parse de logcat/checkpoints
   test              matriz da secção 5 (pula com motivo sem dispositivo)
   report            gerar forensic_report.md da run mais recente
+  layout-capture    FIX 10: capturas de layout 800x360dp (KVM)
   all               sequência completa: doctor → (emulator|physical|offline)
                     → install → launch → capture → test → analyze → report
 """
@@ -25,6 +26,7 @@ from . import common, inventory, apkgate, emulator, adb_device, logparse
 from . import checkpoints as cpmod
 from . import tests as testsmod
 from . import report as reportmod
+from . import layout_capture as layoutmod
 
 
 def _latest_run() -> Path | None:
@@ -67,6 +69,12 @@ def cmd_emulator_stop(_a) -> int:
     sdk = common.detect_sdk()
     print(emulator.stop(sdk))
     return 0
+
+
+def cmd_layout_capture(a) -> int:
+    """FIX 10: capturas de layout 800x360dp (1600x720 @2x, emulador KVM)."""
+    return layoutmod.main(apk=a.apk, res=a.resolution,
+                          avd=a.avd_name)
 
 
 def _pick_apk(explicit: str | None) -> Path | None:
@@ -359,6 +367,12 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("report"); r.add_argument("--run-dir", default=None)
     r.add_argument("--mode", default="offline")
 
+    lc = sub.add_parser("layout-capture",
+                        help="FIX 10: capturas 800x360dp (emulador KVM)")
+    lc.add_argument("--apk", default=None)
+    lc.add_argument("--resolution", default="1600x720")
+    lc.add_argument("--avd-name", default="vygo_diag_api34_x86_64")
+
     al = sub.add_parser("all")
     al.add_argument("--mode", choices=["emulator", "physical", "offline"], default="offline")
     al.add_argument("--apk", default=None)
@@ -380,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         "test": cmd_test,
         "report": cmd_report,
         "all": cmd_all,
+        "layout-capture": cmd_layout_capture,
     }
     return handlers[args.cmd](args)
 

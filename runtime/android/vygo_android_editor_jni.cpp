@@ -125,6 +125,8 @@ struct Snapshot
     std::string assets;      // lista de assets importados
     std::vector<std::string> terminal; // linhas do terminal
     std::string terminalTag; // última tag de severidade
+    std::string project;     // FIX 5: nome do projecto aberto
+    std::string scene;       // FIX 5: nome da cena activa
     u32        objectCount = 0;
     bool       dirty = false;
     bool       canUndo = false;
@@ -444,6 +446,19 @@ void BuildSnapshot()
     s.canUndo = g_cmds->CanUndo();
     s.canRedo = g_cmds->CanRedo();
     s.objectCount = scene.ObjectCount();
+    // FIX 5: nome REAL do projecto e da cena para a topbar Android
+    if (const ved::ProjectDesc* p = g_cmds->Project(); p != nullptr)
+    {
+        s.project = p->name;
+        if (s.project.empty()) // fallback: última pasta da raiz
+        {
+            const std::string& rd = p->rootDir;
+            const usize slash = rd.find_last_of('/');
+            s.project = (slash == std::string::npos) ? rd
+                        : rd.substr(slash + 1);
+        }
+    }
+    s.scene = scene.Name();
     s.tool = static_cast<int>(st.tool);
     s.space = (st.space == ved::GizmoSpace::Local) ? 1 : 0;
     s.snapOn = ed->Snap().enabled;
@@ -611,6 +626,9 @@ Java_com_vygo_engine_EditorJni_state(JNIEnv* env, jclass)
     json += ",\"snapPos\":" + std::to_string(g_snap.snapPos);
     json += ",\"snapRot\":" + std::to_string(g_snap.snapRot);
     json += ",\"snapScale\":" + std::to_string(g_snap.snapScale);
+    // FIX 5: nome real do projecto/cena (topbar Android)
+    json += ",\"project\":" + JsonStr(g_snap.project);
+    json += ",\"scene\":" + JsonStr(g_snap.scene);
     json += "}";
     return env->NewStringUTF(json.c_str());
 }

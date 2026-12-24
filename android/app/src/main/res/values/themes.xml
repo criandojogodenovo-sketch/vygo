@@ -4,6 +4,9 @@
          destaque #C93434 (as views usam os mesmos valores em EditorUi) -->
     <style name="Theme.VYGO" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#15171B</item>
+        <!-- FIX 2: estende ao recorte (cutout) em landscape — sem a
+             faixa preta ~64px à direita que o telemóvel mostrava -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:statusBarColor">#1E2127</item>
         <item name="android:navigationBarColor">#1E2127</item>
         <item name="android:colorAccent">#C93434</item>

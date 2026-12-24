@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.provider.DocumentsContract;
@@ -36,6 +37,12 @@ public class MainActivity extends SDLActivity {
         // M9/A1 + ETAPA 2: LANDSCAPE permanente (só horizontal)
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
+        // FIX 2 (teste em telemóvel): ecrã inteiro IMERSIVO — esconde a
+        // barra de estado e a barra de gestos (antes ficavam visíveis e
+        // a app não era full-screen). Reaplicado no onResume (alguns
+        // regressos de background fazem reset ao modo).
+        applyImmersiveFullscreen();
+
         // ETAPA 2: UI nativa por cima da surface do SDL (a view raiz
         // da SDLActivity é o mLayout com o SDLSurface; adicionamos a
         // UI do editor POR CIMA, sem a substituir)
@@ -61,7 +68,41 @@ public class MainActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        applyImmersiveFullscreen(); // FIX 2: reaplicar (reset ao voltar)
         startUiPoll();
+    }
+
+    /**
+     * FIX 2: modo imersivo (Android 11+ WindowInsetsController; fallback
+     * systemUiVisibility para API < 30). Com layoutInDisplayCutoutMode=
+     * shortEdges (tema/manifest) o conteúdo estende ao recorte SEM a
+     * faixa preta de ~64px à direita que o telemóvel mostrava.
+     */
+    private void applyImmersiveFullscreen() {
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((v, insets) -> {
+            // deixa os insets chegar às views (gestos do sistema)
+            return insets;
+        });
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            final android.view.WindowInsetsController c =
+                    getWindow().getInsetsController();
+            if (c != null) {
+                c.hide(android.view.WindowInsets.Type.statusBars()
+                        | android.view.WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(
+                        android.view.WindowInsetsController
+                                .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            final View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                  | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                  | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
     }
 
     @Override
