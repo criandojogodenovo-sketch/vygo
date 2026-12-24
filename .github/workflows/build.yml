@@ -71,12 +71,29 @@ jobs:
           xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 10 --no-color | tee editor2.log
           grep -q "cena carregada" editor2.log || { echo "ERRO: cena nao reaberta"; exit 1; }
 
+      - name: "A4: capturas de iluminação (direccional, pontual, foco)"
+        run: |
+          cd ${{ github.workspace }}
+          bash scripts/gen_light_shots.sh light_shots ./build/runtime/vygo-editor
+          # valida as 3 capturas (ficheiro presente e não vazio)
+          for l in dir point spot; do
+            test -s light_shots/luz_$l.ppm || { echo "ERRO: captura luz_$l em falta"; exit 1; }
+          done
+
+      - name: "A4: publicar capturas de iluminação"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vygo-capturas-iluminacao
+          path: light_shots/
+          if-no-files-found: warn
+
       - name: "Relatorio LINUX (por plataforma — nunca usar como prova de Android/Windows)"
         if: always()
         run: |
           echo "==================== PLATAFORMA: LINUX ===================="
           echo "LINUX: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
-          echo "(gcc + CTest completo [m10+fase1] + Vulkan lavapipe + E2E janela real)"
+          echo "(gcc + CTest completo [m10+fase1] + Vulkan lavapipe + E2E janela real + capturas A4)"
           echo "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
           echo "WINDOWS: NOT TESTED neste workflow (ver job 'Windows (MSVC)')"
           echo "==========================================================="
