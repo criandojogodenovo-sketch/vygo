@@ -643,9 +643,121 @@ public class MainActivity extends SDLActivity {
 
     // ------------------------------------------------------------- menu
 
-    /** Novo projecto: cria na pasta SAF (ou da app se ainda não escolhida). */
+    /** Bloco 4: ecrã de NOVO PROJECTO — nome, pasta (lembra a última)
+     *  e recusa de nomes repetidos; cria e abre pelo núcleo partilhado. */
     private void newProject() {
-        String name = "Projeto" + System.currentTimeMillis() % 1000;
+        View anchor = getWindow().getDecorView();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        box.setBackgroundDrawable(makePanelBackground());
+        box.addView(textViewLbl("Nome do projecto"));
+        final EditText nameField = new EditText(this);
+        String last = getSharedPreferences("vygo", MODE_PRIVATE)
+                .getString("lastProjectName", "");
+        nameField.setText(last);
+        nameField.setSingleLine();
+        box.addView(nameField);
+        box.addView(textViewLbl("Pasta (lembra a última escolhida)"));
+        final TextView folderLbl = textViewLbl(pickerFolderLabel());
+        box.addView(folderLbl);
+        Button pickFolder = pickerButton("Escolher outra pasta");
+        pickFolder.setOnClickListener(v -> {
+            dismissProjectPicker();
+            pendingNewProjectName = nameField.getText().toString().trim();
+            pickProjectsFolder();
+        });
+        box.addView(pickFolder);
+        Button create = pickerButton("Criar");
+        create.setOnClickListener(v -> {
+            String name = nameField.getText().toString().trim();
+            if (name.isEmpty()) { toast("Escreve um nome para o projecto"); return; }
+            if (name.contains("/") || name.contains("\\") || name.contains(":")) {
+                toast("Nome inválido (sem / \\ : )"); return;
+            }
+            // B4: recusa nomes repetidos (app + SAF + armazenamento total)
+            String dup = findDuplicateProject(name);
+            if (dup != null) {
+                toast("Já existe um projecto '" + name + "' (" + dup + ")");
+                return;
+            }
+            getSharedPreferences("vygo", MODE_PRIVATE).edit()
+                    .putString("lastProjectName", name).apply();
+            if (newProjectDialog != null) { newProjectDialog.dismiss(); newProjectDialog = null; }
+            createProjectNamed(name);
+        });
+        box.addView(create);
+        if (newProjectDialog != null) newProjectDialog.dismiss();
+        newProjectDialog = new android.app.AlertDialog.Builder(this)
+                .setView(box).setNegativeButton("Cancelar", null).show();
+    }
+
+    private android.app.AlertDialog newProjectDialog;
+    private String pendingNewProjectName = null;
+    private TextView textViewLbl(String t) {
+        TextView tv = new TextView(this);
+        tv.setText(t);
+        tv.setTextColor(android.graphics.Color.parseColor("#8B90A0"));
+        tv.setTextSize(11);
+        tv.setPadding(0, dp(6), 0, dp(2));
+        return tv;
+    }
+
+    /** B4: onde já existe um projecto com este nome (null se livre). */
+    private String findDuplicateProject(String name) {
+        try {
+            String appRoot = new java.io.File(nativeGetFilesRoot())
+                    .getParentFile().getAbsolutePath();
+            if (new java.io.File(appRoot, name + "/project.vygo").exists())
+                return "pasta da app";
+            if (android.os.Build.VERSION.SDK_INT >= 30 &&
+                    android.os.Environment.isExternalStorageManager()) {
+                java.io.File root = android.os.Environment
+                        .getExternalStorageDirectory();
+                java.io.File[] roots = {new java.io.File(root, "VYGO/Projects"),
+                                        new java.io.File(root, "Projects"), root};
+                for (java.io.File r : roots) {
+                    if (new java.io.File(r, name + "/project.vygo").exists())
+                        return r.getName();
+                }
+            }
+            if (treeUri() != null) {
+                DocumentFile root = DocumentFile.fromTreeUri(this, treeUri());
+                DocumentFile projects = root == null ? null : root.findFile("Projects");
+                if (projects != null && projects.findFile(name) != null)
+                    return "pasta SAF";
+            }
+        } catch (Exception e) {
+            android.util.Log.w("VYGO", "findDuplicate: " + e);
+        }
+        return null;
+    }
+
+    /** B4: cria o projecto com o NOME escolhido (núcleo rejeita repetidos
+     *  em corrida) e abre-o. */
+    private void createProjectNamed(String name) {
+        String appRoot = new java.io.File(nativeGetFilesRoot())
+                .getParentFile().getAbsolutePath();
+        String projRoot = new java.io.File(appRoot, name).getAbsolutePath();
+        // núcleo partilhado: SwitchProject cria (createIfMissing) e valida
+        EditorJni.switchProject(projRoot, 1);
+        String res = EditorJni.projectSwitchResult();
+        toastResult("novo projecto " + name, res);
+        if (treeUri() != null) {
+            // espelha a estrutura na pasta SAF (visível no ecrã de projectos)
+            String manifest = "{\"vygo_project\":true,\"version\":1,"
+                    + "\"name\":\"" + name + "\",\"activeScene\":\"Main\","
+                    + "\"scenes\":[{\"name\":\"Main\",\"path\":\"Scenes/Main.vscene\"}]}";
+            safWrite("Projects/" + name + "/project.vygo", manifest);
+        }
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** Novo projecto (legado, sem ecrã): cria na pasta da app. */
+    private void newProjectLegacy(String name) {
         if (treeUri() == null) {
             // sem pasta SAF ainda: criar na pasta da APP (funciona já);
             // o utilizador escolhe a pasta SAF em "Pasta de projectos"
@@ -873,10 +985,15 @@ public class MainActivity extends SDLActivity {
                 String mainName = queryDisplayName(docs.get(0));
                 if (mainName == null || mainName.isEmpty()) mainName = "modelo.glb";
                 String ml = mainName.toLowerCase();
-                if (!ml.endsWith(".glb") && !ml.endsWith(".gltf")) {
-                    err = "escolhe primeiro o .glb ou .gltf (podes juntar "
-                          + "o .bin e texturas na mesma selecção): " + mainName;
+                final boolean mlModel = ml.endsWith(".glb") || ml.endsWith(".gltf");
+                final boolean mlImage = ml.endsWith(".png") || ml.endsWith(".jpg") || ml.endsWith(".jpeg");
+                final boolean mlAudio = ml.endsWith(".ogg") || ml.endsWith(".wav");
+                if (!mlModel && !mlImage && !mlAudio) {
+                    err = "escolhe primeiro um .glb/.gltf, imagem (.png/.jpg) "
+                          + "ou áudio (.ogg/.wav): " + mainName;
                 } else {
+                    final String dstFolder = mlModel ? "Assets/Imported"
+                            : mlImage ? "Assets/Textures" : "Assets/Audio";
                     // B2: copiar para a raiz do PROJECTO ABERTO (nunca uma
                     // raiz fixa): o AssetManager resolve os caminhos
                     // relativos a BindProject(rootDir) — copiar para
@@ -885,7 +1002,7 @@ public class MainActivity extends SDLActivity {
                     String root = EditorJni.getCurrentProjectRoot();
                     if (root == null || root.trim().isEmpty())
                         root = nativeGetFilesRoot(); // sem projecto: default
-                    java.io.File dir = new java.io.File(root, "Assets/Imported");
+                    java.io.File dir = new java.io.File(root, dstFolder);
                     if (!dir.exists() && !dir.mkdirs())
                         err = "sem acesso a " + dir;
                     if (err == null) {
@@ -905,7 +1022,8 @@ public class MainActivity extends SDLActivity {
                                 dst.delete();
                                 break;
                             }
-                            if (doc == docs.get(0)) copied = "Assets/Imported/" + name;
+                            if (doc == docs.get(0))
+                                copied = dstFolder + "/" + name;
                         }
                     }
                 }
@@ -918,7 +1036,9 @@ public class MainActivity extends SDLActivity {
                 // ETAPA 2: import pela bridge da UI nativa (thread SDL).
                 // O RESULTADO real (ok/erro com o MOTIVO do importador)
                 // chega pelo poll do importResult() no EditorUi.refresh().
-                EditorJni.importGlb(copied);
+                final boolean bModel = copied.startsWith("Assets/Imported/");
+                if (bModel) EditorJni.importGlb(copied);
+                else EditorJni.importAsset(copied);
                 android.widget.Toast.makeText(this,
                         "A importar: " + copied,
                         android.widget.Toast.LENGTH_SHORT).show();
@@ -960,7 +1080,8 @@ public class MainActivity extends SDLActivity {
             i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
                     "model/gltf+json", "model/gltf-binary",
                     "application/octet-stream",
-                    "image/png", "image/jpeg", "image/ktx"});
+                    "image/png", "image/jpeg", "image/ktx",
+                    "audio/ogg", "audio/x-wav", "audio/wav"});
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i, REQ_IMPORT_MODEL);
         });

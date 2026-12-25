@@ -120,6 +120,13 @@ ProjectError ProjectManager::Create(const std::string& rootDir,
     if (name.empty()) return ProjectError::Fail("nome de projeto vazio");
     if (rootDir.empty()) return ProjectError::Fail("diretorio raiz vazio");
 
+    // B4: recusar nomes/pastas repetidos — criar por cima de um projecto
+    // existente destruía o manifesto/cena silenciosamente. (A app Android
+    // valida ANTES pelo nome em todas as raízes; o núcleo é autoritativo.)
+    if (DirExists(rootDir + "/" + kManifestName))
+        return ProjectError::Fail("ja existe um projeto em '" + rootDir +
+                                  "' (nome repetido)");
+
     if (!MakeDirs(rootDir))
         return ProjectError::Fail("impossivel criar diretorio '" + rootDir + "'");
 

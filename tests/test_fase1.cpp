@@ -18,14 +18,21 @@
 #include "VAssets/GltfImporter.hpp"
 #include "VRenderer/RenderSystem.hpp"
 #include "VRenderer/Swapchain.hpp"
+#include "VObjects/CameraController.hpp"
+#include "VEditor/ProjectManager.hpp"
+#include "VEditor/SceneSerializer.hpp"
+#include "VEditor/EditorCommands.hpp"
 #include "VObjects/Object.hpp"
 #include "VScene/Scene.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <string>
 #include <cstdio>
 #include <filesystem>
+#include <thread>
+#include "VDiagnostics/StdioCapture.hpp"
 
 using namespace vygo;
 using vygo::vc::math::Quat;
@@ -554,6 +561,123 @@ VTEST(f1_b1_recreate_ordem_superficie_primeiro)
     const usize resetPos = rf.find("vkResetFences");
     const usize acquirePos = rf.find("AcquireNext");
     VTEST_CHECK(acquirePos < resetPos);
+}
+
+// ============================================== B4: nomes repetidos
+
+VTEST(f1_b4_projecto_repetido_recusado)
+{
+    // B4: criar por cima de um projecto existente destruía o manifesto
+    // silenciosamente — o núcleo recusa com erro explícito.
+    ved::ProjectDesc d;
+    const std::string root = "vtest_b4_dup";
+    std::filesystem::remove_all(root);
+    VTEST_CHECK(ved::ProjectManager::Create(root, "Um", &d).ok);
+    ved::ProjectDesc d2;
+    const ved::ProjectError e = ved::ProjectManager::Create(root, "Outro", &d2);
+    VTEST_CHECK(!e.ok);
+    VTEST_CHECK(e.message.find("repetido") != std::string::npos ||
+                e.message.find("ja existe") != std::string::npos);
+    // e o manifesto ORIGINAL sobrevive
+    VTEST_CHECK(std::filesystem::exists(root + "/project.vygo"));
+    std::filesystem::remove_all(root);
+}
+
+// ============================================== B9: mundo grande
+
+VTEST(f1_b9_grelha_infinita)
+{
+    // grelha centrada na câmara com fade: linhas ±R, principais cada 10,
+    // cor desvanece para o fundo (sem blend no pipeline de linhas)
+    const vr::GeneratedMesh g1 = vr::MakeGridInfinite(0.0f, 0.0f, 30.0f);
+    VTEST_CHECK(g1.vertices.size() > 4);
+    // deslocar a câmara move a grelha (snap a 1u): linhas mudam de sítio
+    const vr::GeneratedMesh g2 = vr::MakeGridInfinite(3.5f, 7.5f, 30.0f);
+    VTEST_CHECK(g1.vertices.size() == g2.vertices.size());
+    bool anyMoved = false;
+    for (usize i = 0; i < g1.vertices.size(); ++i)
+        if (std::abs(g1.vertices[i].x - g2.vertices[i].x) > 1e-4f ||
+            std::abs(g1.vertices[i].z - g2.vertices[i].z) > 1e-4f)
+        { anyMoved = true; break; }
+    VTEST_CHECK(anyMoved);
+    // vértices dentro do raio pedido
+    for (const auto& v : g2.vertices)
+    {
+        VTEST_CHECK(v.x >= -31.0f && v.x <= 31.0f);
+        VTEST_CHECK(v.z >= -31.0f && v.z <= 31.0f);
+    }
+    // fade: existe pelo menos uma linha com cor de fundo (borda) e uma
+    // viva (centro)
+    f32 maxC = 0.0f, minC = 1.0f;
+    for (const auto& v : g1.vertices)
+    {
+        const f32 c = (v.r + v.g + v.b) / 3.0f;
+        maxC = std::max(maxC, c);
+        minC = std::min(minC, c);
+    }
+    VTEST_CHECK(maxC > minC + 0.02f); // contraste centro<>borda
+}
+
+VTEST(f1_b9_camara_mundo_grande)
+{
+    // far 10000 (era 200), zoom até 5000 (era 500), near dinâmico ~1% da
+    // distância (z-fighting) — sem limites artificiais de posição
+    vo::CameraController cam;
+    cam.PresetEditor();
+    VTEST_CHECK(cam.FarPlane() >= 10000.0f - 0.5f);
+    cam.SetDistance(4200.0f);
+    VTEST_CHECK(cam.Distance() >= 4199.0f); // dentro do novo limite
+    cam.SetDistance(9000.0f);
+    VTEST_CHECK(cam.Distance() <= 5000.5f);  // clamp em ~5000
+    // near dinâmico: 1% da distância, clamp 0.05..2
+    cam.SetDistance(300.0f);
+    const vc::math::Mat4 p = cam.ProjectionMatrix(16.0f / 9.0f);
+    (void)p;
+    VTEST_CHECK(cam.NearPlane() >= 0.05f - 1e-6f);
+    // posição a 5000 unidades sobrevive ao round-trip do .vscene
+    vs::SceneManager scene;
+    ved::EditorCommands::NewProject("vtest_b9_5000", "T", nullptr);
+    const vc::ObjectId id = scene.CreateObject("Longe");
+    if (vo::VObject* o = scene.Find(id))
+        o->GetTransform()->position = {5000.0f, 0.5f, -5000.0f};
+    ved::SerializeStats st;
+    VTEST_CHECK(ved::SceneSerializer::Save(scene, "vtest_b9_5000/Scenes/Main.vscene", &st).ok);
+    vs::SceneManager reloaded;
+    VTEST_CHECK(ved::SceneSerializer::Load(reloaded, "vtest_b9_5000/Scenes/Main.vscene", &st).ok);
+    bool ok5000 = false;
+    reloaded.ForEach([&](vo::VObject* o)
+    {
+        if (o->Name() == "Longe")
+        {
+            // float32: a 5000u a resolução é ~0.0005 — tolerância 0.01
+            ok5000 = std::abs(o->GetTransform()->position.x - 5000.0f) < 0.01f &&
+                     std::abs(o->GetTransform()->position.z + 5000.0f) < 0.01f;
+        }
+    });
+    VTEST_CHECK(ok5000);
+    std::filesystem::remove_all("vtest_b9_5000");
+}
+
+// ============================================== B10: captura stdio
+
+VTEST(f1_b10_stdio_para_o_terminal)
+{
+    // printf/stderr chegam ao ring do hub (o terminal antes só mostrava
+    // Report()) — a thread leitora é assíncrona: esperar com limite.
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vd::StdioCapture::Initialize(hub.get());
+    std::printf("b10_marcador_printf_42\n");
+    std::fflush(stdout);
+    bool seen = false;
+    for (int i = 0; i < 100 && !seen; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        for (const vd::Record& r : hub->Ring()->Records())
+            if (r.message.find("b10_marcador_printf_42") != std::string::npos)
+                seen = true;
+    }
+    VTEST_CHECK(seen);
+    vd::StdioCapture::Shutdown();
 }
 
 // ============================================== P1.7: layout persistente
