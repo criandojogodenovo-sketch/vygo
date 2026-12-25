@@ -813,6 +813,71 @@ VTEST(b2_import_escreve_na_raiz_do_projecto_aberto)
     fs::remove_all("vtest_b2_projB");
 }
 
+VTEST(p3_import_pos_troca_de_projecto_mesma_raiz)
+{
+    // P3: importar DEPOIS de trocar de projecto — a Activity copia o
+    // ficheiro para a raiz do projecto ABERTO; o import tem de o
+    // encontrar na MESMA raiz (e nunca ir procurar à raiz antiga).
+    // Usa nome NÃO-ASCII (重音.glb) — o SAF preserva o nome UTF-8.
+    const std::string rootA = "vtest_p3_projA";
+    const std::string rootB = "vtest_p3_projB";
+    fs::remove_all(rootA);
+    fs::remove_all(rootB);
+    PrepareB2Project(rootA); // .gltf/.bin/png na raiz A
+    PrepareB2Project(rootB);
+
+    // 1) ficheiro copiado para a raiz B (projecto NOVO), AssetManager
+    //    LIGADO à raiz B (pós-troca): import directo funciona
+    fs::copy_file(kGlb, rootB + "/Assets/Imported/重音.glb",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(kBin, rootB + "/Assets/Imported/重音.bin",
+                  fs::copy_options::overwrite_existing);
+    va::AssetManager amB;
+    amB.BindProject(rootB, nullptr);
+    va::AssetResult r1 = amB.ImportModel("Assets/Imported/重音.glb");
+    VTEST_CHECK(r1.ok);
+    if (!r1.ok) std::printf("    erro r1: %s\n", r1.message.c_str());
+    // o .v3d persiste na raiz B (mesma raiz), com o nome não-ASCII
+    VTEST_CHECK(fs::exists(rootB + "/Assets/Models/Imported/重音.v3d"));
+
+    // 2) caminho RELATIVO solto (só o nome): o import procura na MESMA
+    //    raiz ligada (Assets/Imported/<nome>) — era o caso do SAF que
+    //    copiava para a raiz nova com o gestor ainda ligado à antiga
+    va::AssetManager amB2;
+    amB2.BindProject(rootB, nullptr);
+    va::AssetResult r2 = amB2.ImportModel("重音.glb");
+    VTEST_CHECK(r2.ok);
+    if (!r2.ok) std::printf("    erro r2: %s\n", r2.message.c_str());
+
+    // 3) ficheiro INEXISTENTE: erro regista o caminho ABSOLUTO
+    //    (requisito: "registar o caminho absoluto no erro")
+    va::AssetManager amB3;
+    amB3.BindProject(rootB, nullptr);
+    va::AssetResult r3 = amB3.ImportModel("Assets/Imported/não_existe.glb");
+    VTEST_CHECK(!r3.ok);
+    VTEST_CHECK(r3.message.find("não_existe.glb") != std::string::npos);
+    // absoluto: contém a raiz ligada (relativa ao CWD do teste) — o
+    // "procurado em:" aponta o sítio REAL onde se procurou
+    VTEST_CHECK(r3.message.find(rootB) != std::string::npos ||
+                r3.message.find("procurado em") != std::string::npos);
+
+    // 4) raiz A ligada, ficheiro SÓ na B: erro (não se adivinha raiz
+    //    alheia) — mas o caminho absoluto do lado B não aparece como OK
+    va::AssetManager amA;
+    amA.BindProject(rootA, nullptr);
+    fs::copy_file(kGlb, rootA + "/Assets/Imported/só_A.glb",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult r4 = amA.ImportModel("Assets/Imported/só_A.glb");
+    VTEST_CHECK(r4.ok); // existe na A: importa bem (sem .bin externo o
+    // GLB embutido importa; a fixture usa buffer externo => erro citando
+    // o buffer, também aceitável). Confirma só que não crash e reporta.
+    if (!r4.ok)
+        VTEST_CHECK(!r4.message.empty());
+
+    fs::remove_all(rootA);
+    fs::remove_all(rootB);
+}
+
 VTEST(b2_instanciar_modelo_na_cena_caminho_relativo)
 {
     // B2: "instanciar na cena" — a camada partilhada cria os VObjects

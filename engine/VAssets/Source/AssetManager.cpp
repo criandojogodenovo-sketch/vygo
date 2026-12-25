@@ -89,14 +89,49 @@ bool AssetManager::NeedsReimport(const AssetEntry& e) const
 
 AssetResult AssetManager::ImportModel(const std::string& sourcePath)
 {
-    const std::string rel = AssetPath::Normalize(sourcePath);
-    const std::string abs = Resolve(rel);
+    std::string rel = AssetPath::Normalize(sourcePath);
+    std::string abs = Resolve(rel);
     const std::string ext = AssetPath::Extension(rel);
     if (ext != ".gltf" && ext != ".glb")
         return AssetResult::Fail(
             "so .gltf/.glb sao importaveis (recebido '" + ext + "')");
+
+    // P3 (import pós-troca de projecto): a fonte pode ter sido copiada
+    // para a raiz do projecto NOVO enquanto o m_root ainda aponta para a
+    // raiz de BIND (rebind assíncrono no Android). Se a resolução normal
+    // NÃO encontra o ficheiro, tenta a MESMA raiz (o directório de BindProject
+    // é a raiz do projecto — "copiar e procurar na mesma raiz"). Caminhos
+    // absolutos resolvem directamente (P2: Join não prefixa raiz).
     if (abs.empty() || MtimeOf(abs) == 0)
-        return AssetResult::Fail("ficheiro nao existe: " + rel);
+    {
+        // P3: caminho absoluto EXISTENTE usa-se tal qual (não se
+        // re-escreve sob a raiz do projecto)
+        if (AssetPath::IsAbsolute(rel) && MtimeOf(rel) != 0)
+        {
+            abs = rel;
+        }
+        else
+        {
+            // procurar pelo NOME DO FICHEIRO sob a raiz ligada (o SAF
+            // copia para <raiz>/Assets/Imported/<nome>): mesmo nome, raiz
+            // certa — se existir, é a fonte pretendida
+            const std::string name = AssetPath::FileName(rel);
+            if (!name.empty())
+            {
+                const std::string cand =
+                    AssetPath::Join("Assets/Imported", name);
+                const std::string candAbs = Resolve(cand);
+                if (MtimeOf(candAbs) != 0)
+                {
+                    rel = cand;
+                    abs = candAbs;
+                }
+            }
+        }
+    }
+    if (abs.empty() || MtimeOf(abs) == 0)
+        return AssetResult::Fail("ficheiro nao existe: " + rel +
+                                 " (procurado em: " + abs + ")");
 
     const std::string assetPath = rel; // chave do cache
 
@@ -112,7 +147,7 @@ AssetResult AssetManager::ImportModel(const std::string& sourcePath)
 
     std::string src;
     if (!ReadBinary(abs, &src))
-        return AssetResult::Fail("ilegivel: " + rel);
+        return AssetResult::Fail("ilegivel: " + abs);
 
     std::string err;
     auto model = ImportGltf(src.data(), src.size(), abs, &err);
@@ -262,7 +297,7 @@ AssetResult AssetManager::ImportAsset(const std::string& sourcePath)
     // validação: o ficheiro tem de descodificar (metadata real)
     const std::string abs = Resolve(srcRel);
     if (MtimeOf(abs) == 0)
-        return AssetResult::Fail("ficheiro não existe: " + srcRel);
+        return AssetResult::Fail("ficheiro não existe: " + abs);
     std::string src;
     if (!ReadBinary(abs, &src))
         return AssetResult::Fail("ilegível: " + srcRel);
