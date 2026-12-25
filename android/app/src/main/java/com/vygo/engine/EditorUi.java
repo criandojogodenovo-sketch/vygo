@@ -1400,9 +1400,27 @@ public final class EditorUi {
                     : termFilter == 1 ? "Terminal: avisos e erros"
                     : "Terminal: só erros");
         });
+        Button copy = tabButton("Copiar", () -> {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < terminalList.getChildCount(); i++) {
+                View c = terminalList.getChildAt(i);
+                if (c instanceof TextView)
+                    sb.append(((TextView) c).getText()).append('\n');
+            }
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) activity
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "VYGO terminal", sb.toString()));
+                toast("Terminal copiado");
+            }
+        });
         Button clear = tabButton("Limpar", () -> EditorJni.clearTerminal());
         head.addView(filter, new LinearLayout.LayoutParams(
-                dp(72), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(64), ViewGroup.LayoutParams.MATCH_PARENT));
+        head.addView(copy, new LinearLayout.LayoutParams(
+                dp(66), ViewGroup.LayoutParams.MATCH_PARENT));
         head.addView(clear, new LinearLayout.LayoutParams(
                 dp(70), ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1477,6 +1495,24 @@ public final class EditorUi {
             else toast("Foco: nada seleccionado — toca num objecto primeiro");
         }));
         btns.addView(smallButton("Vista", () -> EditorJni.resetView()));
+        // B5: Orbitar/Pan/Zoom para ARRASTO DE 1 DEDO (mesma semântica da
+        // toolbar ImGui no desktop — CamNav muda o arrasto primário)
+        LinearLayout nav = new LinearLayout(activity);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        navBtnIds = new int[3];
+        String[] labels = {"Orbitar", "Pan", "Zoom"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            Button b = smallButton(labels[i], () -> EditorJni.setCameraNav(idx));
+            b.setId(View.generateViewId());
+            navBtnIds[i] = b.getId();
+            nav.addView(b);
+        }
+        LinearLayout navWrap = new LinearLayout(activity);
+        navWrap.setOrientation(LinearLayout.VERTICAL);
+        navWrap.addView(btns);
+        navWrap.addView(nav);
+        overlay.addView(navWrap, bp);
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1485,6 +1521,8 @@ public final class EditorUi {
         overlay.addView(btns, bp);
         return overlay;
     }
+
+    private int[] navBtnIds = new int[0];
 
     private Button smallButton(String label, Runnable r) {
         Button b = new Button(activity);
@@ -1540,6 +1578,9 @@ public final class EditorUi {
                 int space = st.optInt("space", 0);
                 highlightNav(spaceBtnId, space == 1);
                 highlightNav(snapBtnId, st.optInt("snapOn", 0) == 1);
+                int nav = st.optInt("nav", 0);
+                for (int i = 0; i < navBtnIds.length; i++)
+                    highlightNav(navBtnIds[i], i == nav);
             }
 
             refreshHierarchy();
@@ -1652,7 +1693,7 @@ public final class EditorUi {
         }
         String[] lines = term.split("\n");
         int shown = 0;
-        int start = Math.max(0, lines.length - 100);
+        int start = 0; // B10: TODAS as linhas do ring (antes cortava a 100)
         for (int i = start; i < lines.length; i++) {
             String l = lines[i];
             if (termFilter == 1 && !(l.startsWith("AVISO") || l.startsWith("ERRO")
@@ -1665,19 +1706,24 @@ public final class EditorUi {
         if (shown == 0)
             terminalList.addView(textView("(sem registos no filtro)", 12,
                     COL_TEXT_DIM));
-        // auto-scroll para o fim (registo mais recente visível)
-        termScroller.post(() -> termScroller.fullScroll(View.FOCUS_DOWN));
+        // B10: auto-scroll SÓ quando o utilizador já está no fundo —
+        // novos registos não roubam o scroll de quem está a ler acima
+        boolean atBottom = termScroller.getChildCount() == 0 ||
+                (termScroller.getScrollY()
+                        + termScroller.getHeight()
+                        >= terminalList.getHeight() - dp(24));
+        if (atBottom)
+            termScroller.post(() -> termScroller.fullScroll(View.FOCUS_DOWN));
     }
 
     private void refreshAssets() {
         assetsList.removeAllViews();
-        // FIX 7: compacto — botão de importar + nota numa linha só,
-        // log/actividade do separador fica visível por baixo
+        // FIX 7: compacto — botão de importar + nota numa linha só
         LinearLayout head = new LinearLayout(activity);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
         Button imp = new Button(activity);
-        imp.setText("Importar GLB (SAF)");
+        imp.setText("Importar (SAF)");
         imp.setTextColor(COL_TEXT);
         imp.setBackgroundColor(COL_PANEL);
         imp.setSingleLine(true);
@@ -1690,11 +1736,109 @@ public final class EditorUi {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView note = textView(
-                "Importados ficam em Assets/Imported", 10, COL_TEXT_DIM);
+                "Modelos, imagens e áudio — entram nos assets do projecto",
+                10, COL_TEXT_DIM);
         note.setPadding(dp(10), 0, 0, 0);
         head.addView(note, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         assetsList.addView(head);
+
+        // B3: lista dos assets DO PROJECTO (núcleo): modelos, imagens e
+        // áudio com metadata; imagem abre PRÉVIA, áudio REPRODUZ (núcleo)
+        try {
+            String raw = EditorJni.getAssets();
+            if (raw == null) return;
+            if (!raw.isEmpty())
+                for (String line : raw.split("\n")) {
+                    String[] f = line.split("\\|");
+                    if (f.length < 4) continue;
+                    final String path = f[0];
+                    final int kind = Integer.parseInt(f[1]);
+                    final String meta = f[2];
+                    LinearLayout row = new LinearLayout(activity);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(dp(44));
+                    String mark = kind == 0 ? "◆ modelo"
+                            : kind == 1 ? "◆ imagem" : "◆ áudio";
+                    TextView icon = textView(mark, 11,
+                            kind == 1 ? Color.parseColor("#EFC36B")
+                                      : kind == 2 ? Color.parseColor("#81C784")
+                                      : COL_TEXT_DIM);
+                    row.addView(icon, new LinearLayout.LayoutParams(
+                            dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+                    TextView nm = textView(
+                            path.contains("/") ? path.substring(path.lastIndexOf('/') + 1) : path,
+                            12, COL_TEXT);
+                    row.addView(nm, new LinearLayout.LayoutParams(
+                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    if (!meta.isEmpty()) {
+                        TextView mt = textView(meta, 10, COL_TEXT_DIM);
+                        row.addView(mt, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT));
+                    }
+                    if (kind == 1) { // pré-visualizar
+                        Button pv = new Button(activity);
+                        pv.setText("Prévia");
+                        pv.setTextColor(COL_TEXT);
+                        pv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                        pv.setAllCaps(false);
+                        pv.setBackgroundColor(COL_PANEL_HI);
+                        pv.setOnClickListener(v -> showImagePreview(path));
+                        row.addView(pv);
+                    } else if (kind == 2) { // reproduzir/parar
+                        Button pl = new Button(activity);
+                        pl.setText("Reproduzir");
+                        pl.setTextColor(COL_TEXT);
+                        pl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                        pl.setAllCaps(false);
+                        pl.setBackgroundColor(COL_PANEL_HI);
+                        pl.setOnClickListener(v -> {
+                            if (playingAudio != null && playingAudio.equals(path)) {
+                                EditorJni.stopAudio();
+                                playingAudio = null;
+                                pl.setText("Reproduzir");
+                            } else {
+                                EditorJni.playAudio(path);
+                                playingAudio = path;
+                                pl.setText("Parar");
+                            }
+                        });
+                        row.addView(pl);
+                    }
+                    assetsList.addView(row, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT));
+                }
+        } catch (Exception ignored) { }
+    }
+
+    private String playingAudio = null;
+
+    /** B3: pré-visualização de imagem (decode nativo do Android). */
+    private void showImagePreview(String relPath) {
+        try {
+            String root = EditorJni.getCurrentProjectRoot();
+            if (root == null || root.isEmpty()) return;
+            java.io.File f = new java.io.File(root, relPath);
+            android.graphics.Bitmap bmp =
+                    android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+            LinearLayout box = panel(LinearLayout.VERTICAL);
+            box.setPadding(dp(12), dp(10), dp(12), dp(10));
+            box.addView(textView(f.getName(), 12, COL_TEXT));
+            ImageView img = new ImageView(activity);
+            img.setImageBitmap(bmp);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            box.addView(img, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            Button close = settingsButton("Fechar");
+            close.setOnClickListener(v -> dismissActivePopover());
+            box.addView(close);
+            showPopover(box);
+        } catch (Exception e) {
+            toast("Prévia falhou: " + e);
+        }
     }
 
     private int lineColor(String line) {

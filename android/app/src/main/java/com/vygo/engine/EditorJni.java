@@ -30,6 +30,19 @@ public final class EditorJni {
     /** B2: raiz do projecto ABERTO (caminho completo; "" se nenhum).
      *  O import SAF copia para <raiz>/Assets/Imported. */
     public static native String getCurrentProjectRoot();
+    /** B3: assets do projecto: linhas "path|kind|meta|cached"
+     *  (kind: 0 model, 1 texture, 2 audio). */
+    public static native String getAssets();
+    /** B3: importa imagem/áudio já copiado para o projecto (relativo). */
+    public static native void importAsset(String relPath);
+    /** B3: pré-audição de áudio pelo NÚCLEO (SDL audio, 3 plataformas). */
+    public static native void playAudio(String relPath);
+    /** B3: para a pré-audição. */
+    public static native void stopAudio();
+    /** B5: ferramenta de navegação do arrasto de 1 dedo (0 orbitar/1 pan/2 zoom). */
+    public static native void setCameraNav(int nav);
+    /** B10: encaminha um log Java para o terminal do editor (núcleo). */
+    public static native void javaLog(int severity, String tag, String message);
 
     // ---- comandos (fila -> thread SDL) ----
     public static native void setTool(int tool);

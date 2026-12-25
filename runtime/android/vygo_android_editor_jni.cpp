@@ -20,6 +20,8 @@
 #include "VObjects/CameraController.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 #include "VRuntime/Runtime.hpp"
+#include "VAssets/AssetManager.hpp"
+#include "VAssets/AudioPreview.hpp"
 
 #include <SDL3/SDL.h>
 #include <jni.h>
@@ -112,6 +114,11 @@ enum UiCmd
     CMD_IMPORT_RESULT = 26,  // P4: resultado do import (text= motivo, a= ok)
     CMD_TOGGLE_ACTIVE = 27,  // B2: a = id packed (ligar/desligar objecto)
     CMD_ADD_COMPONENT = 28,  // B2: a = id packed, text = tipo
+    CMD_IMPORT_ASSET = 29,   // B3: text = caminho relativo (imagem/audio)
+    CMD_PLAY_AUDIO = 30,    // B3: text = caminho relativo do asset de audio
+    CMD_STOP_AUDIO = 31,     // B3: para a pre-audição
+    CMD_SET_NAV = 32,        // B5: a = 0 orbitar / 1 pan / 2 zoom
+    CMD_JAVA_LOG = 33,       // B10: f[0]=severidade; text=tag: mensagem
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -136,6 +143,7 @@ struct Snapshot
     bool       canUndo = false;
     bool       canRedo = false;
     int        tool = 0;
+    int        nav = 0;      // B5: 0 orbitar 1 pan 2 zoom
     int        space = 0;    // 0 global 1 local
     bool       snapOn = false;
     f32        snapPos = 0, snapRot = 0, snapScale = 0;
@@ -156,6 +164,7 @@ bool       g_lastImportOk = true;
 char       g_lastImportMsg[256] = {};
 // P2: rebind dos assets ao trocar de projecto (registado pelo editor)
 void (*g_assetsRebind)(const std::string& root) = nullptr;
+va::AssetManager* g_assets = nullptr; // B3: import/play de assets (thread SDL)
 // A3: true entre o DOWN (sem gizmo) e o UP — o up sem arrasto é TAP
 bool g_tapArmed = false;
 
@@ -457,6 +466,44 @@ void ProcessCommand(const UiCommand& c)
         if (g_rt != nullptr) g_rt->Diag().ClearRing();
         break;
 
+    case CMD_IMPORT_ASSET: // B3: imagem/audio -> assets do projecto
+    {
+        if (g_assets != nullptr)
+        {
+            const va::AssetResult r = g_assets->ImportAsset(c.text);
+            ReportImportResult(r.ok, r.ok ? "ok" : r.message);
+        }
+        break;
+    }
+
+    case CMD_PLAY_AUDIO: // B3: pre-audição pelo NUCLEO (SDL audio)
+        if (g_assets != nullptr)
+        {
+            const std::string abs = g_assets->Resolve(c.text);
+            ReportImportResult(va::AudioPreview::Instance().Play(abs),
+                               va::AudioPreview::Instance().Name());
+        }
+        break;
+
+    case CMD_STOP_AUDIO:
+        va::AudioPreview::Instance().Stop();
+        break;
+
+    case CMD_JAVA_LOG: // B10: log Java -> ring do terminal do editor
+        if (g_rt != nullptr)
+            g_rt->Diag().Report(
+                c.f[0] >= 3.0f ? vd::Severity::Error
+                             : c.f[0] >= 2.0f ? vd::Severity::Warning
+                                              : vd::Severity::Info,
+                VYGO_DIAG_CODE(vd::Module::UI, 9),
+                std::string("[Java] ") + c.text);
+        break;
+
+    case CMD_SET_NAV: // B5: ferramenta de navegacao da camara (1 dedo)
+        if (g_rt != nullptr)
+            g_rt->SetCameraNavMode(static_cast<vo::CamNav>(c.a));
+        break;
+
     case CMD_TOGGLE_ACTIVE: // B2: activo do objecto (componentes on/off)
         if (vo::VObject* o = objFromPacked(c.a)) ed->ToggleActive(o->Id());
         break;
@@ -501,6 +548,7 @@ void BuildSnapshot()
     }
     s.scene = scene.Name();
     s.tool = static_cast<int>(st.tool);
+    s.nav = static_cast<int>(g_rt->CameraNavMode());
     s.space = (st.space == ved::GizmoSpace::Local) ? 1 : 0;
     s.snapOn = ed->Snap().enabled;
     s.snapPos = ed->Snap().positionStep;
@@ -650,6 +698,13 @@ void SetAssetsRebind(void (*fn)(const std::string& rootDir))
     g_assetsRebind = fn;
 }
 
+/// B3: o editor regista o AssetManager (import de imagem/audio e
+/// pre-audição correm NO THREAD SDL pela camada partilhada).
+void SetAssetsManager(va::AssetManager* am)
+{
+    g_assets = am;
+}
+
 } // namespace vygo::vandroid
 
 // ================================================ JNI exports (Java -> C++)
@@ -674,6 +729,7 @@ Java_com_vygo_engine_EditorJni_state(JNIEnv* env, jclass)
     json += ",\"snapRot\":" + std::to_string(g_snap.snapRot);
     json += ",\"snapScale\":" + std::to_string(g_snap.snapScale);
     // FIX 5: nome real do projecto/cena (topbar Android)
+    json += ",\"nav\":" + std::to_string(g_snap.nav);
     json += ",\"project\":" + JsonStr(g_snap.project);
     json += ",\"scene\":" + JsonStr(g_snap.scene);
     json += "}";
@@ -733,6 +789,51 @@ Java_com_vygo_engine_EditorJni_objectCatalog(JNIEnv* env, jclass)
                "|" + (t.mesh[0] ? t.mesh : IconForType(t));
     }
     return env->NewStringUTF(all.c_str());
+}
+
+// B3: assets do projecto (varrimento Assets/ com cache 1 s): linhas
+// "path|kind|meta|cached" (kind: 0 model, 1 texture, 2 audio)
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_getAssets(JNIEnv* env, jclass)
+{
+    static std::mutex s_mu;
+    static double s_last = -1e9;
+    static std::string s_cached;
+    std::lock_guard<std::mutex> lk(s_mu);
+    const double now = SDL_GetTicks() / 1000.0;
+    if (now - s_last < 1.0 && !s_cached.empty())
+        return env->NewStringUTF(s_cached.c_str());
+    s_last = now;
+    s_cached.clear();
+    if (g_assets != nullptr)
+        for (const va::AssetInfo& a : g_assets->ProjectAssets())
+        {
+            if (!s_cached.empty()) s_cached += "\n";
+            s_cached += a.path + "|" + std::to_string(static_cast<int>(a.kind))
+                      + "|" + a.meta + "|" + (a.cached ? "1" : "0");
+        }
+    return env->NewStringUTF(s_cached.c_str());
+}
+
+// B5: ferramenta de navegacao da camara para o ARRASTO de 1 dedo
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setCameraNav(JNIEnv*, jclass, jint nav)
+{
+    UiCommand c; c.type = CMD_SET_NAV; c.a = nav; PostCommand(c);
+}
+
+// B10: log Java (erros/toasts) para o terminal do editor (núcleo)
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_javaLog(JNIEnv* env, jclass, jint severity,
+                                       jstring tag, jstring message)
+{
+    UiCommand c; c.type = CMD_JAVA_LOG; c.f[0] = static_cast<f32>(severity);
+    const char* t = env->GetStringUTFChars(tag, nullptr);
+    const char* m = env->GetStringUTFChars(message, nullptr);
+    std::snprintf(c.text, sizeof(c.text), "%s: %s", t ? t : "", m ? m : "");
+    if (t != nullptr) env->ReleaseStringUTFChars(tag, t);
+    if (m != nullptr) env->ReleaseStringUTFChars(message, m);
+    PostCommand(c);
 }
 
 // --- comandos (post para o thread SDL) ---
@@ -1008,6 +1109,40 @@ Java_com_vygo_engine_EditorJni_addComponent(JNIEnv* env, jclass,
 }
 
 // ---- B4: definições (grelha + sensibilidade da câmara) ------------------
+
+// B3: import de imagem/audio (caminho JA copiado para o projecto)
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_importAsset(JNIEnv* env, jclass, jstring relPath)
+{
+    UiCommand c; c.type = CMD_IMPORT_ASSET;
+    const char* utf = env->GetStringUTFChars(relPath, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(relPath, utf);
+    }
+    PostCommand(c);
+}
+
+// B3: pre-audição de áudio (núcleo partilhado)
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_playAudio(JNIEnv* env, jclass, jstring relPath)
+{
+    UiCommand c; c.type = CMD_PLAY_AUDIO;
+    const char* utf = env->GetStringUTFChars(relPath, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(relPath, utf);
+    }
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_stopAudio(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_STOP_AUDIO; PostCommand(c);
+}
 
 JNIEXPORT jboolean JNICALL
 Java_com_vygo_engine_EditorJni_getGridVisible(JNIEnv*, jclass)

@@ -28,4 +28,7 @@ void ReportImportResult(bool ok, const std::string& message);
 /// (o SwitchProject corre na bridge e não conhece o g_app do editor).
 void SetAssetsRebind(void (*fn)(const std::string& rootDir));
 
+/// B3: liga o AssetManager à bridge (import de imagem/audio no thread SDL).
+void SetAssetsManager(vygo::va::AssetManager* am);
+
 } // namespace vygo::vandroid
