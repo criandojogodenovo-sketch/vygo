@@ -20,7 +20,7 @@
 #include "VObjects/CameraController.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 #include "VRuntime/Runtime.hpp"
-#include "android/vygo_android_editor_jni.hpp"  // declara vandroid::ReportImportResult
+#include "vygo_android_editor_jni.hpp" // (mesma pasta) declara vandroid::ReportImportResult
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AudioPreview.hpp"
 
