@@ -17,6 +17,7 @@
 #include "VEditor/ProjectManager.hpp"
 #include "VEditor/SceneSerializer.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -74,10 +75,16 @@ public:
             m_scene = editor->Scene();
     }
     void BindCamera(vo::CameraController* camera) { m_camera = camera; }
-    void BindProject(const ProjectDesc* project) { m_project = project; }
+    /// P1 (ponteiro morto): o commands é o DONO PERSISTENTE do ProjectDesc.
+    /// Copia o conteúdo para armazenamento próprio — nunca guarda o
+    /// ponteiro do caller (o Android passava o endereço de um desc LOCAL
+    /// da stack do ProcessCommand e o m_project ficava pendurado).
+    void BindProject(const ProjectDesc* project);
 
     [[nodiscard]] vs::SceneManager* Scene() const { return m_scene; }
     [[nodiscard]] Editor* CoreEditor() const { return m_editor; }
+    /// Projeto aberto (cópia interna do commands — válida enquanto o
+    /// commands viver; nullptr se nenhum projeto ligado).
     [[nodiscard]] const ProjectDesc* Project() const { return m_project; }
 
     void SetCallbacks(void* user, void (*onSceneChanged)(void*))
@@ -206,7 +213,11 @@ private:
     vs::SceneManager*       m_scene = nullptr;
     Editor*                 m_editor = nullptr;
     vo::CameraController*   m_camera = nullptr;
-    const ProjectDesc*      m_project = nullptr;
+    // P1: cópia PROFUNDA detida pelo commands — o ponteiro passa a ser
+    // sempre &m_ownedProject (ou nullptr). O caller nunca precisa de
+    // manter o ProjectDesc vivo.
+    std::optional<ProjectDesc> m_ownedProject;
+    const ProjectDesc*      m_project = nullptr; // == &m_ownedProject
     CommandCallbacks        m_cb;
     bool                    m_dirty = false;
 };

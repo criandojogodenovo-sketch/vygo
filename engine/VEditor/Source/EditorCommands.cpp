@@ -73,6 +73,22 @@ vc::math::Vec3 BuiltinHalfExtents(const std::string& mesh)
 
 // ------------------------------------------------------------ dirty/save
 
+void EditorCommands::BindProject(const ProjectDesc* project)
+{
+    // P1 (ponteiro morto): copiar para armazenamento PRÓPRIO. Antes o
+    // m_project apontava para o ProjectDesc do caller — o JNI Android
+    // passava &desc (local da stack de ProcessCommand) e qualquer uso
+    // posterior (SaveScene/BuildSnapshot) era uso-após-retorno.
+    if (project == nullptr)
+    {
+        m_ownedProject.reset();
+        m_project = nullptr;
+        return;
+    }
+    m_ownedProject = *project; // cópia profunda (strings + cenas)
+    m_project = &m_ownedProject.value();
+}
+
 void EditorCommands::NotifyChanged()
 {
     m_dirty = true;
@@ -143,10 +159,13 @@ bool EditorCommands::SwitchProject(const std::string& rootDir,
     else m_scene->Clear();
     m_scene->SetName(desc.activeScene.empty() ? "Main" : desc.activeScene);
 
-    // 4. ligar o novo projeto e recarregar (cena inicial vazia se novo)
-    const ProjectDesc* bindTarget = &desc;
-    if (outDesc != nullptr) *outDesc = desc;         // caller mantém o desc
-    m_project = (outDesc != nullptr) ? outDesc : bindTarget;
+    // 4. ligar o novo projeto e recarregar (cena inicial vazia se novo).
+    // P1: o commands é o DONO do desc — copia para m_ownedProject e o
+    // m_project passa a apontar para lá (SEM tempo de vida do caller).
+    // outDesc (opcional) continua a receber uma CÓPIA para o caller
+    // ler o resultado — o caller não precisa de o manter vivo.
+    if (outDesc != nullptr) *outDesc = desc;
+    BindProject(&desc);
     const bool loaded = LoadScene();
 
     // FIX 8 (0 objectos): projecto NOVO => cena vazia => conteúdo de

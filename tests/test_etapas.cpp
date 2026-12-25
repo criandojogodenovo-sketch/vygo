@@ -587,6 +587,104 @@ VTEST(cenas_antigas_continuam_a_abrir)
         VTEST_CHECK(scene.ActiveCamera() == camObj->Id());
 }
 
+// ================================================== P1: dono do ProjectDesc
+
+VTEST(p1_switchproject_dono_persistente)
+{
+    // P1 (ponteiro morto): o EditorCommands é o DONO do ProjectDesc.
+    // Reprodução do bug Android: SwitchProject recebe o endereço de um
+    // desc LOCAL (stack) como outDesc — o m_project antigo ficava
+    // pendurado nele após o retorno. Aqui: trocar, APAGAR o desc
+    // caller (simulando a stack morta) e verificar que SaveScene e
+    // Project() continuam válidos (sem uso-após-libertação).
+    const std::string rootA = TestRoot("p1a");
+    const std::string rootB = TestRoot("p1b");
+    VTEST_CHECK(ved::ProjectManager::Create(rootA, "ProjA", nullptr).ok);
+    VTEST_CHECK(ved::ProjectManager::Create(rootB, "ProjB", nullptr).ok);
+
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ved::EditorCommands cmds;
+    ed.BindScene(&scene);
+    cmds.BindScene(&scene);
+    cmds.BindEditor(&ed);
+
+    // arranque: liga o projeto A pela via do caller (como o editor)
+    {
+        ved::ProjectDesc a;
+        VTEST_CHECK(ved::ProjectManager::Open(rootA, &a).ok);
+        cmds.BindProject(&a);
+        // 'a' morre aqui (fim de scope) — o commands TEM de ser dono
+    }
+    VTEST_CHECK(cmds.Project() != nullptr);
+    if (cmds.Project() != nullptr)
+        VTEST_CHECK(cmds.Project()->name == "ProjA");
+
+    // grava no A, troca para o B com outDesc LOCAL (bug original: o
+    // m_project passava a apontar para este desc da stack)
+    cmds.CreateObjectByType("cube");
+    VTEST_CHECK(cmds.SaveScene());
+    {
+        ved::ProjectDesc descLocal; // EXATAMENTE o padrão do JNI Android
+        VTEST_CHECK(cmds.SwitchProject(rootB, "ProjB", false, &descLocal,
+                                       nullptr));
+        // descLocal morre no fim deste scope — o commands não pode
+        // estar a apontar para ele
+    }
+
+    // APÓS a stack do switch morrer: Project()/SaveScene têm de estar
+    // íntegros (com ASan, um m_project pendurado aborta aqui)
+    const ved::ProjectDesc* p = cmds.Project();
+    VTEST_CHECK(p != nullptr);
+    if (p != nullptr)
+    {
+        VTEST_CHECK(p->name == "ProjB");
+        VTEST_CHECK(p->rootDir == rootB);
+    }
+    VTEST_CHECK(cmds.SaveScene()); // resolve pelo projeto detido
+    VTEST_CHECK(std::filesystem::exists(rootB + "/Scenes/Main.vscene"));
+
+    // BindProject(nullptr) desliga sem deixar pendurado
+    cmds.BindProject(nullptr);
+    VTEST_CHECK(cmds.Project() == nullptr);
+    VTEST_CHECK(!cmds.SaveScene());
+    std::filesystem::remove_all(rootA);
+    std::filesystem::remove_all(rootB);
+}
+
+VTEST(p1_switchproject_sem_outdesc)
+{
+    // P1: variante SEM outDesc — o código antigo fazia
+    // m_project = &desc (desc LOCAL do próprio SwitchProject) e o
+    // ponteiro morria no return. Agora: cópia própria sempre.
+    const std::string rootA = TestRoot("p1c");
+    const std::string rootB = TestRoot("p1d");
+    VTEST_CHECK(ved::ProjectManager::Create(rootA, "ProjA", nullptr).ok);
+    VTEST_CHECK(ved::ProjectManager::Create(rootB, "ProjB", nullptr).ok);
+
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ved::EditorCommands cmds;
+    ed.BindScene(&scene);
+    cmds.BindScene(&scene);
+    cmds.BindEditor(&ed);
+    VTEST_CHECK(cmds.SwitchProject(rootA, "ProjA", true, nullptr, nullptr));
+    VTEST_CHECK(cmds.SwitchProject(rootB, "ProjB", true, nullptr, nullptr));
+
+    const ved::ProjectDesc* p = cmds.Project();
+    VTEST_CHECK(p != nullptr);
+    if (p != nullptr)
+    {
+        VTEST_CHECK(p->name == "ProjB");
+        VTEST_CHECK(p->rootDir == rootB);
+    }
+    // 3 objetos de arranque (FIX 8) criados no B pela via partilhada
+    VTEST_CHECK_EQ(scene.ObjectCount(), 3u);
+    VTEST_CHECK(cmds.SaveScene());
+    std::filesystem::remove_all(rootA);
+    std::filesystem::remove_all(rootB);
+}
+
 // ==================================================== ETAPA 4: NOT TESTED
 
 // Os testes abaixo exigem DISPOSITIVO (GPU Vulkan real / telemóvel).

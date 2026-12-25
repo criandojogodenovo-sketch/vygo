@@ -445,9 +445,13 @@ void ProcessCommand(const UiCommand& c)
         // SAF para a pasta da app e passa a raiz em c.text; criar se
         // não existir (novo) / abrir (a = 1 => novo). O resultado vai
         // ao Java por g_lastProjectSwitch (notificada no próximo poll).
+        // P1: desc é OUT-PARAM de cópia — o EditorCommands é o DONO
+        // persistente do ProjectDesc (BindProject copia); antes o
+        // m_project apontava para este desc LOCAL da stack (morto ao
+        // sair do case) e o SaveScene seguinte usava memória pendurada.
         if (g_cmds != nullptr)
         {
-            ved::ProjectDesc desc;
+            ved::ProjectDesc desc; // cópia do resultado (leitura apenas)
             const bool ok = g_cmds->SwitchProject(
                 c.text, "Projeto", /*createIfMissing*/ c.a == 1, &desc,
                 [](void*, const std::string& root)
@@ -457,6 +461,7 @@ void ProcessCommand(const UiCommand& c)
                     if (g_assetsRebind != nullptr)
                         g_assetsRebind(root);
                 });
+            (void)desc; // diagnóstico apenas: o dono é o EditorCommands
             std::lock_guard<std::mutex> lk(g_switchMu);
             g_lastProjectSwitchOk = ok;
             if (!ok) std::snprintf(g_lastProjectSwitchErr,
