@@ -434,7 +434,10 @@ bool CrashCapture::Initialize(const std::string& filesDir,
                               DiagnosticsHub* hub)
 {
     const std::string dir = filesDir.empty() ? std::string(".") : filesDir;
-    g_filesDir = dir + "/Crashes";
+    // separadores GENÉRICOS ('/') desde o início: os caminhos construídos
+    // por WriteReport/ListReports têm de COMPARAR bem em todas as
+    // plataformas (no MSVC o path de entrada vinha com '')
+    g_filesDir = (std::filesystem::path(dir) / "Crashes").generic_string();
 
     // pasta dos relatórios (filesystem: contexto normal; erros ignorados —
     // a existência é verificada logo a seguir)

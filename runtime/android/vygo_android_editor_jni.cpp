@@ -74,8 +74,17 @@ void PostCommand(const UiCommand& c)
     g_pending.push_back(c);
 }
 
-/// (definido mais abaixo — usado pelos comandos de import do bloco 3)
-void ReportImportResult(bool ok, const std::string& message);
+/// P4: resultado do import — o Java pergunta no poll e mostra o
+/// MOTIVO no ecrã (toast) quando falha. (Aqui dentro da anonymous
+/// namespace: os comandos B3 usam-na acima — a definição estava DEPOIS
+/// do fecho da namespace e o linker não a via.)
+void ReportImportResult(bool ok, const std::string& message)
+{
+    std::lock_guard<std::mutex> lk(g_importMsgMu);
+    g_lastImportOk = ok;
+    std::snprintf(g_lastImportMsg, sizeof(g_lastImportMsg), "%s",
+                  message.c_str());
+}
 
 bool TakeCommand(UiCommand* out)
 {
@@ -682,16 +691,6 @@ std::string TakePendingImport()
     std::string out;
     out.swap(g_pendingImport);
     return out;
-}
-
-/// P4: resultado do import — o Java pergunta no poll e mostra o
-/// MOTIVO no ecrã (toast) quando falha.
-void ReportImportResult(bool ok, const std::string& message)
-{
-    std::lock_guard<std::mutex> lk(g_importMsgMu);
-    g_lastImportOk = ok;
-    std::snprintf(g_lastImportMsg, sizeof(g_lastImportMsg), "%s",
-                  message.c_str());
 }
 
 /// P2: o editor regista como religar os assets (AssetManager do g_app)
