@@ -244,8 +244,14 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         const u32 w = (native.valid && native.width > 0) ? native.width : desc.platform.windowWidth;
         const u32 h = (native.valid && native.height > 0) ? native.height : desc.platform.windowHeight;
 
-        auto adapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
-        if (m_renderSystem->Initialize(m_renderer.get(), adapter.get(), w, h, rsDesc))
+        // Bloco 1: o adapter tem de viver tanto como o RenderSystem —
+        // ele guarda o ponteiro CRU para RecreateSurface (voltar do
+        // selector SAF). unique_ptr local = use-after-free no primeiro
+        // restauro de janela (ASAN: heap-use-after-free em
+        // RenderSystem::RecreateSurface <- EditorFrameHook).
+        m_surfaceAdapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
+        if (m_renderSystem->Initialize(m_renderer.get(), m_surfaceAdapter.get(),
+                                       w, h, rsDesc))
         {
             RT_LOGI("RT-07a render system pronto (%ux%u)", w, h);
             m_sceneRenderer = std::make_unique<vr::SceneRenderer>();
@@ -533,12 +539,17 @@ void Runtime::RenderOneFrame()
         }
         else
         {
+            // Bloco 1: a recriação falhou (janela ainda sem superfície
+            // ANative). SALTAR o frame — o RenderFrame nunca toca numa
+            // swapchain morta; o próximo EXPOSED/RESTORED volta a tentar.
             m_diag->Report(vd::Severity::Warning,
                            VYGO_DIAG_CODE(Runtime, 24),
                            "janela restaurada — falha ao recriar superfície; "
-                           "nova tentativa no próximo restauro");
+                           "frame saltado, nova tentativa no próximo restauro");
             std::printf("[VYGO] FIX9: falha ao recriar superfície "
-                        "(tenta de novo no próximo restauro)\n");
+                        "(frame saltado; tenta de novo no próximo restauro)\n");
+            m_platform->MutableInput().EndFrame();
+            return; // sem render nesta iteração
         }
 #else
         m_renderSystem->NotifyResize(rw, rh);

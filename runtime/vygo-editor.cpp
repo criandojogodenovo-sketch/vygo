@@ -84,6 +84,16 @@ void EditorBackgroundSave()
 // de referência do harness)
 ved::Tool g_startTool = ved::Tool::Select;
 
+// Bloco 1 (evidência de teste): --expose N injecta SDL_EVENT_WINDOW_EXPOSED
+// no frame N (o MESMO evento que o Android entrega ao voltar do selector
+// SAF — o Runtime reage como em dispositivo); --recreate N chama
+// RecreateSurface directamente no frame N (o código do ramo Android,
+// compilado e corrido em desktop). O E2E da CI valida que o editor
+// SOBREVIVE ao restauro e sai limpo (era o fecho ao importar).
+int g_exposeFrame = -1;
+int g_recreateFrame = -1;
+int g_testFrame = 0;
+
 // --------------------------------------------------------- raio do cursor
 
 /// Converte posição do rato em raio de mundo (câmara orbital).
@@ -270,6 +280,36 @@ bool EditorSDLEventHook(void*, const void* sdlEvent)
 ///   5. ViewportUp termina a operação sem perder a transformação.
 void EditorFrameHook(void*)
 {
+    // ---- B1: injecção de restauro de janela (testes E2E desktop) ----
+    // (--expose N / --recreate N; ver comentário no global)
+    if (g_exposeFrame >= 0 || g_recreateFrame >= 0)
+    {
+        if (g_app.runtime != nullptr && g_app.runtime->Platform() != nullptr &&
+            g_app.runtime->Platform()->NativeWindow().handle != nullptr)
+        {
+            SDL_Window* win = static_cast<SDL_Window*>(
+                g_app.runtime->Platform()->NativeWindow().handle);
+            if (g_testFrame == g_exposeFrame)
+            {
+                SDL_Event e{};
+                e.type = SDL_EVENT_WINDOW_EXPOSED;
+                e.window.windowID = SDL_GetWindowID(win);
+                SDL_PushEvent(&e);
+                std::printf("[VYGO] B1: EXPOSED injectado no frame %d\n",
+                            g_testFrame);
+            }
+            if (g_testFrame == g_recreateFrame &&
+                g_app.runtime->Render() != nullptr)
+            {
+                vr::RenderSystem* rs = g_app.runtime->Render();
+                const bool ok = rs->RecreateSurface(rs->Width(), rs->Height());
+                std::printf("[VYGO] B1: RecreateSurface directo (frame %d): %s\n",
+                            g_testFrame, ok ? "OK" : "FALHOU (mantida anterior)");
+            }
+        }
+        ++g_testFrame;
+    }
+
 #if defined(VYGO_ANDROID)
     // ETAPA 2: NO Android não se desenha Dear ImGui — a UI é Android
     // Views (EditorUi.java) por cima da viewport. Este hook apenas
@@ -1144,6 +1184,10 @@ int main(int argc, char** argv)
             else if (t == "scale") g_startTool = ved::Tool::Scale;
             else g_startTool = ved::Tool::Select;
         }
+        else if (std::strcmp(argv[i], "--expose") == 0 && i + 1 < argc)
+            g_exposeFrame = std::atoi(argv[++i]); // B1: teste de restauro
+        else if (std::strcmp(argv[i], "--recreate") == 0 && i + 1 < argc)
+            g_recreateFrame = std::atoi(argv[++i]); // B1: teste de superfície
     }
     return VygoEditorRun(projectDir, frames,
                          screenshotOut.empty() ? nullptr : screenshotOut.c_str(),

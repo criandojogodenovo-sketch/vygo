@@ -814,6 +814,11 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
 {
     if (!m_ready) return FrameResult::NoDevice;
 
+    // Bloco 1: swapchain inválida (RecreateSurface falhou no último
+    // restauro) — NUNCA se toca em handles mortos. O próximo restauro
+    // da janela volta a tentar recriar tudo.
+    if (!m_desc.offscreen && !m_swapchainValid) return FrameResult::Skip;
+
     // resize pendente
     if (m_resizePending && !m_desc.offscreen)
     {
@@ -823,6 +828,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
             m_width = m_swapchain.Width();
             m_height = m_swapchain.Height();
             m_stats.swapchainRecreations++;
+            m_swapchainValid = true;
         }
         m_resizePending = false;
     }
@@ -836,8 +842,13 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     if (!m_desc.offscreen)
     {
         vkWaitForFences(m_ctx->Device(), 1, &f.inFlight, VK_TRUE, UINT64_MAX);
-        vkResetFences(m_ctx->Device(), 1, &f.inFlight);
 
+        // Bloco 1: o reset da fence só DEPOIS de um acquire com sucesso.
+        // Antes: reset + acquire falhava -> saída antecipada deixava a
+        // fence SEM sinal -> o próximo vkWaitForFences desta frame em voo
+        // bloqueava PARA SEMPRE (ANR = "a app fecha ao importar"). Agora,
+        // em qualquer saída antecipada a fence mantém-se sinalizada e o
+        // próximo frame passa direto.
         bool recreate = false;
         if (!m_swapchain.AcquireNext(f.imageAvailable, &imageIndex, &recreate))
         {
@@ -850,6 +861,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
             }
             return FrameResult::Skip;
         }
+        vkResetFences(m_ctx->Device(), 1, &f.inFlight);
         cmd = f.commandBuffer;
         vkResetCommandBuffer(cmd, 0);
     }
@@ -1223,32 +1235,45 @@ bool RenderSystem::RecreateSurface(u32 width, u32 height)
     // FIX 9 (ecrã escuro ao voltar do background): no Android o
     // ANativeWindow é DESTRUÍDO em background e RECONSTRUÍDO ao voltar
     // — a VkSurfaceKHR antiga aponta para uma janela morta (a swapchain
-    // recriada sobre ela continuava preta). Sequência: waitIdle ->
-    // destruir swapchain -> destruir superfície antiga -> criar a nova
-    // pela plataforma (SDL usa a janela ACTUAL) -> recriar swapchain.
+    // recriada sobre ela continuava preta).
+    //
+    // Bloco 1 (crash ao voltar do selector SAF): a ordem ANTES era
+    // "destruir swapchain -> destruir superfície -> criar nova -> criar
+    // swapchain". Se a criação da NOVA superfície falhava (janela ainda
+    // sem ANativeWindow), ficávamos SEM superfície E SEM swapchain — e o
+    // RenderFrame seguinte chamava vkAcquireNextImageKHR com handles
+    // mortos (crash no driver). Ordem segura: criar a nova superfície
+    // PRIMEIRO; só depois de ela existir destruir a antiga; se a nova
+    // swapchain falhar, marcar inválida (RenderFrame salta os frames até
+    // ao próximo restauro, sem tocar em handles mortos).
     if (!m_ready || m_desc.offscreen) return false;
     if (m_ctx == nullptr || m_surface == nullptr) return false;
 
-    vkDeviceWaitIdle(m_ctx->Device());
-    m_swapchain.Destroy(); // liberta as VkImage da swapchain antiga
-
-    if (m_surfaceKHR != VK_NULL_HANDLE)
+    // 1) nova VkSurfaceKHR pela plataforma (SDL usa a janela ACTUAL).
+    //    Se falhar, a antiga continua viva: o render prossegue nela
+    //    (return false = o Runtime tenta de novo no próximo restauro).
+    VkSurfaceKHR newSurface = VK_NULL_HANDLE;
+    if (!m_surface->CreateVulkanSurface(m_ctx->Instance(), &newSurface))
     {
-        vkDestroySurfaceKHR(m_ctx->Instance(), m_surfaceKHR, nullptr);
-        m_surfaceKHR = VK_NULL_HANDLE;
-    }
-
-    if (!m_surface->CreateVulkanSurface(m_ctx->Instance(), &m_surfaceKHR))
-    {
-        RS_LOGE("FIX9: falha ao recriar VkSurfaceKHR (SDL erro acima)");
+        RS_LOGE("FIX9: falha ao criar VkSurfaceKHR (SDL erro acima)");
         if (g_rsHub)
             g_rsHub->Report(vd::Severity::Error,
                             VYGO_DIAG_CODE(Renderer, 38),
-                            "RecreateSurface: falha ao criar VkSurfaceKHR");
-        m_swapchainValid = false;
+                            "RecreateSurface: falha ao criar VkSurfaceKHR — "
+                            "mantida a superfície anterior");
         return false;
     }
 
+    // 2) com a nova superfície criada, libertar a antiga em segurança
+    vkDeviceWaitIdle(m_ctx->Device());
+    m_swapchain.Destroy(); // liberta as VkImage da swapchain antiga
+    if (m_surfaceKHR != VK_NULL_HANDLE)
+    {
+        vkDestroySurfaceKHR(m_ctx->Instance(), m_surfaceKHR, nullptr);
+    }
+    m_surfaceKHR = newSurface;
+
+    // 3) nova swapchain sobre a nova superfície
     std::string err;
     if (!m_swapchain.Create(m_ctx->PhysicalDevice().handle, m_ctx->Device(),
                             m_surfaceKHR, m_ctx->GraphicsQueueFamily(),

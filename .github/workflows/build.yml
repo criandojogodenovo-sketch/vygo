@@ -71,6 +71,22 @@ jobs:
           xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 10 --no-color | tee editor2.log
           grep -q "cena carregada" editor2.log || { echo "ERRO: cena nao reaberta"; exit 1; }
 
+      - name: "B1: restauro de janela (EXPOSED + RecreateSurface) — regressão do fecho ao importar"
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf B1Proj
+          # --expose: injecta o MESMO evento que o Android entrega ao voltar
+          # do selector SAF (EXPOSED) — o Runtime recria a swapchain e o
+          # editor TEM de sobreviver e sair limpo (era o crash ao importar)
+          xvfb-run -a ./build/runtime/vygo-editor --project B1Proj --frames 30 --expose 10 --no-color | tee b1a.log
+          grep -q "janela restaurada" b1a.log || { echo "ERRO: restauro nao processado"; exit 1; }
+          grep -q "cena gravada" b1a.log || { echo "ERRO: editor nao sobreviveu ao restauro EXPOSED"; exit 1; }
+          # --recreate: chama o código do ramo Android (RecreateSurface:
+          # nova superfície ANTES de destruir a antiga) directamente
+          xvfb-run -a ./build/runtime/vygo-editor --project B1Proj --frames 30 --recreate 12 --no-color | tee b1b.log
+          grep -q "RecreateSurface directo (frame 12): OK" b1b.log || { echo "ERRO: RecreateSurface falhou"; exit 1; }
+          grep -q "cena gravada" b1b.log || { echo "ERRO: editor nao sobreviveu a RecreateSurface"; exit 1; }
+
       - name: "A4: capturas de iluminação (direccional, pontual, foco)"
         run: |
           cd ${{ github.workspace }}

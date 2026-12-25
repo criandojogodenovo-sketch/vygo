@@ -33,6 +33,7 @@
 #include <process.h>
 #include <direct.h>
 #define VYGO_OPEN_WRITE(p) ::_open((p), _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IWRITE)
+#define VYGO_OPEN_APPEND(p) ::_open((p), _O_WRONLY | _O_APPEND | _O_CREAT, _S_IWRITE)
 #define VYGO_WRITE_FD(fd, b, n) ::_write((fd), (b), static_cast<unsigned>(n))
 #define VYGO_CLOSE_FD(fd) ::_close(fd)
 #define VYGO_GETPID() ::_getpid()
@@ -42,6 +43,7 @@
 #include <signal.h>
 #include <errno.h>
 #define VYGO_OPEN_WRITE(p) ::open((p), O_WRONLY | O_CREAT | O_TRUNC, 0644)
+#define VYGO_OPEN_APPEND(p) ::open((p), O_WRONLY | O_APPEND | O_CREAT, 0644)
 #define VYGO_WRITE_FD(fd, b, n) ::write((fd), (b), static_cast<isize>(n))
 #define VYGO_CLOSE_FD(fd) ::close(fd)
 #define VYGO_GETPID() ::getpid()
@@ -219,11 +221,11 @@ usize AppendStackTrace(char* buf, usize cap)
 }
 
 // --------------------------------------------------- escrita do relatório
-/// Escreve o relatório com open/write(2) (utilizável do handler de
-/// sinal). cause/message já formatados. pathOut (opcional) recebe o
-/// caminho gravado. Best effort: sem locks, buffer estático partilhado.
-bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
-                    usize pathCap)
+/// Abre (cria) o ficheiro do relatório e escreve o CABEÇALHO (data,
+/// pid, causa, mensagem). Fase 1 — corre SEM nada arriscado; se as fases
+/// seguintes falharem, o ficheiro já tem o essencial.
+bool WriteReportBanner(const char* cause, const char* message, char* pathOut,
+                       usize pathCap)
 {
     if (!g_active || g_filesDir.empty())
     {
@@ -231,45 +233,25 @@ bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
         return false;
     }
     char fname[24] = {};
-    char date1[32] = {};
-    char date2[32] = {};
-    UtcFromTime(NowSeconds(), date1, sizeof(date1), fname, sizeof(fname));
-    UtcFromTime(NowSeconds(), date2, sizeof(date2), nullptr, 0);
+    char date[32] = {};
+    UtcFromTime(NowSeconds(), date, sizeof(date), fname, sizeof(fname));
 
-    char path[512] = {};
-    std::snprintf(path, sizeof(path), "%s/crash_%s.txt", g_filesDir.c_str(),
-                  fname);
     if (pathOut != nullptr && pathCap > 0)
-        std::snprintf(pathOut, pathCap, "%s", path);
+        std::snprintf(pathOut, pathCap, "%s/crash_%s.txt",
+                      g_filesDir.c_str(), fname);
 
-    // montagem em buffer estático (sem alocação no caminho do sinal)
-    constexpr usize kBuf = 48 * 1024;
-    static char buf[kBuf];
-    usize n = 0;
-    n += static_cast<usize>(std::snprintf(
-        buf + n, kBuf - n,
+    static char buf[1024];
+    const usize n = static_cast<usize>(std::snprintf(
+        buf, sizeof(buf),
         "VYGO CRASH REPORT\n"
         "Data: %s\n"
         "Processo: pid %d\n"
         "Causa: %s\n"
         "Mensagem: %s\n",
-        date2, VYGO_GETPID(), cause, message != nullptr ? message : ""));
+        date, VYGO_GETPID(), cause, message != nullptr ? message : ""));
 
-    n += AppendStackTrace(buf + n, kBuf - n);
-
-    n += static_cast<usize>(std::snprintf(buf + n, kBuf - n,
-                                          "Log (ultimas %zu linhas):\n",
-                                          kTailLines));
-    // tail: cópia do ring SEM lock (contexto de sinal — leitura racy, mas
-    // o pior caso é uma linha parcial no fim do relatório)
-    const usize count = g_tailCount < kTailLines ? g_tailCount : kTailLines;
-    for (usize i = 0; i < count && n < kBuf - kTailLineLen; ++i)
-    {
-        const usize idx = (g_tailNext + kTailLines - count + i) % kTailLines;
-        n += static_cast<usize>(std::snprintf(buf + n, kBuf - n, "  %s\n",
-                                              g_tail[idx]));
-    }
-
+    const char* path = (pathOut != nullptr && pathOut[0] != '\0')
+        ? pathOut : buf; // pathOut sempre válido em uso real
     const int fd = VYGO_OPEN_WRITE(path);
     if (fd < 0) return false;
     VYGO_WRITE_FD(fd, buf, n);
@@ -277,11 +259,67 @@ bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
     return true;
 }
 
+/// Fase 2: acrescenta o stack (best effort — pode falhar sem dano).
+void WriteReportAppendStack(const char* path)
+{
+    if (path == nullptr || path[0] == '\0') return;
+    constexpr usize kBuf = 16 * 1024;
+    static char buf[kBuf];
+    const usize n = AppendStackTrace(buf, kBuf);
+    if (n == 0) return;
+    const int fd = VYGO_OPEN_APPEND(path);
+    if (fd < 0) return;
+    VYGO_WRITE_FD(fd, buf, n);
+    VYGO_CLOSE_FD(fd);
+}
+
+/// Fase 3: acrescenta as últimas linhas do log (best effort).
+void WriteReportAppendTail(const char* path)
+{
+    if (path == nullptr || path[0] == '\0') return;
+    constexpr usize kBuf = 48 * 1024;
+    static char buf[kBuf];
+    usize n = static_cast<usize>(std::snprintf(
+        buf, kBuf, "Log (ultimas %zu linhas):\n", kTailLines));
+    const usize count = g_tailCount < kTailLines ? g_tailCount : kTailLines;
+    for (usize i = 0; i < count && n < kBuf - kTailLineLen; ++i)
+    {
+        const usize idx = (g_tailNext + kTailLines - count + i) % kTailLines;
+        n += static_cast<usize>(std::snprintf(buf + n, kBuf - n, "  %s\n",
+                                              g_tail[idx]));
+    }
+    const int fd = VYGO_OPEN_APPEND(path);
+    if (fd < 0) return;
+    VYGO_WRITE_FD(fd, buf, n);
+    VYGO_CLOSE_FD(fd);
+}
+
+/// Escreve o relatório completo de uma vez (contexto normal — testes,
+/// API pública). Chama as 3 fases em sequência no mesmo ficheiro.
+bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
+                    usize pathCap)
+{
+    if (!WriteReportBanner(cause, message, pathOut, pathCap))
+    {
+        if (pathOut != nullptr && pathCap > 0) pathOut[0] = '\0';
+        return false;
+    }
+    WriteReportAppendStack(pathOut);
+    WriteReportAppendTail(pathOut);
+    return true;
+}
+
 // ------------------------------------------------------------- handlers
+// reentrância: um sinal que chegue DENTRO do handler (ex.: backtrace a
+// crashear com stack corrompida) não volta a correr o caminho pesado.
+volatile sig_atomic_t g_inHandler = 0;
+
 void VygoCrashSignalHandler(int sig)
 {
-    if (!g_shuttingDown)
+    if (g_shuttingDown) { /* encerramento limpo */ }
+    else if (g_inHandler == 0)
     {
+        g_inHandler = 1;
         char cause[24] = "sinal";
         switch (sig)
         {
@@ -296,7 +334,14 @@ void VygoCrashSignalHandler(int sig)
         }
         char msg[64];
         std::snprintf(msg, sizeof(msg), "sinal fatal %d recebido", sig);
-        WriteReportRaw(cause, msg, nullptr, 0);
+        // fase 1: cabeçalho (o mais cedo possível — se algo falhar
+        // depois, o ficheiro já tem data/causa/mensagem)
+        char path[512] = {};
+        WriteReportBanner(cause, msg, path, sizeof(path));
+        // fases 2 e 3 (stack + log): best effort; uma falha aqui não
+        // impede a fase 1 nem o tratamento do sinal pelo sistema
+        WriteReportAppendStack(path);
+        WriteReportAppendTail(path);
     }
     // devolve ao sistema: tombstone/ApplicationExitInfo continuam a existir
 #if !defined(_WIN32)

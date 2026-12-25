@@ -326,6 +326,12 @@ void Swapchain::Destroy()
 bool Swapchain::AcquireNext(VkSemaphore imageAvailable, u32* outIndex, bool* outRecreate)
 {
     *outRecreate = false;
+    // Bloco 1: swapchain destruída (RecreateSurface falhou / em curso) —
+    // nunca se chama vkAcquireNextImageKHR com VK_NULL_HANDLE (UB/crash
+    // no driver; era o fecho ao voltar do selector SAF no Android).
+    if (m_device == VK_NULL_HANDLE || m_swapchain == VK_NULL_HANDLE ||
+        m_surface == VK_NULL_HANDLE)
+        return false;
     const VkResult r = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
                                              imageAvailable, VK_NULL_HANDLE, outIndex);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { *outRecreate = true; return false; }

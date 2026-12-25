@@ -158,6 +158,12 @@ private:
     std::unique_ptr<vd::DiagnosticsHub> m_diag;
     std::unique_ptr<vp::IPlatform>      m_platform;
     std::unique_ptr<vr::RendererContext> m_renderer;
+    /// Bloco 1: DONO da superfície de plataforma. O RenderSystem guarda
+    /// o ponteiro CRU para a recriar (RecreateSurface ao voltar do
+    /// selector SAF) — antes era um unique_ptr LOCAL de Initialize()
+    /// => use-after-free no primeiro RecreateSurface (crash nativo "a
+    /// app fecha ao importar"; apanhado pelo ASAN com --recreate).
+    std::unique_ptr<vr::IPlatformSurface> m_surfaceAdapter{};
     std::unique_ptr<vr::RenderSystem>   m_renderSystem;
     std::unique_ptr<vr::SceneRenderer>  m_sceneRenderer;
     vo::CameraController                m_editorCamera;

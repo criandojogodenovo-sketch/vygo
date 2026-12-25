@@ -17,6 +17,7 @@
 #include "VRenderer/Geometry.hpp"
 #include "VAssets/GltfImporter.hpp"
 #include "VRenderer/RenderSystem.hpp"
+#include "VRenderer/Swapchain.hpp"
 #include "VObjects/Object.hpp"
 #include "VScene/Scene.hpp"
 
@@ -499,6 +500,60 @@ VTEST(f1_suboptimal_politica_recriacao)
         src.substr(presentPos, nextFn - presentPos);
     VTEST_CHECK(presentBody.find("VK_SUBOPTIMAL_KHR)\\n    {") ==
                 std::string::npos); // sem bloco de recriação p/ suboptimal
+}
+
+// ============================================== Bloco 1: restauro janela
+
+VTEST(f1_b1_swapchain_morta_sem_crash)
+{
+    // Bloco 1: AcquireNext com swapchain destruída (o estado deixado por
+    // um RecreateSurface falhado ao voltar do selector SAF) tem de
+    // devolver false SEM chamar vkAcquireNextImageKHR com handles
+    // mortos — era o crash nativo "a app fecha ao importar".
+    vr::Swapchain sw;
+    u32 idx = 999;
+    bool recreate = true;
+    VTEST_CHECK(!sw.AcquireNext(VK_NULL_HANDLE, &idx, &recreate));
+    VTEST_CHECK(!recreate);
+    // Destroy em swapchain vazia: idempotente, sem crash
+    sw.Destroy();
+}
+
+VTEST(f1_b1_recreate_ordem_superficie_primeiro)
+{
+    // Bloco 1: contrato da ordem segura (gate de regressão textual como
+    // o P1.8 — o caminho real é exercido pelo E2E lavapipe com
+    // --recreate e pelo emulador):
+    //   1) a NOVA VkSurfaceKHR é criada ANTES de destruir a antiga;
+    //   2) falhar a nova superfície deixa a antiga intacta.
+    const std::string srcPath = std::string(VYGO_TEST_SRC_DIR) +
+                                "/RenderSystem.cpp";
+    std::FILE* f = std::fopen(srcPath.c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string src;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+    std::fclose(f);
+    const usize pos = src.find("RenderSystem::RecreateSurface");
+    VTEST_CHECK(pos != std::string::npos);
+    const std::string body = src.substr(pos, 3500);
+    // a criação da nova superfície vem ANTES de qualquer destruição
+    const usize createNew = body.find("CreateVulkanSurface");
+    const usize destroyFirst = body.find("vkDestroySurfaceKHR");
+    VTEST_CHECK(createNew != std::string::npos);
+    VTEST_CHECK(destroyFirst != std::string::npos);
+    VTEST_CHECK(createNew < destroyFirst);
+    // falha na nova superfície mantém a antiga (return sem destruir)
+    const usize failKeep = body.find("mantida a superfície anterior");
+    VTEST_CHECK(failKeep != std::string::npos);
+    // o reset da fence só depois do acquire com sucesso
+    const std::string rf = src.substr(src.find("RenderSystem::RenderFrame"));
+    VTEST_CHECK(rf.find("vkResetFences") != std::string::npos);
+    const usize resetPos = rf.find("vkResetFences");
+    const usize acquirePos = rf.find("AcquireNext");
+    VTEST_CHECK(acquirePos < resetPos);
 }
 
 // ============================================== P1.7: layout persistente
