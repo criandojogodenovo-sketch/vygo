@@ -22,9 +22,9 @@ bool SceneRenderer::Initialize(RenderSystem* rs)
     if (rs == nullptr || !rs->IsReady()) return false;
     m_rs = rs;
 
-    // meshes built-in do viewport (linhas/overlay: pipeline clássico)
-    if (m_rs->MeshId("grid") < 0)
-        m_rs->UploadMesh(MakeGrid(10), "grid");
+    // B9: a grelha é DINÂMICA (acompanha a câmara) — construída por
+    // frame em CollectFrame com MakeGridInfinite; id estável + update
+    // de buffer (sem vazamento, M7 FIX B).
     if (m_rs->MeshId("axes") < 0)
         m_rs->UploadMesh(MakeAxes(2.0f), "axes");
 
@@ -64,15 +64,26 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
 {
     outItems.clear();
 
-    // ---- overlay de referência: grelha + eixos (linhas)
+    // ---- B9: grelha "infinita" (linhas) — segue o ALVO da câmara:
+    // snap à grelha de 1 unidade, linhas principais a cada 10, desvanece
+    // para a cor de fundo nas bordas (pipeline de linhas sem blending).
     if (m_showGrid)
     {
-        RenderItem grid;
-        grid.model = vc::math::Mat4::Identity();
-        grid.meshId = MeshIdFor("grid");
-        grid.isLine = true;
-        grid.color = {0.28f, 0.28f, 0.32f};
-        outItems.push_back(grid);
+        const vc::math::Vec3 t = camera.Target();
+        const GeneratedMesh gridMesh = MakeGridInfinite(
+            t.x, t.z, std::min<f32>(600.0f, camera.Distance() * 4.0f + 60.0f));
+        int gridId = m_rs->MeshId("__grid_frame");
+        if (gridId < 0) gridId = m_rs->UploadMesh(gridMesh, "__grid_frame");
+        else m_rs->UpdateDynamicMesh(gridId, gridMesh);
+        if (gridId >= 0)
+        {
+            RenderItem grid;
+            grid.model = vc::math::Mat4::Identity();
+            grid.meshId = gridId;
+            grid.isLine = true;
+            grid.color = {1, 1, 1}; // cor já vem por vértice (fade)
+            outItems.push_back(grid);
+        }
     }
     if (m_showAxes)
     {
@@ -109,7 +120,6 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             {
                 case 0: // directional: direção dos raios
                 {
-                    // rodar localDirection pela rotação do objeto
                     const vc::math::Quat q = obj->GetTransform()->rotation;
                     const vc::math::Vec3 d =
                         q.Rotate(l->localDirection).Normalized();
@@ -117,6 +127,7 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                     sl.colorRange = vc::math::Vec4(
                         l->color * l->intensity, 0.0f);
                     sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
                     break;
                 }
                 case 1: // point
@@ -124,8 +135,9 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                     sl.colorRange = vc::math::Vec4(
                         l->color * l->intensity, l->range);
                     sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
                     break;
-                default: // spot
+                default: // spot — bloco 7: o cone INTERNO chega ao shader
                 {
                     const vc::math::Quat q = obj->GetTransform()->rotation;
                     const vc::math::Vec3 d =
@@ -135,7 +147,10 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                         l->color * l->intensity, l->range);
                     const f32 outer =
                         std::cos(vc::math::Radians(l->outerCutoffDeg));
+                    const f32 inner =
+                        std::cos(vc::math::Radians(l->innerCutoffDeg));
                     sl.dirCutoff = vc::math::Vec4(d, outer);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, inner);
                     break;
                 }
             }
@@ -155,6 +170,25 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
         if (m_assets != nullptr)
         {
             va::AssetHandle ah = m_assets->Find(mr->meshName);
+            // B6: import LAZY — ao REABRIR um projecto o cache nasce vazio e
+            // os objectos importados desenhavam o mesh fallback ("cube").
+            // Caminho de asset não-builtin sem cache => importa agora
+            // (uma vez; o cache serve as frames seguintes).
+            if (!ah.IsValid())
+            {
+                const std::string& mn = mr->meshName;
+                const bool isAssetPath =
+                    mn.size() > 4 && (mn.find(".glb") != std::string::npos ||
+                                      mn.find(".gltf") != std::string::npos ||
+                                      mn.find(".v3d") != std::string::npos);
+                if (isAssetPath)
+                {
+                    std::printf("[VYGO] B6: import lazy ao reabrir: %s\n",
+                                mn.c_str());
+                    m_assets->ImportModel(mn);
+                    ah = m_assets->Find(mn);
+                }
+            }
             if (ah.IsValid())
             {
                 if (std::shared_ptr<va::ImportedModel> model = m_assets->Get(ah))
@@ -277,8 +311,23 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                 }
                 break;
             }
-            case 1: // pontual: esfera pequena + 3 anéis
+            case 1: // pontual: esfera pequena + 3 anéis + ALCANCE (B7)
             {
+                // bloco 7: gizmo de ALCANCE — círculo no chão com o raio real
+                {
+                    constexpr int kR = 48;
+                    for (int i = 0; i < kR; ++i)
+                    {
+                        const f32 a0 = (f32(i) / kR) * 6.2831853f;
+                        const f32 a1 = (f32(i + 1) / kR) * 6.2831853f;
+                        gizmos.AddWorldLine(
+                            pos + vc::math::Vec3(std::cos(a0) * l->range, 0,
+                                                 std::sin(a0) * l->range),
+                            pos + vc::math::Vec3(std::cos(a1) * l->range, 0,
+                                                 std::sin(a1) * l->range),
+                            l->enabled ? accent : soft);
+                    }
+                }
                 const f32 r = 0.12f;
                 constexpr int kSteps = 10;
                 const vc::math::Vec3 axes[3] = {vc::math::Vec3::Right(),
@@ -301,11 +350,12 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                 }
                 break;
             }
-            default: // spot: cone na direção do feixe
+            default: // spot: cone REAL (comprimento=alcance, ângulos do
+                     // inspector) + cone INTERNO (B7) + seta de direção
             {
-                const f32 len = std::max(0.35f, l->range * 0.12f);
+                const f32 len = std::max(0.5f, l->range);
                 const f32 rad = len * std::tan(vc::math::Radians(
-                    std::min(l->outerCutoffDeg, 60.0f)));
+                    std::min(l->outerCutoffDeg, 89.0f)));
                 const vc::math::Vec3 ax =
                     (std::abs(dir.y) < 0.9f) ? vc::math::Vec3::Up()
                                              : vc::math::Vec3::Right();
@@ -314,14 +364,39 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
                 const vc::math::Vec3 v =
                     vc::math::Vec3::Cross(u, dir).Normalized();
                 const vc::math::Vec3 tip = pos + dir * len;
-                constexpr int kRays = 8;
+                // seta de DIREÇÃO (do icon para o centro do alcance)
+                gizmos.AddWorldLine(pos, tip, l->enabled ? accent : soft);
+                constexpr int kRays = 16;
                 for (int i = 0; i < kRays; ++i)
                 {
                     const f32 a = (static_cast<f32>(i) / kRays) * 6.2831853f;
-                    gizmos.AddWorldLine(pos,
-                                        tip + u * (std::cos(a) * rad)
-                                            + v * (std::sin(a) * rad),
-                                        l->enabled ? accent : soft);
+                    // cone EXTERNO (arestas) + aro no fim do alcance
+                    gizmos.AddWorldLine(
+                        tip, tip + u * (std::cos(a) * rad)
+                                  + v * (std::sin(a) * rad),
+                        l->enabled ? accent : soft);
+                }
+                for (int i = 0; i < kRays; ++i)
+                {
+                    const f32 a0 = (static_cast<f32>(i) / kRays) * 6.2831853f;
+                    const f32 a1 = (static_cast<f32>(i + 1) / kRays) * 6.2831853f;
+                    gizmos.AddWorldLine(
+                        tip + u * (std::cos(a0) * rad) + v * (std::sin(a0) * rad),
+                        tip + u * (std::cos(a1) * rad) + v * (std::sin(a1) * rad),
+                        l->enabled ? accent : soft);
+                }
+                // cone INTERNO (bloco 7): o mesmo agora afecta a renderização
+                const f32 radIn =
+                    len * std::tan(vc::math::Radians(
+                              std::min(l->innerCutoffDeg, 89.0f)));
+                constexpr int kRaysIn = 8;
+                for (int i = 0; i < kRaysIn; ++i)
+                {
+                    const f32 a = (static_cast<f32>(i) / kRaysIn) * 6.2831853f;
+                    gizmos.AddWorldLine(
+                        tip, tip + u * (std::cos(a) * radIn)
+                                  + v * (std::sin(a) * radIn),
+                        soft);
                 }
                 break;
             }

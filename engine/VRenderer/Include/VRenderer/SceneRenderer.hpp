@@ -80,6 +80,10 @@ public:
 
 private:
     RenderSystem* m_rs = nullptr;
+public:
+    /// bloco 3: acesso ao RenderSystem (prévia de imagens no ImGui)
+    [[nodiscard]] RenderSystem* RS() const { return m_rs; }
+private:
     std::string   m_fallbackMesh = "cube";
     bool          m_showGrid = true;
     bool          m_showAxes = true;
