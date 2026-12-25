@@ -19,6 +19,7 @@
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
+#include "VDiagnostics/StdioCapture.hpp" // P4: StripAnsiEscapes (terminal)
 #include "VRuntime/Runtime.hpp"
 #include "vygo_android_editor_jni.hpp" // (mesma pasta) declara vandroid::ReportImportResult
 #include "VAssets/AssetManager.hpp"
