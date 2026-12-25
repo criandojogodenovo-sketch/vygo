@@ -80,6 +80,65 @@ VTEST(assetpath_normalize_join)
     VTEST_CHECK(!va::AssetPath::IsUnder("Assets2/x", "Assets"));
 }
 
+VTEST(p2_normalize_preserva_caminhos_absolutos)
+{
+    // P2: a '/' inicial era REMOVIDA ("/x" -> "x") — os caminhos
+    // absolutos da plataforma (Android "/data/user/0/...", Linux
+    // "/home/...", Windows "C:/...") ficavam RELATIVOS e o import
+    // procurava na raiz errada.
+    // --- Linux (POSIX) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("/home/u/proj/a.glb"),
+                   "/home/u/proj/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("//home//u//x"), "/home/u/x");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("/"), "/");
+    // --- Android (POSIX; raiz da app) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "/data/user/0/com.vygo.engine/files/MeuProjeto"),
+        "/data/user/0/com.vygo.engine/files/MeuProjeto");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "/data/user/0/com.vygo.engine/files/MeuProjeto/Assets/Imported/x.glb"),
+        "/data/user/0/com.vygo.engine/files/MeuProjeto/Assets/Imported/x.glb");
+    // barras invertidas num caminho absolto (Windows-style num raiz POSIX)
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("\\/data\\/x"), "/data/x");
+    // --- Windows (drive + UNC) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("C:\\Users\\u\\proj\\a.glb"),
+                   "C:/Users/u/proj/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("c:/Users/u/a.glb"),
+                   "c:/Users/u/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("D://a//b.glb"), "D:/a/b.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "\\\\server\\share\\proj\\a.glb"), "//server/share/proj/a.glb");
+    // relativos continuam iguais (sem regressão)
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("Assets/Imported/x.glb"),
+                   "Assets/Imported/x.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("./Assets/x"), "Assets/x");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("a/./b"), "a/b");
+    // IsAbsolute
+    VTEST_CHECK(va::AssetPath::IsAbsolute("/data/x"));
+    VTEST_CHECK(va::AssetPath::IsAbsolute("C:/x"));
+    VTEST_CHECK(va::AssetPath::IsAbsolute("//srv/share"));
+    VTEST_CHECK(!va::AssetPath::IsAbsolute("Assets/x"));
+    VTEST_CHECK(!va::AssetPath::IsAbsolute("C:x")); // sem '/' não é absolto
+}
+
+VTEST(p2_join_absoluto_nao_prefixa_raiz)
+{
+    // P2: juntar raiz + caminho ABSOLUTO devolve o absoluto (o import
+    // pós-troca de projecto recebia a raiz NOVA mas o ficheiro estava
+    // no caminho absoluto antigo — concatenar "raizNova + /abs" criava
+    // um caminho inexistente).
+    VTEST_CHECK_EQ(va::AssetPath::Join("/proj/B", "/data/app/A/x.glb"),
+                   "/data/app/A/x.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto",
+                   "C:/Users/u/x.glb"), "C:/Users/u/x.glb");
+    // relativos continuam a juntar pela raiz
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto", "Assets/x.glb"),
+                   "MeuProjeto/Assets/x.glb");
+    // raiz vazia/relativa sem regressão
+    VTEST_CHECK_EQ(va::AssetPath::Join("", "x/y"), "x/y");
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto", ""), "MeuProjeto");
+}
+
 // --------------------------------------------------------- importação GLTF
 
 VTEST(import_gltf_multi_mesh_multi_material)

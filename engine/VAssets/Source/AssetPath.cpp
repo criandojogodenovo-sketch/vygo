@@ -17,14 +17,66 @@ bool Starts(std::string_view s, std::string_view p)
 
 } // namespace
 
+bool AssetPath::IsAbsolute(std::string_view path)
+{
+    // P2: POSIX '/' inicial, Windows "X:/" e UNC "//srv". O Android usa
+    // POSIX (raiz da app "/data/user/0/<pkg>/files"). Aceita-se '\\' na
+    // frente (input Windows em qualquer plataforma).
+    const auto sep = [](char c) { return c == '/' || c == '\\'; };
+    if (!path.empty() && sep(path.front())) return true; // POSIX/UNC
+    if (path.size() >= 3 && path[1] == ':' && sep(path[2]) &&
+        ((path[0] >= 'A' && path[0] <= 'Z') ||
+         (path[0] >= 'a' && path[0] <= 'z')))
+        return true; // "C:/x"
+    return false;
+}
+
 std::string AssetPath::Normalize(std::string_view path)
 {
     std::string out;
     out.reserve(path.size());
-    // separadores '\'→'/' e colapsa '//'/'./'
-    bool lastSlash = true; // remove slashes iniciais duplicados
-    for (char ch : path)
+    // P2: detetar prefixo ABSOLUTO antes de colapsar barras — a lógica
+    // antiga partia de lastSlash=true e ENGOLIA a '/' inicial
+    // ("/data/user/0/..." virava "data/user/0/...").
+    //   POSIX:  '/' (ou '\\') no início;
+    //   Windows: "C:/" (drive) e "//server/share" (UNC, duplo inicial);
+    //   Android: POSIX + a raiz da app é absoluta POSIX.
+    const auto sep = [](char c) { return c == '/' || c == '\\'; };
+    // POSIX: qualquer separador inicial (as duplicadas colapsam no loop
+    // abaixo: "//home" -> "/home"). UNC do Windows: PAR de '\\' iniciais
+    // ("\\\\srv\\share") — preserva-se "//" (barras '/' duplicadas são
+    // colapsadas como POSIX; UNC escreve-se com '\\').
+    const bool posixAbs = !path.empty() && sep(path.front());
+    usize begin = 0;
+    bool uncAbs = path.size() >= 2 && path[0] == '\\' && path[1] == '\\';
+    if (path.size() >= 3 && path[1] == ':' && sep(path[2]) && // "C:/x"
+        ((path[0] >= 'A' && path[0] <= 'Z') ||
+         (path[0] >= 'a' && path[0] <= 'z')))
     {
+        begin = 3; // mantém "X:" + separador único
+    }
+    else if (uncAbs)
+    {
+        begin = 2;
+    }
+
+    if (posixAbs || uncAbs)
+    {
+        out += '/'; // raiz preservada (UNC: "//" -> "//")
+        if (uncAbs) out += '/';
+    }
+    else if (begin == 3)
+    {
+        out += path[0];
+        out += ':';
+        out += '/';
+    }
+
+    // separadores '\'→'/' e colapsa '//'/'./'
+    bool lastSlash = true; // a raiz já foi emitida: consumir a 1.ª '/'
+    for (usize i = begin; i < path.size(); ++i)
+    {
+        char ch = path[i];
         if (ch == '\\') ch = '/';
         if (ch == '/')
         {
@@ -35,7 +87,7 @@ std::string AssetPath::Normalize(std::string_view path)
         }
         if (ch == '.' && lastSlash && out.empty())
         {
-            continue; // "./x" -> "x" (só no início do segmento com out vazio)
+            continue; // "./x" -> "x" (só no início de caminho RELATIVO)
         }
         out += ch;
         lastSlash = false;
@@ -46,7 +98,7 @@ std::string AssetPath::Normalize(std::string_view path)
     res.reserve(out.size());
     for (usize i = 0; i < out.size(); ++i)
     {
-        if (out[i] == '.' && out[i + 1] == '/' &&
+        if (out[i] == '.' && i + 1 < out.size() && out[i + 1] == '/' &&
             (i == 0 || out[i - 1] == '/'))
         {
             ++i; // salta "./"
@@ -63,6 +115,10 @@ std::string AssetPath::Join(std::string_view a, std::string_view b)
 {
     if (a.empty()) return Normalize(b);
     if (b.empty()) return Normalize(a);
+    // P2: b ABSOLUTO ganha a junção (não se prefixa a raiz do projecto a
+    // um caminho que já é absoluto — era o "procurar na raiz errada" ao
+    // importar depois de trocar de projecto).
+    if (IsAbsolute(b)) return Normalize(b);
     std::string j{a};
     if (j.back() != '/' && j.back() != '\\') j += '/';
     j.append(b);
