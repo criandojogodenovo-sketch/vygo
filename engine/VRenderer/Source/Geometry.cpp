@@ -489,6 +489,57 @@ GeneratedMesh MakeGrid(i32 halfExtent, f32 r, f32 g, f32 b){
     return m;
 }
 
+GeneratedMesh MakeGridInfinite(f32 cx, f32 cz, f32 radius, f32 r, f32 g,
+                               f32 b)
+{
+    // B9: snap do centro a células de 1 unidade (a grelha nunca "escorrega"
+    // sob a câmara) + fade da cor de linha ate a cor de fundo do editor
+    // (#12131D ~ 0.071/0.075/0.086 — ver clears do RenderSystem).
+    GeneratedMesh m;
+    const i32 c0 = static_cast<i32>(std::floor(cx));
+    const i32 c1 = static_cast<i32>(std::floor(cz));
+    const i32 half = std::max<i32>(4, static_cast<i32>(radius));
+    constexpr f32 kBg[3] = {0.071f, 0.075f, 0.086f};
+
+    const auto fade = [&](f32 x) // 1 no centro -> 0 na borda (suave)
+    {
+        const f32 t = std::min(1.0f, std::abs(x) / static_cast<f32>(half));
+        return (1.0f - t) * (1.0f - t); // quadratico: quase sem corte
+    };
+    const auto line = [&](f32 x0, f32 z0, f32 x1, f32 z1, f32 f,
+                          bool major)
+    {
+        const f32 w = major ? 1.55f : 0.85f; // principais mais vivas
+        const f32 cr = kBg[0] + (r * w - kBg[0]) * f;
+        const f32 cg = kBg[1] + (g * w - kBg[1]) * f;
+        const f32 cb = kBg[2] + (b * w - kBg[2]) * f;
+        m.vertices.push_back({x0, 0.0f, z0, 0, 1, 0, cr, cg, cb});
+        m.vertices.push_back({x1, 0.0f, z1, 0, 1, 0, cr, cg, cb});
+    };
+    for (i32 i = -half; i <= half; ++i)
+    {
+        const bool major = ((c0 + i) % 10 == 0);
+        const f32 fi = static_cast<f32>(c0 + i);
+        line(fi, static_cast<f32>(c1 - half), fi, static_cast<f32>(c1 + half),
+             1.0f, major); // linhas paralelas a Z (fade por distancia X)
+        // fade medio das duas pontas (a linha some ao longe)
+        const f32 f = fade(static_cast<f32>(i));
+        if (f > 0.02f)
+            line(static_cast<f32>(c0 - half), fi, static_cast<f32>(c0 + half),
+                 fi, f * fade(0.0f) * 0.0f + f, major);
+    }
+    for (i32 j = -half; j <= half; ++j)
+    {
+        const bool major = ((c1 + j) % 10 == 0);
+        const f32 fj = static_cast<f32>(c1 + j);
+        const f32 f = fade(static_cast<f32>(j));
+        if (f <= 0.02f) continue;
+        line(static_cast<f32>(c0 - half), fj, static_cast<f32>(c0 + half), fj,
+             f, major);
+    }
+    return m;
+}
+
 GeneratedMesh MakeAxes(f32 length)
 {
     GeneratedMesh m;

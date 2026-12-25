@@ -176,6 +176,15 @@ public:
     /// Acesso a material (Inspector).
     [[nodiscard]] const GpuMaterial& GetMaterial(int id) const;
 
+    // --------------------------------------------- bloco 3: pré-visualização
+    /// Descriptor set de PREVIEW de imagem para o ImGui (ImTextureID) —
+    /// reutiliza o layout do PBR (binding 1 = sampler2D) com a view do
+    /// textureId no pool. Cacheado por nome (não cria sets em excesso);
+    /// VK_NULL_HANDLE sem PBR/dispositivo. Libertado no ShutdownPbr.
+    [[nodiscard]] VkDescriptorSet PreviewDescriptor(const std::string& key,
+                                                    i32 textureId,
+                                                    const TexturePool* pool);
+
     /// Invalida material (liberta UBO; set devolvido ao pool).
     void DestroyMaterial(int id);
 
@@ -186,7 +195,9 @@ public:
         vc::math::Vec4 posDirType;   // xyz pos/dir; w tipo (0 dir,1 point,2 spot)
         vc::math::Vec4 colorRange;   // rgb cor*intensidade; a alcance
         vc::math::Vec4 dirCutoff;    // xyz direção spot; w cos(cutoff ext.)
+        vc::math::Vec4 coneInner;    // bloco 7: w cos(cutoff INTERNO do spot)
     };
+    static_assert(sizeof(ShaderLight) == 64, "UBO de luz: 4x vec4 = 64B");
 
     /// Coleta luzes da cena e escreve o UBO global (set=1 do pipeline PBR).
     /// Máximo 8 luzes (kMaxShaderLights); extra são ignoradas com aviso.
@@ -459,6 +470,9 @@ private:
     VkDeviceMemory m_lightsUboMemory = VK_NULL_HANDLE;
     VkDescriptorSet m_lightsSet = VK_NULL_HANDLE;
     bool m_lightsDirty = false;
+
+    // bloco 3: descriptors de pré-visualização (cache por nome)
+    std::vector<std::pair<std::string, VkDescriptorSet>> m_previewSets;
 
     friend class TexturePool;
 };

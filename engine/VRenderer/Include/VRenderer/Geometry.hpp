@@ -115,6 +115,15 @@ struct MeshPNUT
 [[nodiscard]] GeneratedMesh MakeGrid(i32 halfExtent = 10,
                                      f32 r = 0.28f, f32 g = 0.28f, f32 b = 0.32f);
 
+/// BLOCO 9: grelha "infinita" — construída CADA FRAME centrada na câmara
+/// (cx,cz = alvo com snap a 1 unidade). Linhas de 1 em 1; principais a
+/// cada 10 (mais vivas); desvanecimento para a COR DE FUNDO do editor
+/// nas bordas (o pipeline de linhas não tem blending) — parece infinita
+/// sem linhas a "terminar". radius: half-extent em unidades.
+[[nodiscard]] GeneratedMesh MakeGridInfinite(f32 cx, f32 cz, f32 radius,
+                                             f32 r = 0.28f, f32 g = 0.28f,
+                                             f32 b = 0.32f);
+
 /// Eixos XYZ: X vermelho, Y verde, Z azul (comprimento configurável).
 [[nodiscard]] GeneratedMesh MakeAxes(f32 length = 1.0f);
 

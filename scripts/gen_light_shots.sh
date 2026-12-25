@@ -30,7 +30,10 @@ make_scene() { # $1=nome $2=json-da-luz $3=ficheiro
    {"type":"VMeshRenderer","mesh":"torus"}]},
  {"id":4,"name":"MainCamera","parent":null,"components":[
    {"type":"VTransform","position":[0,2,5]},
-   {"type":"VCamera","fov":60,"near":0.1,"far":100}]},
+   {"type":"VCamera","fov":60,"near":0.1,"far":10000}]},
+ {"id":6,"name":"Chao","parent":null,"components":[
+   {"type":"VTransform","position":[0,0,0],"scale":[8,1,8]},
+   {"type":"VMeshRenderer","mesh":"plane"}]},
  $2]}
 EOF
 }

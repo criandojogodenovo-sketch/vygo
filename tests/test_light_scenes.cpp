@@ -20,7 +20,7 @@ int main(int argc, char** argv)
         ved::SerializeStats stats;
         const ved::SerializeError err = ved::SceneSerializer::Load(
             scene, path, &stats);
-        if (err.ok && stats.objectCount == 5)
+        if (err.ok && stats.objectCount == 6)
             std::printf("OK %s: 5 objetos carregados\n", p);
         else
         {
@@ -29,6 +29,18 @@ int main(int argc, char** argv)
             ++fail;
         }
         // valida a LUZ: tipo certo presente
+        // B7: o chão existe (captura "sobre um chão")
+        if (err.ok)
+        {
+            bool hasGround = false;
+            scene.ForEach([&](vo::VObject* o)
+            { if (o->Name() == "Chao") hasGround = true; });
+            if (!hasGround)
+            {
+                std::printf("FALHA %s: sem chão\n", p);
+                ++fail;
+            }
+        }
         if (err.ok)
         {
             bool lightOk = false;

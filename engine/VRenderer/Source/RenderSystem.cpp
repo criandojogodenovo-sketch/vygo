@@ -1968,12 +1968,63 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
     }
 }
 
+// ------------------------------------------- bloco 3: prévia de imagem (ImGui)
+
+VkDescriptorSet RenderSystem::PreviewDescriptor(const std::string& key,
+                                                i32 textureId,
+                                                const TexturePool* pool)
+{
+    if (m_ctx == nullptr || m_pbrSetLayout == VK_NULL_HANDLE ||
+        m_pbrDescriptorPool == VK_NULL_HANDLE || pool == nullptr)
+        return VK_NULL_HANDLE;
+
+    // cache por chave (uma prévia por ficheiro — sem explodir o pool)
+    for (const auto& [k, set] : m_previewSets)
+        if (k == key) return set;
+
+    if (textureId < 0 ||
+        textureId >= static_cast<i32>(pool->Count()))
+        return VK_NULL_HANDLE;
+    const GpuTexture& tex = pool->Get(static_cast<usize>(textureId));
+    if (!tex.valid || tex.view == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkDescriptorSetAllocateInfo dsi{};
+    dsi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    dsi.descriptorPool = m_pbrDescriptorPool;
+    dsi.descriptorSetCount = 1;
+    dsi.pSetLayouts = &m_pbrSetLayout;
+    if (vkAllocateDescriptorSets(m_ctx->Device(), &dsi, &set) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+
+    // binding 1 do layout do PBR = sampler2D (compatível com o backend
+    // ImGui Vulkan: ImTextureID = VkDescriptorSet)
+    const VkDescriptorImageInfo info{m_pbrSampler, tex.view,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = set;
+    w.dstBinding = 1;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = &info;
+    vkUpdateDescriptorSets(m_ctx->Device(), 1, &w, 0, nullptr);
+
+    m_previewSets.emplace_back(key, set);
+    return set;
+}
+
 void RenderSystem::ShutdownPbr()
 {
     // luzes ANTES: o set vive no pool de descriptors destruído abaixo
     ShutdownLights();
     VkDevice dev = (m_ctx != nullptr) ? m_ctx->Device() : VK_NULL_HANDLE;
     if (dev == VK_NULL_HANDLE) return;
+    // bloco 3: sets de pré-visualização (mesmo pool)
+    for (auto& [key, set] : m_previewSets)
+        if (set != VK_NULL_HANDLE)
+            vkFreeDescriptorSets(dev, m_pbrDescriptorPool, 1, &set);
+    m_previewSets.clear();
     for (GpuMaterial& m : m_materials)
     {
         if (!m.valid) continue;
@@ -2023,8 +2074,9 @@ bool RenderSystem::UpdateMaterialFactors(int id, vc::math::Vec4 baseColor,
 bool RenderSystem::CreateLightsResources()
 {
     VkDevice dev = m_ctx->Device();
-    // UBO: ambient vec4 + 8 luzes * 48B + extra vec4 = 16 + 384 + 16 = 416B
-    if (!CreateBuffer(416, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+    // UBO: ambient vec4 + 8 luzes * 64B (bloco 7: +coneInner) + extra
+    // vec4 = 16 + 512 + 16 = 544B
+    if (!CreateBuffer(544, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                       &m_lightsUbo, &m_lightsUboMemory))
@@ -2061,7 +2113,7 @@ void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
     struct UboLayout
     {
         f32 ambient[4];
-        f32 lightData[kMaxShaderLights][12];
+        f32 lightData[kMaxShaderLights][16]; // bloco 7: 4x vec4
         f32 extra[4];
     } data{};
     data.ambient[0] = ambient.x;
@@ -2083,6 +2135,8 @@ void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
         l[6] = src.colorRange.z;  l[7] = src.colorRange.w;
         l[8] = src.dirCutoff.x;   l[9] = src.dirCutoff.y;
         l[10] = src.dirCutoff.z;  l[11] = src.dirCutoff.w;
+        l[12] = src.coneInner.x;  l[13] = src.coneInner.y;
+        l[14] = src.coneInner.z;  l[15] = src.coneInner.w;
     }
     void* mapped = nullptr;
     if (vkMapMemory(m_ctx->Device(), m_lightsUboMemory, 0, sizeof(UboLayout),

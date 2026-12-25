@@ -19,6 +19,7 @@ struct LightData {
     vec4 posDirType;   // xyz: pos (point/spot) ou dir (directional); w: tipo
     vec4 colorRange;   // rgb: cor*intensidade; a: alcance (point/spot)
     vec4 dirCutoff;    // xyz: direção (spot); w: cos(cutoff externo)
+    vec4 coneInner;    // w: cos(cutoff INTERNO do spot (inspector)
 };
 
 layout(set = 1, binding = 0) uniform Lights {
@@ -69,8 +70,10 @@ vec3 ShadeLight(vec3 N, vec3 V, vec3 base, float metallic, float roughness,
 
         if (L.posDirType.w == TYPE_SPOT)
         {
+            // bloco 7: o cone INTERNO vem do INSPECTOR (UBO coneInner.w) —
+            // antes era inventado no shader (cOuter+0.08 fixo)
             float cOuter = L.dirCutoff.w;
-            float cInner = min(cOuter + 0.08, 0.999);
+            float cInner = clamp(L.coneInner.w, cOuter + 0.001, 0.9995);
             float cd = dot(-lightDir, normalize(L.dirCutoff.xyz));
             cone = clamp((cd - cOuter) / max(cInner - cOuter, 1e-4), 0.0, 1.0);
             cone *= cone;
@@ -109,8 +112,18 @@ void main()
     vec3 N = normalize(fragNormal);
 
     // ---- material efetivo (textura * fator)
+    // bloco 7: as texturas de COR chegam em sRGB (amostradas como UNORM);
+    // a saída aplica gama no fim, logo o pipeline ESPERA linear — sem
+    // esta conversão o material era codificado DUAS VEZES ("lavado").
+    // Normal/metal-rough NÃO passam por aqui (são dados lineares).
     vec4 base = mat.baseColor;
-    if (flags >= HAS_BASE) { flags -= HAS_BASE; base = texture(texBaseColor, fragUV) * mat.baseColor; }
+    if (flags >= HAS_BASE)
+    {
+        flags -= HAS_BASE;
+        vec4 tex = texture(texBaseColor, fragUV);
+        tex.rgb = pow(tex.rgb, vec3(2.2)); // sRGB -> linear
+        base = tex * mat.baseColor;
+    }
 
     float metallic  = mat.params.x;
     float roughness = clamp(mat.params.y, 0.04, 1.0);
@@ -140,7 +153,12 @@ void main()
 
     vec3 emissive = mat.emissiveMR.xyz;
     if (flags >= HAS_EMIS)
-        emissive += texture(texEmissive, fragUV).rgb * mat.emissiveMR.xyz;
+    {
+        flags -= HAS_EMIS;
+        vec3 em = texture(texEmissive, fragUV).rgb;
+        em = pow(em, vec3(2.2)); // sRGB -> linear (igual ao baseColor)
+        emissive += em * mat.emissiveMR.xyz;
+    }
 
     // ---- iluminação dinâmica (UBO global set=1)
     // A4: V aponta da superfície para a CÂMARA (antes era
