@@ -600,11 +600,13 @@ VTEST(f1_b9_grelha_infinita)
             std::abs(g1.vertices[i].z - g2.vertices[i].z) > 1e-4f)
         { anyMoved = true; break; }
     VTEST_CHECK(anyMoved);
-    // vértices dentro do raio pedido
+    // vértices dentro do raio pedido RELATIVOS AO CENTRO snapped
+    // (a grelha SEGUE a câmara: c0=floor(3.5)=3, c1=floor(7.5)=7, half=30)
+    const f32 ecx = 3.0f, ecz = 7.0f, tol = 1.0f;
     for (const auto& v : g2.vertices)
     {
-        VTEST_CHECK(v.x >= -31.0f && v.x <= 31.0f);
-        VTEST_CHECK(v.z >= -31.0f && v.z <= 31.0f);
+        VTEST_CHECK(std::abs(v.x - ecx) <= 30.0f + tol);
+        VTEST_CHECK(std::abs(v.z - ecz) <= 30.0f + tol);
     }
     // fade: existe pelo menos uma linha com cor de fundo (borda) e uma
     // viva (centro)

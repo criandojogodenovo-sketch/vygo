@@ -40,6 +40,20 @@ bool DirExists(const std::string& p)
 #endif
 }
 
+/// B4: um FICHEIRO existe (não directório — o DirExists acima via S_ISDIR
+/// dizia sempre "não" para o project.vygo e a recusa de repetidos não
+/// disparava).
+bool FileExists(const std::string& p)
+{
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return false;
+#if defined(_WIN32)
+    return (st.st_mode & _S_IFREG) != 0;
+#else
+    return S_ISREG(st.st_mode);
+#endif
+}
+
 bool MakeDir(const std::string& p)
 {
     return VYGO_MKDIR(p.c_str()) == 0 || DirExists(p);
@@ -123,7 +137,7 @@ ProjectError ProjectManager::Create(const std::string& rootDir,
     // B4: recusar nomes/pastas repetidos — criar por cima de um projecto
     // existente destruía o manifesto/cena silenciosamente. (A app Android
     // valida ANTES pelo nome em todas as raízes; o núcleo é autoritativo.)
-    if (DirExists(rootDir + "/" + kManifestName))
+    if (FileExists(rootDir + "/" + kManifestName))
         return ProjectError::Fail("ja existe um projeto em '" + rootDir +
                                   "' (nome repetido)");
 
