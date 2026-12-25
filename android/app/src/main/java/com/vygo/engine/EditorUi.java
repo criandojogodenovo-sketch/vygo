@@ -116,10 +116,14 @@ public final class EditorUi {
         LinearLayout midRow = new LinearLayout(activity);
         midRow.setOrientation(LinearLayout.HORIZONTAL);
 
+        // P6: barra lateral com SCROLL real — os botões têm ALTURA FIXA
+        // (54dp) dentro do ScrollView; com peso (layout weight) eles
+        // encolhiam para caber e o ScrollView nunca scrollava.
         ScrollView leftScroll = new ScrollView(activity);
         leftScroll.setBackgroundColor(COL_PANEL);
         leftScroll.setFillViewport(true);
-        leftScroll.addView(buildLeftBar(), new ViewGroup.LayoutParams(
+        LinearLayout leftBar = buildLeftBar();
+        leftScroll.addView(leftBar, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         midRow.addView(leftScroll, new LinearLayout.LayoutParams(
@@ -190,24 +194,59 @@ public final class EditorUi {
             toast("Cena gravada");
         }), sized(dp(86), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        bar.addView(iconToggleButton("hier", b -> {
+        // P6: toggles de painel com ESTADO VISÍVEL (ativo = acento
+        // vermelho; era o "ícone cinzento" — ficava sempre apagado) e
+        // SÓ UM PAINEL GRANDE DE CADA VEZ (hierarquia XOR inspector:
+        // ambos abertos comiam 412dp dos 800dp do ecrã base).
+        ImageView hierBtn = iconToggleButton("hier", b -> {
             hierOpen = !hierOpen;
+            if (hierOpen) inspOpen = false; // P6: um painel grande
             applyPanelSizes();
             saveLayout();
-        }), sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(iconToggleButton("assets", b -> setBottomTab(1, true)),
-                sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(iconToggleButton("terminal", b -> setBottomTab(0, true)),
-                sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
-        bar.addView(iconToggleButton("inspector", b -> {
+        });
+        hierBtn.setId(View.generateViewId());
+        hierBtnId = hierBtn.getId();
+        bar.addView(hierBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView assetsBtn = iconToggleButton("assets", b -> setBottomTab(1, true));
+        assetsBtn.setId(View.generateViewId());
+        assetsBtnId = assetsBtn.getId();
+        bar.addView(assetsBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView termBtn = iconToggleButton("terminal", b -> setBottomTab(0, true));
+        termBtn.setId(View.generateViewId());
+        termBtnId = termBtn.getId();
+        bar.addView(termBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView inspBtn = iconToggleButton("inspector", b -> {
             inspOpen = !inspOpen;
+            if (inspOpen) hierOpen = false; // P6: um painel grande
             applyPanelSizes();
             saveLayout();
-        }), sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        });
+        inspBtn.setId(View.generateViewId());
+        inspBtnId = inspBtn.getId();
+        bar.addView(inspBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
     private TextView projectLabel;
+    private int hierBtnId, inspBtnId, assetsBtnId, termBtnId;
+
+    /** P6: estado dos toggles da topbar (ativo = acento + fundo). */
+    private void updateToggleStates() {
+        highlightIconButton(hierBtnId, hierOpen);
+        highlightIconButton(inspBtnId, inspOpen);
+        highlightIconButton(assetsBtnId, bottomTab == 1);
+        highlightIconButton(termBtnId, bottomTab == 0);
+    }
+
+    private void highlightIconButton(int viewId, boolean active) {
+        if (root == null) return;
+        View v = root.findViewById(viewId);
+        if (v instanceof ImageView)
+        {
+            ((ImageView) v).setColorFilter(active ? COL_ACCENT : COL_TEXT_DIM);
+            v.setBackgroundColor(active ? COL_PANEL_HI : Color.TRANSPARENT);
+        }
+    }
 
     private void showMainMenu(View anchor) {
         PopupMenu pm = new PopupMenu(activity, anchor);
@@ -580,7 +619,7 @@ public final class EditorUi {
     }
 
     private void resetLayout() {
-        hierOpen = true; inspOpen = true; bottomTab = -1; bottomSheetDp = 110;
+        hierOpen = true; inspOpen = false; bottomTab = -1; bottomSheetDp = 110;
         applyPanelSizes();
         saveLayout();
         toast("Disposição reposta");
@@ -622,6 +661,7 @@ public final class EditorUi {
         bar.setPadding(0, dp(2), 0, dp(2));
 
         // Escolher/Mover/Rodar/Escalar — ferramenta activa em vermelho
+        // P6: altura FIXA 54dp (sem peso) para o ScrollView poder scrollar
         String[] tools = {"select", "move", "rotate", "scale"};
         String[] toolNames = {"Escolher", "Mover", "Rodar", "Escalar"};
         for (int i = 0; i < tools.length; i++) {
@@ -631,7 +671,7 @@ public final class EditorUi {
             b.setId(View.generateViewId());
             toolButtonIds[i] = b.getId();
             bar.addView(b, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
         }
 
         // Global/Local
@@ -643,7 +683,7 @@ public final class EditorUi {
         spaceBtn.setId(View.generateViewId());
         spaceBtnId = spaceBtn.getId();
         bar.addView(spaceBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
 
         // Snap: toque alterna; toque LONGO abre os valores
         LinearLayout snapBtn = toolButton("snap", "Snap", v -> {
@@ -654,11 +694,16 @@ public final class EditorUi {
         snapBtn.setId(View.generateViewId());
         snapBtnId = snapBtn.getId();
         bar.addView(snapBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
         return bar;
     }
 
     private void applyPanelSizes() {
+        // P6: SÓ UM PAINEL GRANDE (hierarquia XOR inspector) — ambos
+        // abertos comiam 412dp dos 800dp do ecrã base e a viewport
+        // ficava numa tira. A regra aplica-se também ao layout
+        // persistido antigo (migração na leitura).
+        if (hierOpen && inspOpen) inspOpen = false;
         if (hierPanel != null) {
             hierPanel.getLayoutParams().width = hierOpen ? dp(180) : 0;
             hierPanel.requestLayout();
@@ -672,12 +717,14 @@ public final class EditorUi {
                     bottomTab >= 0 ? dp(bottomSheetDp) : 0;
             bottomSheet.requestLayout();
         }
+        updateToggleStates();
     }
 
     private void setBottomTab(int tab, boolean toggleIfSame) {
         if (bottomTab == tab && toggleIfSame) bottomTab = -1;
         else bottomTab = tab;
         applyPanelSizes();
+        updateToggleStates();
         saveLayout();
     }
 
@@ -1480,12 +1527,14 @@ public final class EditorUi {
         cp.setMargins(dp(10), dp(8), 0, 0);
         overlay.addView(countLabel, cp);
 
-        // FIX 6: Foco/Vista PEQUENOS no canto INFERIOR DIREITO (antes:
-        // caixa grande no topo a tapar o 3D). Pill compacto 32dp.
-        // A5: >= 48dp (alvo de toque) e "Foco" AVISA sem selecção.
-        LinearLayout btns = new LinearLayout(activity);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.addView(smallButton("Foco", () -> {
+        // FIX 6 + P6: Foco/Vista + Orbitar/Pan/Zoom COMPACTOS num canto —
+        // uma faixa VERTICAL de botões pequenos (40dp) no canto inferior
+        // direito; antes eram duas linhas de botões 48dp que ocupavam
+        // ~200dp de largura num ecrã 800x360 e tapavam a viewport.
+        LinearLayout camCol = new LinearLayout(activity);
+        camCol.setOrientation(LinearLayout.VERTICAL);
+        navBtnIds = new int[3];
+        camCol.addView(camSmallButton("Foco", () -> {
             boolean hasSelection = false;
             try {
                 hasSelection = new JSONObject(EditorJni.inspector())
@@ -1494,49 +1543,39 @@ public final class EditorUi {
             if (hasSelection) EditorJni.focus();
             else toast("Foco: nada seleccionado — toca num objecto primeiro");
         }));
-        btns.addView(smallButton("Vista", () -> EditorJni.resetView()));
-        // B5: Orbitar/Pan/Zoom para ARRASTO DE 1 DEDO (mesma semântica da
-        // toolbar ImGui no desktop — CamNav muda o arrasto primário)
-        LinearLayout nav = new LinearLayout(activity);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        navBtnIds = new int[3];
-        String[] labels = {"Orbitar", "Pan", "Zoom"};
+        camCol.addView(camSmallButton("Vista", () -> EditorJni.resetView()));
+        String[] labels = {"Orb", "Pan", "Zoom"};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
-            Button b = smallButton(labels[i], () -> EditorJni.setCameraNav(idx));
+            Button b = camSmallButton(labels[i], () -> EditorJni.setCameraNav(idx));
             b.setId(View.generateViewId());
             navBtnIds[i] = b.getId();
-            nav.addView(b);
+            camCol.addView(b);
         }
-        LinearLayout navWrap = new LinearLayout(activity);
-        navWrap.setOrientation(LinearLayout.VERTICAL);
-        navWrap.addView(btns);
-        navWrap.addView(nav);
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
-        bp.setMargins(0, 0, dp(10), dp(10));
-        // B5: o wrap (Foco/Vista + Orbitar/Pan/Zoom) entra no overlay
-        // TODO JUNTO — uma só âncora BOTTOM|END
-        overlay.addView(navWrap, bp);
+        bp.setMargins(0, 0, dp(6), dp(6));
+        overlay.addView(camCol, bp);
         return overlay;
     }
 
     private int[] navBtnIds = new int[0];
 
-    private Button smallButton(String label, Runnable r) {
+    /** P6: botão de câmara COMPACTO (40dp de altura, pill escuro) —
+     *  canto do ecrã, não domina a viewport. */
+    private Button camSmallButton(String label, Runnable r) {
         Button b = new Button(activity);
         b.setText(label);
         b.setTextColor(COL_TEXT);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         b.setAllCaps(false);
         b.setBackgroundColor(COL_PANEL);
         b.setSingleLine(true);
-        b.setPadding(dp(10), 0, dp(10), 0);
-        // A5: alvo de toque >= 48dp (antes 32dp — abaixo do mínimo)
-        b.setMinHeight(dp(48));
-        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(8), 0, dp(8), 0);
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
         b.setOnClickListener(v -> r.run());
         return b;
     }
@@ -1582,6 +1621,8 @@ public final class EditorUi {
                 int nav = st.optInt("nav", 0);
                 for (int i = 0; i < navBtnIds.length; i++)
                     highlightNav(navBtnIds[i], i == nav);
+                // P6: estado dos toggles de painel (ativo = acento)
+                updateToggleStates();
             }
 
             refreshHierarchy();
@@ -1654,15 +1695,23 @@ public final class EditorUi {
         } catch (Exception ignored) { }
     }
 
+    private String lastAssetsRaw = ""; // P6: diff da lista de assets
+
     private void refreshBottom() {
         if (bottomTab < 0) return;
         ViewGroup host = (ViewGroup) terminalList.getParent();
         if (bottomTab == 1) {
-            if (host != termScroller) return; // já é assets?
-            termScroller.removeAllViews();
-            termScroller.addView(assetsList, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (host != termScroller) { // mostrar assets
+                termScroller.removeAllViews();
+                termScroller.addView(assetsList, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                lastAssetsRaw = ""; // força rebuild ao montar
+            }
+            // P6: a lista de assets TEM de actualizar (o import SAF
+            // acrescenta ficheiros depois de a folha estar aberta —
+            // antes só se construía UMA vez e os novos assets nunca
+            // apareciam até reabrir a app).
             refreshAssets();
         } else {
             if (host != termScroller) { // mostrar terminal de novo
@@ -1718,6 +1767,15 @@ public final class EditorUi {
     }
 
     private void refreshAssets() {
+        // P6: diff — só reconstrói quando a lista do projecto MUDOU (o
+        // import SAF acrescenta entradas; sem isto a lista estava
+        // congelada ou reconstruía a cada 100ms roubando os toques).
+        String raw;
+        try { raw = EditorJni.getAssets(); }
+        catch (Exception e) { return; }
+        if (raw == null) return;
+        if (raw.equals(lastAssetsRaw)) return;
+        lastAssetsRaw = raw;
         assetsList.removeAllViews();
         // FIX 7: compacto — botão de importar + nota numa linha só
         LinearLayout head = new LinearLayout(activity);
@@ -1746,9 +1804,8 @@ public final class EditorUi {
 
         // B3: lista dos assets DO PROJECTO (núcleo): modelos, imagens e
         // áudio com metadata; imagem abre PRÉVIA, áudio REPRODUZ (núcleo)
+        // P6: raw já veio do diff em cima (uma chamada só por mudança)
         try {
-            String raw = EditorJni.getAssets();
-            if (raw == null) return;
             if (!raw.isEmpty())
                 for (String line : raw.split("\n")) {
                     String[] f = line.split("\\|");
