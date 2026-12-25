@@ -90,7 +90,14 @@ vc::math::Mat4 CameraController::ViewMatrix() const
 
 vc::math::Mat4 CameraController::ProjectionMatrix(f32 aspect) const
 {
-    return vc::math::Mat4::Perspective(vc::math::Radians(m_fovDeg), aspect, m_near, m_far);
+    // B9: near dinâmico — com far=10000, um near fixo de 0.1 gasta ~30
+    // bits de depth nos primeiros metros => z-fighting ao longe. ~1% da
+    // distância (clamp 0.05..2) mantém precisão perto E longe.
+    f32 nearZ = m_near;
+    if (m_nearAuto)
+        nearZ = std::min(2.0f, std::max(0.05f, m_distance * 0.01f));
+    return vc::math::Mat4::Perspective(vc::math::Radians(m_fovDeg), aspect,
+                                       nearZ, m_far);
 }
 
 } // namespace vygo::vo
