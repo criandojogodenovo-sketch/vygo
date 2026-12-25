@@ -532,7 +532,7 @@ std::vector<CrashReportEntry> CrashCapture::ListReports()
         if (!entry.is_regular_file(ec)) continue;
         CrashReportEntry e;
         e.name = name;
-        e.path = entry.path().string();
+        e.path = entry.path().generic_string(); // "/" em TODAS as plataformas
         // mtime em SEGUNDOS time_t (stat — a época do file_time_type do
         // std::filesystem não é portável entre plataformas)
         struct stat st{};

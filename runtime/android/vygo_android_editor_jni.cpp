@@ -74,6 +74,9 @@ void PostCommand(const UiCommand& c)
     g_pending.push_back(c);
 }
 
+/// (definido mais abaixo — usado pelos comandos de import do bloco 3)
+void ReportImportResult(bool ok, const std::string& message);
+
 bool TakeCommand(UiCommand* out)
 {
     std::lock_guard<std::mutex> lk(g_cmdMu);
@@ -495,7 +498,7 @@ void ProcessCommand(const UiCommand& c)
                 c.f[0] >= 3.0f ? vd::Severity::Error
                              : c.f[0] >= 2.0f ? vd::Severity::Warning
                                               : vd::Severity::Info,
-                VYGO_DIAG_CODE(vd::Module::UI, 9),
+                VYGO_DIAG_CODE(UI, 9),
                 std::string("[Java] ") + c.text);
         break;
 
