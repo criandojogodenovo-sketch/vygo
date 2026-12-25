@@ -9,6 +9,7 @@
 #include "VCore/Macros.hpp"
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -135,11 +136,25 @@ public:
     void Write(const Record& rec) override;
     const char* Name() const override { return "RingBufferSink"; }
 
-    [[nodiscard]] const std::vector<Record>& Records() const { return m_records; }
+    /// CÓPIA sob mutex: o bloco 10 fez o hub receber Report() de OUTRAS
+    /// threads (leitor do StdioCapture, callback da SDL) enquanto a UI
+    /// itera o ring — devolver referência era data race (SEGFAULT
+    /// intermitente no scene_script apanhado pelo ASan/MSVC). Range-for
+    /// sobre o retorno continua a funcionar em todos os sítios.
+    [[nodiscard]] std::vector<Record> Records() const
+    {
+        std::lock_guard<std::mutex> lk(m_mu);
+        return m_records;
+    }
     [[nodiscard]] usize Count(Severity minSeverity) const;
-    void Clear() { m_records.clear(); }
+    void Clear()
+    {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_records.clear();
+    }
 
 private:
+    mutable std::mutex  m_mu;      // Write/Records/Clear/Count
     std::vector<Record> m_records;
     usize               m_capacity;
 };
@@ -173,6 +188,9 @@ public:
 
 private:
     std::string                   m_name;
+    // Bloco 10: Report() chega da thread principal E de outras (leitor
+    // do StdioCapture, callback da SDL) — o despacho é serializado
+    mutable std::mutex            m_emitMu;
     std::vector<std::shared_ptr<IDiagSink>> m_sinks;
 };
 

@@ -20,6 +20,7 @@
 #include "VObjects/CameraController.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 #include "VRuntime/Runtime.hpp"
+#include "android/vygo_android_editor_jni.hpp"  // declara vandroid::ReportImportResult
 #include "VAssets/AssetManager.hpp"
 #include "VAssets/AudioPreview.hpp"
 
@@ -67,26 +68,17 @@ struct UiCommand
 std::mutex               g_cmdMu;
 std::deque<UiCommand>    g_pending;
 
+// P4: estado do resultado do import (ReportImportResult em baixo, na
+// namespace vandroid; o JNI importResult em baixo também lê daqui)
+std::mutex g_importMsgMu;
+bool       g_lastImportOk = true;
+char       g_lastImportMsg[256] = {};
+
 void PostCommand(const UiCommand& c)
 {
     std::lock_guard<std::mutex> lk(g_cmdMu);
     if (g_pending.size() > 128) g_pending.pop_front(); // pressão: drop antigo
     g_pending.push_back(c);
-}
-
-// P4: resultado do import — o Java pergunta no poll e mostra o
-// MOTIVO no ecrã (toast) quando falha. (Globais + função JUNTOS aqui
-// dentro da anonymous namespace: os comandos B3 usam-na acima — a
-// definição estava depois do fecho da namespace e o linker não a via.)
-std::mutex g_importMsgMu;
-bool       g_lastImportOk = true;
-char       g_lastImportMsg[256] = {};
-void ReportImportResult(bool ok, const std::string& message)
-{
-    std::lock_guard<std::mutex> lk(g_importMsgMu);
-    g_lastImportOk = ok;
-    std::snprintf(g_lastImportMsg, sizeof(g_lastImportMsg), "%s",
-                  message.c_str());
 }
 
 bool TakeCommand(UiCommand* out)
@@ -483,7 +475,7 @@ void ProcessCommand(const UiCommand& c)
         if (g_assets != nullptr)
         {
             const va::AssetResult r = g_assets->ImportAsset(c.text);
-            ReportImportResult(r.ok, r.ok ? "ok" : r.message);
+            vandroid::ReportImportResult(r.ok, r.ok ? "ok" : r.message);
         }
         break;
     }
@@ -492,8 +484,9 @@ void ProcessCommand(const UiCommand& c)
         if (g_assets != nullptr)
         {
             const std::string abs = g_assets->Resolve(c.text);
-            ReportImportResult(va::AudioPreview::Instance().Play(abs),
-                               va::AudioPreview::Instance().Name());
+            vandroid::ReportImportResult(
+                va::AudioPreview::Instance().Play(abs),
+                va::AudioPreview::Instance().Name());
         }
         break;
 
@@ -698,6 +691,17 @@ std::string TakePendingImport()
 void SetAssetsRebind(void (*fn)(const std::string& rootDir))
 {
     g_assetsRebind = fn;
+}
+
+// P4: resultado do import (definição — a declaração vem do header, na
+// namespace vandroid; os globais vivem na anonymous namespace do TOPO,
+// visíveis no ficheiro todo)
+void ReportImportResult(bool ok, const std::string& message)
+{
+    std::lock_guard<std::mutex> lk(g_importMsgMu);
+    g_lastImportOk = ok;
+    std::snprintf(g_lastImportMsg, sizeof(g_lastImportMsg), "%s",
+                  message.c_str());
 }
 
 /// B3: o editor regista o AssetManager (import de imagem/audio e

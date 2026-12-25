@@ -92,6 +92,7 @@ void ConsoleSink::Write(const Record& rec)
 
 void RingBufferSink::Write(const Record& rec)
 {
+    std::lock_guard<std::mutex> lk(m_mu); // várias threads (bloco 10)
     if (m_records.size() >= m_capacity)
         m_records.erase(m_records.begin()); // ring simples; capacidade pequena
     m_records.push_back(rec);
@@ -99,6 +100,7 @@ void RingBufferSink::Write(const Record& rec)
 
 usize RingBufferSink::Count(Severity minSeverity) const
 {
+    std::lock_guard<std::mutex> lk(m_mu);
     usize n = 0;
     for (const auto& r : m_records)
         if (static_cast<u8>(r.severity) >= static_cast<u8>(minSeverity)) ++n;
@@ -116,6 +118,9 @@ void Channel::AddSink(std::shared_ptr<IDiagSink> sink)
 
 void Channel::Emit(const Record& rec)
 {
+    // bloco 10: Report() chega da thread principal E de outras (leitor
+    // do StdioCapture, callback da SDL) — despacho serializado
+    std::lock_guard<std::mutex> lk(m_emitMu);
     for (auto& s : m_sinks) s->Write(rec);
 }
 
