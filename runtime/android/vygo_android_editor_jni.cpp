@@ -74,10 +74,13 @@ void PostCommand(const UiCommand& c)
     g_pending.push_back(c);
 }
 
-/// P4: resultado do import — o Java pergunta no poll e mostra o
-/// MOTIVO no ecrã (toast) quando falha. (Aqui dentro da anonymous
-/// namespace: os comandos B3 usam-na acima — a definição estava DEPOIS
-/// do fecho da namespace e o linker não a via.)
+// P4: resultado do import — o Java pergunta no poll e mostra o
+// MOTIVO no ecrã (toast) quando falha. (Globais + função JUNTOS aqui
+// dentro da anonymous namespace: os comandos B3 usam-na acima — a
+// definição estava depois do fecho da namespace e o linker não a via.)
+std::mutex g_importMsgMu;
+bool       g_lastImportOk = true;
+char       g_lastImportMsg[256] = {};
 void ReportImportResult(bool ok, const std::string& message)
 {
     std::lock_guard<std::mutex> lk(g_importMsgMu);
@@ -171,9 +174,6 @@ std::mutex g_switchMu;
 bool       g_lastProjectSwitchOk = true;
 char       g_lastProjectSwitchErr[128] = {};
 // P4: resultado do último import GLB (mensagem mostrada no ecrã)
-std::mutex g_importMsgMu;
-bool       g_lastImportOk = true;
-char       g_lastImportMsg[256] = {};
 // P2: rebind dos assets ao trocar de projecto (registado pelo editor)
 void (*g_assetsRebind)(const std::string& root) = nullptr;
 va::AssetManager* g_assets = nullptr; // B3: import/play de assets (thread SDL)
