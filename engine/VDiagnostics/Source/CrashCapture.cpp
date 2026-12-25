@@ -30,6 +30,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>   // _O_WRONLY/_O_CREAT/_O_TRUNC/_O_APPEND (MSVC)
 #include <process.h>
 #include <direct.h>
 #define VYGO_OPEN_WRITE(p) ::_open((p), _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IWRITE)

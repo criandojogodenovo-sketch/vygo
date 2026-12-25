@@ -23,5 +23,8 @@ public:
     /// Pára a thread e devolve os fds (encerramento ordenado).
     static void Shutdown();
     [[nodiscard]] static bool IsActive();
+    /// True enquanto se REPORTA uma linha capturada — o ConsoleSink não
+    /// escreve (imprimir para o pipe capturado realimentava o leitor).
+    [[nodiscard]] static bool SuppressingConsole();
 };
 } // namespace vygo::vd

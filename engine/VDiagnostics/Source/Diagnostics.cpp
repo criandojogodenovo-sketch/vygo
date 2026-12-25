@@ -1,6 +1,7 @@
 // VYGO Engine — VDiagnostics/Diagnostics.cpp
 
 #include "VDiagnostics/Diagnostics.hpp"
+#include "VDiagnostics/StdioCapture.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -58,6 +59,11 @@ std::string DiagCode::ToString() const
 
 void ConsoleSink::Write(const Record& rec)
 {
+    // bloco 10: durante o report de uma linha CAPTURADA não se escreve
+    // na consola — stdout/stderr estão no pipe de captura e o eco
+    // realimentava o leitor (loop infinito). O tee no StdioCapture já
+    // re-emite a linha original no destino real.
+    if (StdioCapture::SuppressingConsole()) return;
     FILE* out = (rec.severity >= Severity::Error) ? stderr : stdout;
     if (m_useColor)
     {

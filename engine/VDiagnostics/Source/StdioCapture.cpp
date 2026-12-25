@@ -26,6 +26,7 @@ namespace vygo::vd
 namespace
 {
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_suppress{false}; // report de linha capturada em curso
 std::thread g_thread;
 #if defined(_WIN32)
 int g_pipeFd[2] = {-1, -1};
@@ -39,11 +40,16 @@ DiagnosticsHub* g_hub = nullptr;
 void ReportLine(const char* line, bool isStderr)
 {
     if (g_hub == nullptr || line == nullptr || line[0] == '\0') return;
+    // suprimir o ConsoleSink durante o report: o stdout/stderr estão
+    // redireccionados para o pipe — imprimir a linha capturada aqui
+    // realimentava o leitor em LOOP INFINITO
+    g_suppress = true;
     // linhas do stderr sao ERRO (na maioria vem de falhas reais); stdout
     // vai como Info. Tag printf/stderr para o filtro do terminal.
     g_hub->Report(isStderr ? Severity::Error : Severity::Info,
                   VYGO_DIAG_CODE(Diagnostics, 60),
                   std::string(isStderr ? "[stderr] " : "[printf] ") + line);
+    g_suppress = false;
 }
 
 /// le o pipe ate fechar; tee para o destino real + hub
@@ -110,10 +116,16 @@ void StdioCapture::Initialize(DiagnosticsHub* hub)
 void StdioCapture::Shutdown()
 {
     if (!g_active.exchange(false)) return;
-    // fechar a extremidade de escrita faz o read() retornar 0 -> a thread sai
+    // 1) DEVOLVER os fds reais a 1/2 ANTES de fechar a escrita — sem isto
+    //    os fds 1/2 continuavam a apontar para o pipe e o read() da thread
+    //    nunca terminava (join bloqueava para sempre = hang da suite).
 #if defined(_WIN32)
+    ::_dup2(g_realOut, 1);
+    ::_dup2(g_realErr, 2);
     ::_close(g_pipeFd[1]);
 #else
+    ::dup2(g_realOut, 1);
+    ::dup2(g_realErr, 2);
     ::close(g_pipeFd[1]);
 #endif
     if (g_thread.joinable()) g_thread.join();
@@ -121,11 +133,11 @@ void StdioCapture::Shutdown()
     ::_close(g_pipeFd[0]);
 #else
     ::close(g_pipeFd[0]);
-    ::close(g_realOut);
-    ::close(g_realErr);
 #endif
 }
 
 bool StdioCapture::IsActive() { return g_active; }
+
+bool StdioCapture::SuppressingConsole() { return g_suppress; }
 
 } // namespace vygo::vd
