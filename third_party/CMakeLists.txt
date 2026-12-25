@@ -77,7 +77,10 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sdl3/CMakeLists.txt)
     set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
     set(SDL_VULKAN ON CACHE BOOL "" FORCE)
     set(SDL_RENDER OFF CACHE BOOL "" FORCE)
-    set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+    # Bloco 3: áudio LIGADO — a pré-audição (OGG/WAV) vive no NÚCLEO
+    # (AudioPreview, VAssets) e usa a SDL AudioStream nas 3 plataformas;
+    # as UIs (ImGui/Android Views) só chamam Play/Stop.
+    set(SDL_AUDIO ON CACHE BOOL "" FORCE)
     set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
     set(SDL_JOYSTICK OFF CACHE BOOL "" FORCE)
     set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)

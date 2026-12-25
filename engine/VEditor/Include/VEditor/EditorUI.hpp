@@ -10,10 +10,11 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vygo::vs { class SceneManager; }
 namespace vygo::vo { class VObject; class CameraController; }
-namespace vygo::va { class AssetManager; struct ImportedModel; }
+namespace vygo::va { class AssetManager; struct ImportedModel; struct AssetInfo; enum class AssetKind : u8; }
 namespace vygo::vr { class SceneRenderer; }
 namespace vygo::vd { class DiagnosticsHub; }
 
@@ -39,6 +40,15 @@ enum class EditorLayout : u8
 /// (Select/Move/... são ferramentas de EDIÇÃO; isto decide o que um
 /// arrasto primário faz na viewport vazia).
 enum class NavTool : u8 { Orbit, Pan, Zoom };
+
+/// Bloco 3: linha da lista de assets do projecto (cache do painel).
+struct AssetListEntry
+{
+    std::string path;
+    va::AssetKind kind{};
+    std::string meta;
+    bool cached = false;
+};
 
 /// Estado da UI (popups, inputs de texto, arrasto hierarquia).
 struct EditorUIState
@@ -211,6 +221,12 @@ private:
     float m_desktopHierW = 290.0f;   // desktop: larguras em px (200..520)
     float m_desktopInspW = 320.0f;
     bool  m_layoutDirty = false;     // dirty => gravar no fim do frame
+
+    // bloco 3: cache da lista de assets (varrimento de disco a cada
+    // ~1.5 s, não por frame) + pré-visualização ativa (chave do asset)
+    std::vector<AssetListEntry> m_assetList;
+    f64 m_assetListTime = -100.0;
+    std::string m_previewKey; // asset com a prévia aberta (imagem)
 
 
     /// P1.7: painel resizable (desktop) + sincronização da largura.

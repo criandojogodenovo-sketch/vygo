@@ -216,6 +216,363 @@ AssetResult AssetManager::ImportModel(const std::string& sourcePath)
     return AssetResult::Fine(AssetHandle{idx, idx + 1});
 }
 
+// ------------------------------------------------ bloco 3: imagem e áudio
+
+AssetResult AssetManager::ImportAsset(const std::string& sourcePath)
+{
+    const std::string rel = AssetPath::Normalize(sourcePath);
+    const std::string ext = AssetPath::Extension(rel);
+    const bool isImage = (ext == ".png" || ext == ".jpg" || ext == ".jpeg");
+    const bool isAudio = (ext == ".ogg" || ext == ".wav");
+    if (!isImage && !isAudio)
+        return AssetResult::Fail(
+            "extensão não suportada para asset (use .png/.jpg/.jpeg ou "
+            ".ogg/.wav; modelos usam .glb/.gltf): '" + ext + "'");
+
+    // fonte: já dentro de Assets/ fica lá (o SAF Android copia para o
+    // destino certo); fora, copiamos para a pasta do tipo
+    std::string srcRel = rel;
+    if (!AssetPath::IsUnder(rel, "Assets"))
+    {
+        const std::string dstDir = isImage ? "Assets/Textures"
+                                           : "Assets/Audio";
+        std::string name = AssetPath::FileName(rel);
+        std::string dst = AssetPath::Join(dstDir, name);
+        for (u32 n = 1; MtimeOf(Resolve(dst)) != 0; ++n)
+        {
+            dst = AssetPath::Join(
+                dstDir, AssetPath::Stem(name) + "-" + std::to_string(n) +
+                            AssetPath::Extension(name));
+            if (n > 256)
+                return AssetResult::Fail("demasiados ficheiros '" + name +
+                                         "' em " + dstDir);
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(
+            AssetPath::Parent(Resolve(dst)), ec);
+        std::filesystem::copy_file(
+            Resolve(rel), Resolve(dst),
+            std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec)
+            return AssetResult::Fail("cópia para " + dst + " falhou: " +
+                                     ec.message());
+        srcRel = dst;
+    }
+
+    // validação: o ficheiro tem de descodificar (metadata real)
+    const std::string abs = Resolve(srcRel);
+    if (MtimeOf(abs) == 0)
+        return AssetResult::Fail("ficheiro não existe: " + srcRel);
+    std::string src;
+    if (!ReadBinary(abs, &src))
+        return AssetResult::Fail("ilegível: " + srcRel);
+
+    std::string meta;
+    if (isImage)
+    {
+        u32 w = 0, h = 0;
+        std::string err;
+        if (!ImageInfo(reinterpret_cast<const u8*>(src.data()), src.size(),
+                       &w, &h, &err))
+            return AssetResult::Fail(err + " (" + srcRel + ")");
+        meta = std::to_string(w) + "x" + std::to_string(h);
+    }
+    else
+    {
+        u32 rate = 0, ch = 0;
+        f64 secs = 0.0;
+        std::string err;
+        if (!AudioInfo(reinterpret_cast<const u8*>(src.data()), src.size(),
+                       &rate, &ch, &secs, &err))
+            return AssetResult::Fail(err + " (" + srcRel + ")");
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%u Hz · %uch · %.1f s", rate, ch,
+                      secs);
+        meta = buf;
+    }
+
+    // registro (cache por caminho)
+    const AssetKind kind = isImage ? AssetKind::Texture : AssetKind::Audio;
+    auto it = m_byPath.find(srcRel);
+    u32 idx = (it != m_byPath.end())
+        ? it->second - 1
+        : (AllocEntry(srcRel), static_cast<u32>(m_entries.size() - 1));
+    AssetEntry& e = m_entries[idx];
+    e.kind = kind;
+    e.state = AssetState::Ready;
+    e.model = nullptr; // não é modelo
+    e.error.clear();
+    e.sourcePath = srcRel;
+    e.v3dPath.clear();
+    e.sourceMtime = MtimeOf(abs);
+    e.meta = meta;
+
+    if (m_diag)
+        m_diag->Report(Severity::Info, VYGO_DIAG_CODE(Assets, 5),
+                       isImage ? "imagem importada" : "áudio importado", {},
+                       srcRel + " — " + meta);
+    return AssetResult::Fine(AssetHandle{idx, idx + 1});
+}
+
+std::vector<AssetInfo> AssetManager::ProjectAssets() const
+{
+    std::vector<AssetInfo> out;
+    if (m_root.empty()) return out;
+
+    auto kindOf = [](const std::string& ext) -> AssetKind
+    {
+        if (ext == ".glb" || ext == ".gltf" || ext == ".v3d")
+            return AssetKind::Model;
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
+            return AssetKind::Texture;
+        if (ext == ".ogg" || ext == ".wav")
+            return AssetKind::Audio;
+        return AssetKind::Count; // ignorar
+    };
+
+    // 1) cache RAM (estado desta sessão + metadata já conhecida)
+    std::unordered_map<std::string, const AssetEntry*> cached;
+    for (const AssetEntry& e : m_entries)
+        cached[e.path] = &e;
+
+    // 2) varrimento do disco (Assets/) — o que sobrevive a reabrir
+    std::error_code ec;
+    const std::filesystem::path root(m_root + "/Assets");
+    if (!std::filesystem::is_directory(root, ec)) return out;
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             root, ec);
+         it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+    {
+        if (ec) break;
+        if (!it->is_regular_file(ec)) continue;
+        const std::string abs = it->path().string();
+        const AssetKind k = kindOf(AssetPath::Extension(abs));
+        if (k == AssetKind::Count) continue;
+        AssetInfo info;
+        info.kind = k;
+        info.path = AssetPath::Normalize(
+            std::filesystem::relative(abs, m_root).string());
+        if (auto cit = cached.find(info.path); cit != cached.end())
+        {
+            info.cached = true;
+            info.meta = cit->second->meta;
+        }
+        else if (k != AssetKind::Model)
+        {
+            // imagem/áudio ainda não importados: metadata barata ao vivo
+            std::string src;
+            if (ReadBinary(abs, &src))
+            {
+                if (k == AssetKind::Texture)
+                {
+                    u32 w = 0, h = 0;
+                    if (ImageInfo(reinterpret_cast<const u8*>(src.data()),
+                                  src.size(), &w, &h, nullptr))
+                        info.meta = std::to_string(w) + "x" + std::to_string(h);
+                }
+                else
+                {
+                    u32 rate = 0, ch = 0;
+                    f64 secs = 0.0;
+                    if (AudioInfo(reinterpret_cast<const u8*>(src.data()),
+                                  src.size(), &rate, &ch, &secs, nullptr))
+                    {
+                        char b[96];
+                        std::snprintf(b, sizeof(b), "%u Hz · %uch · %.1f s",
+                                      rate, ch, secs);
+                        info.meta = b;
+                    }
+                }
+            }
+        }
+        out.push_back(std::move(info));
+    }
+    // ordem estável: Model, Texture, Audio; dentro do tipo, alfabético
+    const auto rank = [](AssetKind k)
+    { return k == AssetKind::Model ? 0 : k == AssetKind::Texture ? 1 : 2; };
+    std::sort(out.begin(), out.end(), [&rank](const AssetInfo& a,
+                                              const AssetInfo& b)
+    {
+        if (rank(a.kind) != rank(b.kind)) return rank(a.kind) < rank(b.kind);
+        return a.path < b.path;
+    });
+    return out;
+}
+
+bool AssetManager::ImageInfo(const u8* data, usize size, u32* w, u32* h,
+                             std::string* outError)
+{
+    int iw = 0, ih = 0, comp = 0;
+    if (stbi_info_from_memory(data, static_cast<int>(size), &iw, &ih,
+                               &comp) == 0)
+    {
+        if (outError)
+            *outError = "imagem ilegível (não é PNG/JPG válido)";
+        return false;
+    }
+    if (w) *w = static_cast<u32>(iw);
+    if (h) *h = static_cast<u32>(ih);
+    return true;
+}
+
+namespace
+{
+u32 RdU32(const u8* p)
+{
+    return static_cast<u32>(p[0]) | (static_cast<u32>(p[1]) << 8) |
+           (static_cast<u32>(p[2]) << 16) | (static_cast<u32>(p[3]) << 24);
+}
+u64 RdU64(const u8* p)
+{
+    return static_cast<u64>(RdU32(p)) | (static_cast<u64>(RdU32(p + 4)) << 32);
+}
+
+/// WAV: chunks RIFF/fmt /data (PCM 8/16/32-int e 32/64-float).
+bool ParseWavInfo(const u8* d, usize n, u32* rate, u32* ch, f64* secs,
+                  std::string* err)
+{
+    if (n < 12 || std::memcmp(d, "RIFF", 4) != 0 ||
+        std::memcmp(d + 8, "WAVE", 4) != 0)
+    {
+        if (err) *err = "WAV inválido (sem RIFF/WAVE)";
+        return false;
+    }
+    bool haveFmt = false;
+    u32 fmtTag = 0, channels = 0, sampleRate = 0, bits = 0;
+    u64 dataBytes = 0;
+    usize off = 12;
+    while (off + 8 <= n)
+    {
+        const u32 csize = RdU32(d + off + 4);
+        const char* id = reinterpret_cast<const char*>(d + off);
+        const usize body = off + 8;
+        const usize avail = (body + csize <= n) ? csize : (n - body);
+        if (std::memcmp(id, "fmt ", 4) == 0 && avail >= 16)
+        {
+            fmtTag = static_cast<u32>(d[body]) |
+                     (static_cast<u32>(d[body + 1]) << 8);
+            channels = static_cast<u32>(d[body + 2]) |
+                       (static_cast<u32>(d[body + 3]) << 8);
+            sampleRate = RdU32(d + body + 4);
+            bits = static_cast<u32>(d[body + 14]) |
+                   (static_cast<u32>(d[body + 15]) << 8);
+            haveFmt = true;
+        }
+        else if (std::memcmp(id, "data", 4) == 0)
+        {
+            dataBytes = avail;
+        }
+        if (csize == 0 || csize > n) break; // chunk maluco
+        off = body + csize + (csize & 1);   // chunks alinhados a 2
+    }
+    if (!haveFmt || channels == 0 || sampleRate == 0)
+    {
+        if (err) *err = "WAV sem chunk fmt válido";
+        return false;
+    }
+    if (fmtTag != 1 && fmtTag != 3) // 1=PCM, 3=IEEE float
+    {
+        if (err)
+            *err = "WAV comprimido (formato " + std::to_string(fmtTag) +
+                   ") — só PCM/float";
+        return false;
+    }
+    if (rate) *rate = sampleRate;
+    if (ch) *ch = channels;
+    if (secs)
+    {
+        const u32 bytesPerFrame = channels * (bits / 8);
+        *secs = (bytesPerFrame > 0)
+            ? static_cast<f64>(dataBytes) /
+                  (static_cast<f64>(sampleRate) * bytesPerFrame)
+            : 0.0;
+    }
+    return true;
+}
+
+/// OGG Vorbis: varre páginas "OggS" — cabeçalho vorbis (taxa/canais) na
+/// 1.ª página de áudio e duração = granulepos da ÚLTIMA página com
+/// valor definido. (Parser puro; a descodificação é do AudioPreview.)
+bool ParseOggInfo(const u8* d, usize n, u32* rate, u32* ch, f64* secs,
+                  std::string* err)
+{
+    usize off = 0;
+    u32 sampleRate = 0, channels = 0;
+    i64 lastGranule = -1;
+    int pages = 0;
+    while (off + 27 <= n)
+    {
+        if (std::memcmp(d + off, "OggS", 4) != 0)
+        {
+            if (err) *err = "OGG inválido (sem captura de página OggS)";
+            return false;
+        }
+        const u8 segCount = d[off + 26];
+        if (off + 27 + segCount > n)
+        {
+            if (err) *err = "OGG truncado (tabela de segmentos)";
+            return false;
+        }
+        usize bodyLen = 0;
+        for (u8 s = 0; s < segCount; ++s) bodyLen += d[off + 27 + s];
+        const usize body = off + 27 + segCount;
+        if (body + bodyLen > n)
+        {
+            if (err) *err = "OGG truncado (corpo da página)";
+            return false;
+        }
+        const i64 granule =
+            static_cast<i64>(RdU64(d + off + 6));
+        if (granule >= 0) lastGranule = granule;
+
+        // 1.ª página de áudio: corpo começa com 0x01 "vorbis" (ID header)
+        if (sampleRate == 0 && bodyLen >= 16 &&
+            d[body] == 0x01 && std::memcmp(d + body + 1, "vorbis", 6) == 0)
+        {
+            const u32 v = RdU32(d + body + 7);
+            if (v != 0)
+            {
+                if (err) *err = "OGG Vorbis com versão desconhecida";
+                return false;
+            }
+            channels = d[body + 11];
+            sampleRate = RdU32(d + body + 12);
+        }
+        ++pages;
+        off = body + bodyLen;
+    }
+    if (sampleRate == 0)
+    {
+        if (err) *err = "não é um OGG Vorbis (sem cabeçalho vorbis)";
+        return false;
+    }
+    if (rate) *rate = sampleRate;
+    if (ch) *ch = channels;
+    if (secs)
+        *secs = (lastGranule > 0)
+            ? static_cast<f64>(lastGranule) / static_cast<f64>(sampleRate)
+            : 0.0;
+    (void)pages;
+    return true;
+}
+} // namespace
+
+bool AssetManager::AudioInfo(const u8* data, usize size, u32* rate,
+                             u32* channels, f64* seconds, std::string* outError)
+{
+    if (size < 4)
+    {
+        if (outError) *outError = "ficheiro de áudio vazio";
+        return false;
+    }
+    if (std::memcmp(data, "RIFF", 4) == 0)
+        return ParseWavInfo(data, size, rate, channels, seconds, outError);
+    if (std::memcmp(data, "OggS", 4) == 0)
+        return ParseOggInfo(data, size, rate, channels, seconds, outError);
+    if (outError) *outError = "formato de áudio não suportado (WAV/OGG)";
+    return false;
+}
+
 std::vector<std::string> AssetManager::ExtractEmbeddedImages(
     const std::string& sourcePath, const std::string& targetDir)
 {

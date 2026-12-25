@@ -204,9 +204,24 @@ void OverlayImGui(void*, VkCommandBuffer cmd)
 }
 
 /// Callback do painel Assets: importa (ou reimporta) o caminho pedido.
+/// Bloco 3: a rota é por extensão — modelos (.glb/.gltf) pelo pipeline
+/// V3D, imagens/áudio pelo ImportAsset (mesma via do SAF Android).
 bool EditorImportCallback(void*, const std::string& path)
 {
-    va::AssetResult r = g_app.assets.ImportModel(path);
+    const std::string ext = path.size() > 4
+        ? path.substr(path.find_last_of('.') ) : path;
+    const bool isModel = ext == ".glb" || ext == ".gltf";
+    const bool isImgAud = ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
+                          ext == ".ogg" || ext == ".wav";
+    if (isImgAud)
+    {
+        va::AssetResult r = g_app.assets.ImportAsset(path);
+        if (!r.ok)
+            std::fprintf(stderr, "import %s: %s\n", path.c_str(),
+                          r.message.c_str());
+        return r.ok;
+    }
+    va::AssetResult r = g_app.assets.ImportModel(isModel ? path : "");
     if (!r.ok)
         std::fprintf(stderr, "import %s: %s\n", path.c_str(),
                      r.message.c_str());
@@ -980,6 +995,7 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         // P2 (SAF): troca de projecto — a bridge religa os assets à
         // nova raiz (o SwitchProject corre na bridge, o AssetManager
         // vive aqui). BindProject usa caminhos relativos à raiz nova.
+        vandroid::SetAssetsManager(&g_app.assets);
         vandroid::SetAssetsRebind([](const std::string& rootDir)
         {
             g_app.assets.BindProject(rootDir, nullptr);

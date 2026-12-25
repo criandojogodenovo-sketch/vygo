@@ -12,6 +12,7 @@ set(VYGO_ENGINE_SOURCES
     # VDiagnostics
     VDiagnostics/Source/Diagnostics.cpp
     VDiagnostics/Source/CrashCapture.cpp
+    VDiagnostics/Source/StdioCapture.cpp
     # VPlatform
     VPlatform/Source/Platform.cpp
     VPlatform/Source/PlatformSDL3.cpp
@@ -38,6 +39,7 @@ set(VYGO_ENGINE_SOURCES
     VAssets/Source/AssetManager.cpp
     VAssets/Source/V3dFormat.cpp
     VAssets/Source/AsyncLoader.cpp
+    VAssets/Source/AudioPreview.cpp
     # VRenderer M4: pool de texturas
     VRenderer/Source/TexturePool.cpp
     # VEditor (Marco 3) — core independente de UI
