@@ -850,8 +850,41 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
         // em qualquer saída antecipada a fence mantém-se sinalizada e o
         // próximo frame passa direto.
         bool recreate = false;
-        if (!m_swapchain.AcquireNext(f.imageAvailable, &imageIndex, &recreate))
+        bool surfaceLost = false;
+        if (!m_swapchain.AcquireNext(f.imageAvailable, &imageIndex,
+                                     &recreate, &surfaceLost))
         {
+            if (surfaceLost)
+            {
+                // P5 (SURFACE_LOST / "superficie sem formatos"): a
+                // VkSurfaceKHR MORREU (Android recria o ANativeWindow).
+                // Recriar SÓ a swapchain chamava vkGetPhysicalDevice-
+                // SurfaceFormatsKHR na superfície morta => 0 formatos =>
+                // "superficie sem formatos" => swapchain destruída para
+                // sempre (ecrã preto). AGORA: recriar a SUPERFÍCIE pela
+                // plataforma UMA VEZ (cria nova ANTES de destruir a
+                // antiga); se a janela ainda não estiver pronta
+                // (CreateVulkanSurface falha), SALTA o frame e tenta de
+                // novo no próximo — nunca em loop apertado, nunca
+                // destrói a swapchain sobre a superfície morta.
+                if (m_surface != nullptr &&
+                    !RecreateSurface(m_width, m_height))
+                {
+                    // janela ainda sem superfície válida: esperar pelo
+                    // próximo restauro (EXPOSED/RESTORED do SO)
+                    if (g_rsHub)
+                        g_rsHub->Report(
+                            vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Renderer, 41),
+                            "SURFACE_LOST: à espera de superfície válida "
+                            "(frame saltado; nova tentativa no próximo "
+                            "restauro)");
+                    return FrameResult::Skip;
+                }
+                // superfície recriada com sucesso: o próximo acquire
+                // segue sobre a nova swapchain
+                return FrameResult::NeedRecreate;
+            }
             if (recreate)
             {
                 std::string err;

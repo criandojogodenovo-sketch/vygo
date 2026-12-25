@@ -563,6 +563,81 @@ VTEST(f1_b1_recreate_ordem_superficie_primeiro)
     VTEST_CHECK(acquirePos < resetPos);
 }
 
+VTEST(p5_surface_lost_recria_uma_vez_espera_valida)
+{
+    // P5 (SURFACE_LOST / "superficie sem formatos"): gate de regressão
+    // textual (o caminho Vulkan real exige dispositivo — telemóvel ou
+    // lavapipe E2E):
+    //   1) o AcquireNext reporta SURFACE_LOST em parâmetro PRÓPRIO (não
+    //      fica confundido com o recreate comum);
+    //   2) o RenderFrame NÃO chama Swapchain::Recreate sobre a superfície
+    //      morta (era a origem de "superficie sem formatos": 0 formatos
+    //      => swapchain destruída para sempre);
+    //   3) chama RecreateSurface UMA vez (superfície pela plataforma) e,
+    //      se falhar, SALTA o frame (espera pelo próximo restauro).
+    const std::string srcPath = std::string(VYGO_TEST_SRC_DIR) +
+                                "/RenderSystem.cpp";
+    std::FILE* f = std::fopen(srcPath.c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string src;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+    std::fclose(f);
+
+    // corpo do RenderFrame (do nome até ao fim do acquire-fail block)
+    const usize framePos = src.find("RenderSystem::RenderFrame");
+    VTEST_CHECK(framePos != std::string::npos);
+    const std::string rf = src.substr(framePos, 4200);
+
+    // 1) surfaceLost é lido do AcquireNext e tratado ANTES do recreate
+    const usize lostPos = rf.find("surfaceLost");
+    const usize recPos = rf.find("if (recreate)");
+    VTEST_CHECK(lostPos != std::string::npos);
+    VTEST_CHECK(recPos != std::string::npos);
+    VTEST_CHECK(lostPos < recPos);
+
+    // 2) dentro do ramo surfaceLost: RecreateSurface UMA vez; falha =>
+    //    Skip (espera), nunca Swapchain::Recreate sobre a morta
+    const usize branch = rf.find("if (surfaceLost)");
+    VTEST_CHECK(branch != std::string::npos);
+    const std::string body = rf.substr(branch, recPos - branch);
+    VTEST_CHECK(body.find("RecreateSurface") != std::string::npos);
+    VTEST_CHECK(body.find("FrameResult::Skip") != std::string::npos);
+    // o ramo NÃO contém a recriação comum da swapchain (que usava a
+    // superfície morta)
+    VTEST_CHECK(body.find("m_swapchain.Recreate") == std::string::npos);
+
+    // 3) AcquireNext (Swapchain.cpp): SURFACE_LOST => outSurfaceLost,
+    //    NÃO outRecreate (não basta recriar a swapchain)
+    const std::string swPath = std::string(VYGO_TEST_SRC_DIR) +
+                               "/Swapchain.cpp";
+    std::FILE* fs = std::fopen(swPath.c_str(), "r");
+    VTEST_CHECK(fs != nullptr);
+    if (fs != nullptr)
+    {
+        std::string sw;
+        while ((n = std::fread(buf, 1, sizeof(buf), fs)) > 0) sw.append(buf, n);
+        std::fclose(fs);
+        const usize sl = sw.find("VK_ERROR_SURFACE_LOST_KHR");
+        VTEST_CHECK(sl != std::string::npos);
+        // o bloco SURFACE_LOST liga o flag próprio e DESLIGA o recreate
+        const std::string block = sw.substr(sl, 1400);
+        VTEST_CHECK(block.find("*outSurfaceLost = true") != std::string::npos);
+        VTEST_CHECK(block.find("*outRecreate = false") != std::string::npos);
+    }
+
+    // unitário: AcquireNext com swapchain destruída devolve false SEM
+    // recreate e SEM surfaceLost (estado Bloco 1: skip simples)
+    vr::Swapchain sw2;
+    u32 idx2 = 777;
+    bool rec2 = true, lost2 = true;
+    VTEST_CHECK(!sw2.AcquireNext(VK_NULL_HANDLE, &idx2, &rec2, &lost2));
+    VTEST_CHECK(!rec2);
+    VTEST_CHECK(!lost2);
+}
+
 // ============================================== B4: nomes repetidos
 
 VTEST(f1_b4_projecto_repetido_recusado)
