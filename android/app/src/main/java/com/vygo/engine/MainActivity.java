@@ -46,6 +46,19 @@ public class MainActivity extends SDLActivity {
         // regressos de background fazem reset ao modo).
         applyImmersiveFullscreen();
 
+        // ---- bloco 8: captura de crash ---------------------------------
+        // (a) excepções Java não tratadas -> ficheiro na mesma pasta que
+        //     o nativo usa (Crashes/), delegando depois no handler do
+        //     sistema (a app morre como crash, não como saída limpa);
+        installJavaCrashHandler();
+        // (b) aviso no arranque seguinte a um fecho inesperado
+        //     (ApplicationExitInfo no Android 11+; ficheiros nas versões
+        //     anteriores). Marca o INÍCIO desta sessão (relógio de parede
+        //     — o ApplicationExitInfo usa wall clock).
+        getSharedPreferences("vygo", MODE_PRIVATE).edit()
+                .putLong("lastLaunchStartMs", java.lang.System.currentTimeMillis())
+                .apply();
+
         // ETAPA 2: UI nativa por cima da surface do SDL (a view raiz
         // da SDLActivity é o mLayout com o SDLSurface; adicionamos a
         // UI do editor POR CIMA, sem a substituir)
@@ -405,6 +418,138 @@ public class MainActivity extends SDLActivity {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         applyImmersiveFullscreen(); // FIX 2: reaplicar (reset ao voltar)
         startUiPoll();
+        // bloco 8: avisar de um fecho inesperado na sessão anterior (uma
+        // vez por processo; depois do nativo estar vivo para detalhes)
+        if (!crashWarningShown) {
+            crashWarningShown = true;
+            warnIfLastExitWasCrash();
+        }
+    }
+
+    // ============================================== bloco 8: crash capture
+
+    /** Pasta PRIVADA da app usada pelo núcleo (nativeGetAppFilesRoot) —
+     *  os relatórios (nativos e Java) vivem em <dir>/Crashes. */
+    public java.io.File crashesDir() {
+        try {
+            java.io.File dir = new java.io.File(nativeGetAppFilesRoot(), "Crashes");
+            if (!dir.exists()) dir.mkdirs();
+            return dir;
+        } catch (Exception e) {
+            return new java.io.File(getFilesDir(), "Crashes");
+        }
+    }
+
+    /** Excepções Java não tratadas -> ficheiro crash_java_*.txt na mesma
+     *  pasta dos crashes nativos. Depois delega no handler anterior (a
+     *  morte continua a ser um crash para o sistema). */
+    private void installJavaCrashHandler() {
+        final Thread.UncaughtExceptionHandler prior =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                java.io.File dir = crashesDir();
+                String stamp = new java.text.SimpleDateFormat(
+                        "yyyyMMdd_HHmmss", java.util.Locale.US)
+                        .format(new java.util.Date());
+                java.io.File f = new java.io.File(dir, "crash_java_" + stamp + ".txt");
+                try (java.io.PrintWriter w = new java.io.PrintWriter(
+                        new java.io.OutputStreamWriter(
+                                new java.io.FileOutputStream(f), "UTF-8"))) {
+                    w.println("VYGO CRASH REPORT (Java)");
+                    w.println("Data: " + new java.text.SimpleDateFormat(
+                            "yyyy-MM-dd HH:mm:ss 'UTC'", java.util.Locale.US)
+                            .format(new java.util.Date()));
+                    w.println("Thread: " + thread.getName());
+                    w.println("Causa: excepcao Java nao tratada");
+                    w.println("Mensagem: " + throwable);
+                    w.println("Stack:");
+                    throwable.printStackTrace(w);
+                }
+                android.util.Log.e("VYGO", "crash Java gravado: " + f, throwable);
+            } catch (Throwable ignored) {
+                // best effort: nunca impedir o handler do sistema
+            }
+            if (prior != null) prior.uncaughtException(thread, throwable);
+        });
+    }
+
+    /**
+     * Bloco 8: "após um fecho inesperado, avisar no arranque seguinte".
+     * Android 11+ usa ApplicationExitInfo (razão REAL do sistema);
+     * antes disso, compara a data do crash mais recente com o arranque
+     * anterior. O aviso abre directo o ecrã de capturas (Definições).
+     */
+    private boolean crashWarningShown = false; // aviso de fecho: 1x/processo
+
+    private void warnIfLastExitWasCrash() {
+        runOnUiThread(() -> {
+            String reason = null;
+            final long lastLaunch = getSharedPreferences("vygo", MODE_PRIVATE)
+                    .getLong("lastLaunchStartMs", 0L);
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    android.app.ActivityManager am = (android.app.ActivityManager)
+                            getSystemService(ACTIVITY_SERVICE);
+                    java.util.List<android.app.ApplicationExitInfo> exits =
+                            (am == null) ? null
+                                    : am.getHistoricalProcessExitReasons(
+                                            getPackageName(), 0, 1);
+                    if (exits != null && !exits.isEmpty()) {
+                        android.app.ApplicationExitInfo info = exits.get(0);
+                        // só interessa se aconteceu DEPOIS do arranque anterior
+                        if (info.getTimestamp() >= lastLaunch) {
+                            // NOTA: não existem constantes separadas para
+                            // crash Java/outro — as excepções Java ficam
+                            // registadas pelos ficheiros crash_java_*.txt
+                            // (fallback abaixo, em TODAS as versões).
+                            switch (info.getReason()) {
+                                case android.app.ApplicationExitInfo.REASON_ANR:
+                                    reason = "a app deixou de responder (ANR)"; break;
+                                case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE:
+                                    reason = "crash nativo (sinal)"; break;
+                                case android.app.ApplicationExitInfo.REASON_SIGNALED:
+                                    reason = "morto por sinal"; break;
+                                default:
+                                    // descrição do sistema pode mencionar crash
+                                    if (info.getDescription() != null &&
+                                            info.getDescription().toString()
+                                                    .toLowerCase().contains("crash"))
+                                        reason = "crash";
+                                    break;
+                            }
+                        }
+                    }
+                }
+                if (reason == null) {
+                    // fallback (API < 30 ou saída normal): ficheiro de crash
+                    // mais recente depois do arranque anterior
+                    java.io.File[] crashes = crashesDir().listFiles(
+                            f -> f != null && f.isFile() &&
+                                 f.getName().startsWith("crash_"));
+                    if (crashes != null)
+                        for (java.io.File f : crashes)
+                            if (f.lastModified() >= lastLaunch) {
+                                reason = "fecho inesperado (ver captura)";
+                                break;
+                            }
+                }
+            } catch (Exception e) {
+                android.util.Log.w("VYGO", "exitInfo: " + e);
+            }
+            if (reason == null) return;
+
+            final String why = reason;
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Fecho inesperado")
+                    .setMessage("A app fechou inesperadamente na última "
+                            + "sessão.\nCausa: " + why + ".\n\nAs capturas "
+                            + "estão em Definições > Capturas de crash.")
+                    .setPositiveButton("Ver capturas", (d, w) ->
+                            editorUi.showCrashCaptures())
+                    .setNegativeButton("OK", null)
+                    .show();
+        });
     }
 
     /**
@@ -891,6 +1036,10 @@ public class MainActivity extends SDLActivity {
 
     /** M9/A6: raiz que o nativo usa (AndroidFilesDir()+"/MeuProjeto"). */
     protected native String nativeGetFilesRoot();
+
+    /** Bloco 8: pasta PRIVADA da app (AndroidFilesDir() puro, sem
+     *  projecto) — base dos crash reports nativos e Java. */
+    protected native String nativeGetAppFilesRoot();
 
     /** ETAPA 2: autosave síncrono (onPause) — implementado na bridge
      *  da UI nativa (vygo_android_editor_jni.cpp). */

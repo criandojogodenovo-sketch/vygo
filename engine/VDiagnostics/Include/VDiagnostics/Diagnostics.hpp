@@ -156,6 +156,15 @@ public:
 
     void AddSink(std::shared_ptr<IDiagSink> sink);
     usize SinkCount() const { return m_sinks.size(); }
+    /// True se já existe um sink com este Name() (dedupe — CrashCapture
+    /// regista os seus sinks por nome, nunca por ponteiro: o ponteiro de
+    /// um hub destruído pode ser reciclado por um hub novo).
+    [[nodiscard]] bool HasSink(const std::string& name) const
+    {
+        for (const auto& s : m_sinks)
+            if (s != nullptr && s->Name() == name) return true;
+        return false;
+    }
 
     /// Emite um registo imediatamente (comporta-se síncrono no marco 1).
     void Emit(const Record& rec);

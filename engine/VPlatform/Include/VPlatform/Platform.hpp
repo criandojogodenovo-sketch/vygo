@@ -209,4 +209,13 @@ std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc,
 /// Fábrica explícita do backend headless (testes/CI).
 std::unique_ptr<IPlatform> CreateHeadlessPlatform();
 
+/// Bloco 8 (crash): pasta PRIVADA de ficheiros da APP (nunca dentro do
+/// projecto — os crash reports/incidentes têm de sobreviver a trocas de
+/// projecto). ÚNICA camada de plataforma para estes caminhos:
+///  - Android: getExternalFilesDir(null) com fallback getFilesDir()
+///    (AndroidFilesDir());
+///  - Windows/Linux: $USERPROFILE|$HOME/.vygo (criada se inexistente),
+///    fallback o directório corrente.
+[[nodiscard]] std::string AppFilesDir();
+
 } // namespace vygo::vp

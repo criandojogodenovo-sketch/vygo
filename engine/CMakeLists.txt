@@ -11,6 +11,7 @@ set(VYGO_ENGINE_SOURCES
     VCore/Source/EventBus.cpp
     # VDiagnostics
     VDiagnostics/Source/Diagnostics.cpp
+    VDiagnostics/Source/CrashCapture.cpp
     # VPlatform
     VPlatform/Source/Platform.cpp
     VPlatform/Source/PlatformSDL3.cpp

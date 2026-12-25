@@ -106,3 +106,9 @@ add_test(NAME light_scenes COMMAND vygo_test_light_scenes
 add_custom_command(TARGET vygo_test_light_scenes PRE_BUILD
     COMMAND ${CMAKE_COMMAND} -E env BASH_ENV= bash ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen_light_shots.sh
             ${CMAKE_CURRENT_BINARY_DIR}/light_scenes $<TARGET_FILE:vygo-editor> || true)
+
+# Bloco 8 (captura de crash): relatório em ficheiro, incidentes sem
+# crash, aviso de arranque; via do sinal com fork+SIGSEGV (POSIX only).
+add_executable(vygo_test_crash test_crash.cpp)
+target_link_libraries(vygo_test_crash PRIVATE vygo_engine)
+add_test(NAME crash COMMAND vygo_test_crash)

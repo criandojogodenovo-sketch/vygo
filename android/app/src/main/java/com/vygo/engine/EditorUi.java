@@ -2,6 +2,7 @@ package com.vygo.engine;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -349,16 +350,205 @@ public final class EditorUi {
         });
         body.addView(applySens);
 
+        // ---- secção: capturas de crash (bloco 8) ----
+        body.addView(sectionLabel("Capturas de crash"));
+        LinearLayout crashRow = new LinearLayout(activity);
+        crashRow.setOrientation(LinearLayout.HORIZONTAL);
+        crashRow.setGravity(Gravity.CENTER_VERTICAL);
+        crashRow.setMinimumHeight(dp(48));
+        int nCrashes = listCrashFiles().length;
+        crashRow.addView(textView(
+                nCrashes == 0 ? "Sem capturas" : nCrashes + " captura(s)",
+                13, COL_TEXT),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button crashBtn = settingsButton("Ver capturas");
+        crashBtn.setOnClickListener(v -> showCrashCaptures());
+        crashRow.addView(crashBtn);
+        body.addView(crashRow);
+
         // fechar
         Button close = settingsButton("Fechar");
         close.setOnClickListener(v -> dismissSettings());
         body.addView(close);
 
         if (settingsWin != null) settingsWin.dismiss();
-        settingsWin = new PopupWindow(box, dp(300), dp(340), true);
+        settingsWin = new PopupWindow(box, dp(300), dp(380), true);
         settingsWin.setBackgroundDrawable(new ColorDrawable(COL_PANEL));
         settingsWin.setOutsideTouchable(true);
         settingsWin.showAtLocation(root, Gravity.CENTER, 0, 0);
+    }
+
+    // ------------------------------------------ bloco 8: capturas de crash
+
+    /** Ficheiros de crash (crash_*.txt + incidentos.log), mais recentes
+     *  primeiro. A pasta é a MESMA do núcleo (nativeGetAppFilesRoot via
+     *  MainActivity.crashesDir()). */
+    private java.io.File[] listCrashFiles() {
+        try {
+            java.io.File[] files = crashDir().listFiles(
+                    f -> f != null && f.isFile() &&
+                         (f.getName().startsWith("crash_") ||
+                          f.getName().equals("incidentos.log")));
+            if (files == null) return new java.io.File[0];
+            java.util.Arrays.sort(files, (a, b) ->
+                    Long.compare(b.lastModified(), a.lastModified()));
+            return files;
+        } catch (Exception e) {
+            return new java.io.File[0];
+        }
+    }
+
+    private java.io.File crashDir() {
+        return ((MainActivity) activity).crashesDir();
+    }
+
+    private PopupWindow crashWin;
+
+    /** Definições > Capturas de crash: LISTA (nome + data) -> detalhe. */
+    public void showCrashCaptures() {
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(textView("Capturas de crash", 15, COL_TEXT),
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button delAll = settingsButton("Apagar todas");
+        delAll.setOnClickListener(v -> {
+            for (java.io.File f : listCrashFiles()) f.delete();
+            toast("Capturas apagadas");
+            dismissCrashWin();
+        });
+        head.addView(delAll);
+        box.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ScrollView scroll = new ScrollView(activity);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        java.io.File[] files = listCrashFiles();
+        if (files.length == 0)
+            list.addView(textView("(sem capturas — um crash grava a data, "
+                    + "a causa, o stack e as últimas linhas do log aqui)",
+                    12, COL_TEXT_DIM));
+        for (final java.io.File f : files) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setMinimumHeight(dp(48));
+            row.setPadding(dp(6), dp(6), dp(6), dp(6));
+            row.setBackgroundDrawable(new GradientDrawable());
+            ((GradientDrawable) row.getBackground()).setColor(COL_PANEL_HI);
+            row.addView(textView(f.getName(), 12, COL_TEXT));
+            String date = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(new java.util.Date(f.lastModified()));
+            row.addView(textView(date + "  ·  " + f.length() + " B",
+                    10, COL_TEXT_DIM));
+            row.setOnClickListener(v -> showCrashDetail(f));
+            list.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        Button close = settingsButton("Fechar");
+        close.setOnClickListener(v -> dismissCrashWin());
+        box.addView(close, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dismissCrashWin();
+        crashWin = new PopupWindow(box, dp(300), dp(340), true);
+        crashWin.setBackgroundDrawable(new ColorDrawable(COL_PANEL));
+        crashWin.setOutsideTouchable(true);
+        crashWin.showAtLocation(root, Gravity.CENTER, 0, 0);
+    }
+
+    private void dismissCrashWin() {
+        if (crashWin != null) {
+            crashWin.dismiss();
+            crashWin = null;
+        }
+    }
+
+    /** Detalhe de uma captura: texto completo + Copiar/Partilhar/Apagar. */
+    private void showCrashDetail(final java.io.File f) {
+        final String content = readTextFileRaw(f);
+
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.addView(textView(f.getName(), 13, COL_TEXT));
+
+        ScrollView scroll = new ScrollView(activity);
+        TextView txt = textView(content, 11, COL_TEXT_DIM);
+        // texto selecionável: copiar um excerto à mão também é possível
+        txt.setTextIsSelectable(true);
+        scroll.addView(txt, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button copy = settingsButton("Copiar");
+        copy.setOnClickListener(v -> {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) activity
+                            .getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "VYGO crash", content));
+                toast("Captura copiada");
+            }
+        });
+        Button share = settingsButton("Partilhar");
+        share.setOnClickListener(v -> {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "VYGO — " + f.getName());
+            send.putExtra(Intent.EXTRA_TEXT, content);
+            activity.startActivity(Intent.createChooser(send, "Partilhar"));
+        });
+        Button del = settingsButton("Apagar");
+        del.setOnClickListener(v -> {
+            if (f.delete()) {
+                toast("Captura apagada");
+                dismissCrashWin();
+                showCrashCaptures();
+            } else toast("Não foi possível apagar");
+        });
+        actions.addView(copy, hor(1));
+        actions.addView(share, hor(1));
+        actions.addView(del, hor(1));
+        box.addView(actions);
+
+        dismissCrashWin();
+        crashWin = new PopupWindow(box, dp(320), dp(340), true);
+        crashWin.setBackgroundDrawable(new ColorDrawable(COL_PANEL));
+        crashWin.setOutsideTouchable(true);
+        crashWin.showAtLocation(root, Gravity.CENTER, 0, 0);
+    }
+
+    private String readTextFileRaw(java.io.File f) {
+        try (java.io.InputStream is = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString("UTF-8");
+        } catch (Exception e) {
+            return "(ilegível: " + e + ")";
+        }
     }
 
     /** Consulta rápida do snap activo (poll do estado). */

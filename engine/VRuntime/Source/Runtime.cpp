@@ -3,6 +3,7 @@
 #include "VRuntime/Runtime.hpp"
 
 #include "VObjects/Object.hpp"
+#include "VDiagnostics/CrashCapture.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -61,6 +62,20 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     m_status.diagnostics = true;
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 1),
                    "diagnostico pronto");
+
+    // ---- 1b. captura de crash (bloco 8): handlers de sinais + terminate
+    // + incidentes (import/gravação/shaders) + relatórios em ficheiro.
+    // A pasta é PRIVADA da app (vp::AppFilesDir — única camada de
+    // plataforma): sobrevive a trocas de projecto. Falha silenciosa =
+    // captura desligada (nunca impede a engine de arrancar).
+    if (vd::CrashCapture::Initialize(vp::AppFilesDir(), m_diag.get()))
+    {
+        for (const std::string& w : vd::CrashCapture::StartupWarnings())
+            m_diag->Report(vd::Severity::Warning,
+                           VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 50),
+                           "fecho inesperado na sessao anterior — " + w,
+                           {}, vd::CrashCapture::ReportsDir());
+    }
 
     // ---- 2. plataforma ----------------------------------------------------
     RT_LOGI("RT-02 plataforma: inicializando SDL3 (janela=%d, %ux%u)",
@@ -362,6 +377,10 @@ void Runtime::Shutdown()
     if (!m_initialized) return;
 
     m_events.Publish({vc::EventType::EngineShutdown});
+
+    // bloco 8: encerramento LIMPO — marca a sessão (a próxima execução só
+    // avisa de crashes se ESTA sessão morreu a crashe).
+    vd::CrashCapture::Shutdown();
 
     // ordem inversa: texturas da cena (SceneRenderer) ANTES do device;
     // depois render → scripts → cena → renderer → plataforma → diagnóstico

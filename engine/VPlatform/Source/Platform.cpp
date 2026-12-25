@@ -7,9 +7,16 @@
 #include "VPlatform/PlatformSDL3.hpp"
 #endif
 
+#if defined(__ANDROID__)
+#include "VPlatform/PlatformAndroid.hpp"
+#endif
+
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
 
 namespace vygo::vp
 {
@@ -114,6 +121,29 @@ std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc, bool allowFa
         h.reset();
     }
     return nullptr;
+}
+
+// --------------------------------------------------- pasta da app (b8)
+
+std::string AppFilesDir()
+{
+#if defined(__ANDROID__)
+    // AndroidFilesDir(): getExternalFilesDir(null) -> getFilesDir() ->
+    // /data/data/<pkg>/files (implementado em runtime/android/
+    // vygo_android_jni.cpp; resolvido no link do alvo vygo-editor).
+    std::string dir = AndroidFilesDir();
+    if (!dir.empty()) return dir;
+    return std::string("/data/data/com.vygo.engine/files");
+#else
+    // desktop: perfil do utilizador; sem HOME (serviço/sandbox) usa o CWD
+    const char* home = std::getenv("USERPROFILE"); // Windows
+    if (home == nullptr || *home == '\0') home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') return std::string(".");
+    std::error_code ec;
+    const std::string dir = std::string(home) + "/.vygo";
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+#endif
 }
 
 } // namespace vygo::vp
