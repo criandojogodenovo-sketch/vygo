@@ -128,6 +128,8 @@ struct Snapshot
     std::vector<std::string> terminal; // linhas do terminal
     std::string terminalTag; // última tag de severidade
     std::string project;     // FIX 5: nome do projecto aberto
+    std::string projectRoot; // B2: raiz do projecto ABERTO (caminho
+                             //     completo) — o import SAF copia para aqui
     std::string scene;       // FIX 5: nome da cena activa
     u32        objectCount = 0;
     bool       dirty = false;
@@ -492,6 +494,10 @@ void BuildSnapshot()
             s.project = (slash == std::string::npos) ? rd
                         : rd.substr(slash + 1);
         }
+        // B2: raiz completa do projecto aberto — a Activity copia o
+        // ficheiro SAF para <raiz>/Assets/Imported (antes copiava SEMPRE
+        // para MeuProjeto, mesmo com outro projecto aberto)
+        s.projectRoot = p->rootDir;
     }
     s.scene = scene.Name();
     s.tool = static_cast<int>(st.tool);
@@ -680,6 +686,17 @@ Java_com_vygo_engine_EditorJni_hierarchy(JNIEnv* env, jclass)
 {
     std::lock_guard<std::mutex> lk(g_snapMu);
     return env->NewStringUTF(g_snap.hierarchy.c_str());
+}
+
+// B2: raiz completa do projecto ABERTO ("" se nenhum). A Activity copia
+// o ficheiro do selector SAF para <raiz>/Assets/Imported — antes copiava
+// SEMPRE para AndroidFilesDir()/MeuProjeto (nativeGetFilesRoot) e o
+// asset "desaparecia" com outro projecto aberto.
+JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_EditorJni_getCurrentProjectRoot(JNIEnv* env, jclass)
+{
+    std::lock_guard<std::mutex> lk(g_snapMu);
+    return env->NewStringUTF(g_snap.projectRoot.c_str());
 }
 
 // Inspector (objecto seleccionado)

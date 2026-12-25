@@ -10,6 +10,8 @@
 #include "VAssets/AsyncLoader.hpp"
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
+#include "VEditor/Editor.hpp"
+#include "VEditor/EditorCommands.hpp"
 #include "VRenderer/RenderSystem.hpp"
 #include "VRenderer/SceneRenderer.hpp"
 #include "VObjects/CameraController.hpp"
@@ -669,6 +671,140 @@ VTEST(async_loader_cancela_e_fica_consistente)
     loader.Shutdown();
     VTEST_CHECK(!loader.Running());
     fs::remove_all("vtest_cancel");
+}
+
+// ============================================== Bloco 2: import na raiz aberta
+
+namespace
+{
+/// Prepara um "projecto" com a fixture completa (.gltf + .bin externo +
+/// textura checker.png) em Assets/Imported — o cenário multi-ficheiro
+/// do selector SAF do Android.
+void PrepareB2Project(const std::string& root)
+{
+    fs::remove_all(root);
+    fs::create_directories(root + "/Assets/Imported");
+    fs::copy_file(kGltf, root + "/Assets/Imported/duas_caixas.gltf",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(kBin, root + "/Assets/Imported/duas_caixas.bin",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(FIX("checker.png"), root + "/Assets/Imported/checker.png",
+                  fs::copy_options::overwrite_existing);
+}
+} // namespace
+
+VTEST(b2_import_escreve_na_raiz_do_projecto_aberto)
+{
+    // B2: o import resolve SEMPRE pela raiz do projecto LIGADO
+    // (BindProject) — nunca por uma raiz fixa (o Android copiava sempre
+    // para MeuProjeto). O .gltf + .bin + textura importam e o .v3d
+    // persistente fica DEBAIXO da raiz aberta.
+    PrepareB2Project("vtest_b2_projA");
+    va::AssetManager amA;
+    amA.BindProject("vtest_b2_projA", nullptr);
+    va::AssetResult r =
+        amA.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(r.ok);
+    if (!r.ok) std::printf("    erro: %s\n", r.message.c_str());
+    // o .v3d persistente vive DENTRO da raiz aberta
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projA/Assets/Models/Imported/duas_caixas.v3d"));
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projA/Assets/Models/Imported/duas_caixas.v3db"));
+
+    // o MESMO caminho relativo com OUTRO projecto aberto (raiz B, sem
+    // o ficheiro): erro REAL com mensagem citando o ficheiro — nunca
+    // silêncio, nunca crash
+    PrepareB2Project("vtest_b2_projB");
+    fs::remove_all("vtest_b2_projB/Assets/Imported"); // raiz B vazia
+    va::AssetManager amB;
+    amB.BindProject("vtest_b2_projB", nullptr);
+    va::AssetResult r2 =
+        amB.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(!r2.ok);
+    VTEST_CHECK(!r2.message.empty());
+    VTEST_CHECK(r2.message.find("duas_caixas.gltf") != std::string::npos);
+
+    // e um GLB binário: a fixture usa buffer EXTERNO (uri .bin) — o
+    // cenário multi-ficheiro do SAF. SEM o .bin ao lado: erro REAL do
+    // importador citando o buffer (não silêncio, não crash).
+    fs::create_directories("vtest_b2_projB/Assets/Imported");
+    fs::copy_file(kGlb, "vtest_b2_projB/Assets/Imported/duas_caixas.glb",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult rNoBin =
+        amB.ImportModel("Assets/Imported/duas_caixas.glb");
+    VTEST_CHECK(!rNoBin.ok);
+    VTEST_CHECK(rNoBin.message.find("buffer") != std::string::npos);
+
+    // COM o .bin + textura ao lado (selecção multi-ficheiro do SAF):
+    // importa e o .v3d persiste na raiz aberta
+    fs::copy_file(kBin, "vtest_b2_projB/Assets/Imported/duas_caixas.bin",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(FIX("checker.png"),
+                  "vtest_b2_projB/Assets/Imported/checker.png",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult r3 =
+        amB.ImportModel("Assets/Imported/duas_caixas.glb");
+    VTEST_CHECK(r3.ok);
+    if (!r3.ok) std::printf("    erro glb: %s\n", r3.message.c_str());
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projB/Assets/Models/Imported/duas_caixas.v3d"));
+
+    fs::remove_all("vtest_b2_projA");
+    fs::remove_all("vtest_b2_projB");
+}
+
+VTEST(b2_instanciar_modelo_na_cena_caminho_relativo)
+{
+    // B2: "instanciar na cena" — a camada partilhada cria os VObjects
+    // por node com meshName = caminho RELATIVO ao projecto (a mesma via
+    // do drop de asset no desktop e do import SAF no Android).
+    PrepareB2Project("vtest_b2_inst");
+    va::AssetManager am;
+    am.BindProject("vtest_b2_inst", nullptr);
+    va::AssetResult r =
+        am.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(r.ok);
+    std::shared_ptr<va::ImportedModel> model = am.Get(r.handle);
+    VTEST_CHECK(model != nullptr);
+    if (model == nullptr) { fs::remove_all("vtest_b2_inst"); return; }
+
+    vs::SceneManager scene;
+    ved::Editor editor;
+    ved::EditorCommands cmds;
+    editor.BindScene(&scene);
+    cmds.BindScene(&scene);
+    cmds.BindEditor(&editor);
+
+    std::vector<vc::math::Vec3> pos, scl;
+    std::vector<vc::math::Quat> rot;
+    std::vector<std::string> names;
+    std::vector<std::vector<usize>> children;
+    std::vector<u8> hasMesh;
+    for (const va::ModelNode& n : model->scene.nodes)
+    {
+        pos.push_back(n.position);
+        rot.push_back(n.rotation);
+        scl.push_back(n.scale);
+        names.emplace_back(n.name);
+        children.push_back(n.children);
+        hasMesh.push_back(n.meshSubmeshCount > 0 ? 1 : 0);
+    }
+    const vc::ObjectId rootId = cmds.InstantiateImportedModel(
+        "Assets/Imported/duas_caixas.gltf", pos, rot, scl, names, children,
+        model->scene.roots, hasMesh);
+    VTEST_CHECK(rootId != vc::kInvalidObjectId);
+    VTEST_CHECK_EQ(scene.ObjectCount(), model->scene.nodes.size());
+
+    // todos os nodes com malha referenciam o asset por caminho RELATIVO
+    // (portável entre plataformas e projectos)
+    scene.ForEach([&](vo::VObject* obj)
+    {
+        if (auto* mr = obj->FindComponent<vo::VMeshRenderer>())
+            VTEST_CHECK(mr->meshName ==
+                        "Assets/Imported/duas_caixas.gltf");
+    });
+    fs::remove_all("vtest_b2_inst");
 }
 
 int main()

@@ -1545,9 +1545,32 @@ public final class EditorUi {
             refreshHierarchy();
             refreshInspector();
             refreshBottom();
+            refreshImportResult();
         } catch (Exception ignored) {
             // snapshot incompleto durante o arranque — o próximo poll repõe
         }
+    }
+
+    // B2: o ERRO REAL do import (motivo do importador cgltf/V3D) chega
+    // pelo poll do importResult — antes ninguém o lia e o utilizador só
+    // via "Importado" (ou silêncio) mesmo quando o import falhava.
+    private String lastImportShown = null;
+
+    private void refreshImportResult() {
+        try {
+            String r = EditorJni.importResult();
+            if (r == null) return;
+            if (lastImportShown == null) { // valor inicial: não anunciar
+                lastImportShown = r;
+                return;
+            }
+            if (r.equals(lastImportShown)) return;
+            lastImportShown = r;
+            if (r.startsWith("ok"))
+                toast("Importado com sucesso (ver Assets)");
+            else
+                toast("Importação falhou: " + r);
+        } catch (Exception ignored) { }
     }
 
     private void refreshHierarchy() {

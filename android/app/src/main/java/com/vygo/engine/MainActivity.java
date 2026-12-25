@@ -877,7 +877,14 @@ public class MainActivity extends SDLActivity {
                     err = "escolhe primeiro o .glb ou .gltf (podes juntar "
                           + "o .bin e texturas na mesma selecção): " + mainName;
                 } else {
-                    String root = nativeGetFilesRoot(); // raiz nativa
+                    // B2: copiar para a raiz do PROJECTO ABERTO (nunca uma
+                    // raiz fixa): o AssetManager resolve os caminhos
+                    // relativos a BindProject(rootDir) — copiar para
+                    // MeuProjeto quando está outro projecto aberto fazia o
+                    // asset "desaparecer".
+                    String root = EditorJni.getCurrentProjectRoot();
+                    if (root == null || root.trim().isEmpty())
+                        root = nativeGetFilesRoot(); // sem projecto: default
                     java.io.File dir = new java.io.File(root, "Assets/Imported");
                     if (!dir.exists() && !dir.mkdirs())
                         err = "sem acesso a " + dir;
@@ -908,10 +915,13 @@ public class MainActivity extends SDLActivity {
                 copied = null;
             }
             if (copied != null) {
-                // ETAPA 2: import pela bridge da UI nativa (thread SDL)
+                // ETAPA 2: import pela bridge da UI nativa (thread SDL).
+                // O RESULTADO real (ok/erro com o MOTIVO do importador)
+                // chega pelo poll do importResult() no EditorUi.refresh().
                 EditorJni.importGlb(copied);
                 android.widget.Toast.makeText(this,
-                        "Importado: " + copied, android.widget.Toast.LENGTH_SHORT).show();
+                        "A importar: " + copied,
+                        android.widget.Toast.LENGTH_SHORT).show();
             } else {
                 android.util.Log.e("VYGO", "import SAF rejeitado: " + err);
                 android.widget.Toast.makeText(this,

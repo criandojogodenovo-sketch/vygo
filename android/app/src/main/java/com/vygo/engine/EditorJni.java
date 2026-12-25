@@ -27,6 +27,9 @@ public final class EditorJni {
     public static native String terminal();
     /** Catálogo "menu +": linhas id|nome|categoria|ícone. */
     public static native String objectCatalog();
+    /** B2: raiz do projecto ABERTO (caminho completo; "" se nenhum).
+     *  O import SAF copia para <raiz>/Assets/Imported. */
+    public static native String getCurrentProjectRoot();
 
     // ---- comandos (fila -> thread SDL) ----
     public static native void setTool(int tool);
