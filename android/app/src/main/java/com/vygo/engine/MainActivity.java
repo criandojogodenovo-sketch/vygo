@@ -1,6 +1,10 @@
 package com.vygo.engine;
 
 import android.content.Intent;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
@@ -750,10 +754,6 @@ public class MainActivity extends SDLActivity {
                     + "\"scenes\":[{\"name\":\"Main\",\"path\":\"Scenes/Main.vscene\"}]}";
             safWrite("Projects/" + name + "/project.vygo", manifest);
         }
-    }
-
-    private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     /** Novo projecto (legado, sem ecrã): cria na pasta da app. */

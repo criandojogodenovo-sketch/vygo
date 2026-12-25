@@ -1512,13 +1512,14 @@ public final class EditorUi {
         navWrap.setOrientation(LinearLayout.VERTICAL);
         navWrap.addView(btns);
         navWrap.addView(nav);
-        overlay.addView(navWrap, bp);
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.END);
         bp.setMargins(0, 0, dp(10), dp(10));
-        overlay.addView(btns, bp);
+        // B5: o wrap (Foco/Vista + Orbitar/Pan/Zoom) entra no overlay
+        // TODO JUNTO — uma só âncora BOTTOM|END
+        overlay.addView(navWrap, bp);
         return overlay;
     }
 
