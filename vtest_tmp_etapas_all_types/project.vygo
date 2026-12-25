@@ -1,0 +1,12 @@
+{
+  "activeScene": "Main",
+  "name": "ProjTodos",
+  "scenes": [
+    {
+      "name": "Main",
+      "path": "Scenes/Main.vscene"
+    }
+  ],
+  "version": 1,
+  "vygo_project": true
+}

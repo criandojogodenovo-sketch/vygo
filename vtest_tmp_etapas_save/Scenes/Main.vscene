@@ -1,0 +1,117 @@
+{
+  "activeCamera": 4294967297,
+  "name": "Scene",
+  "objects": [
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationQuat": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "VTransform"
+        },
+        {
+          "enabled": true,
+          "material": "",
+          "mesh": "sphere",
+          "type": "VMeshRenderer"
+        }
+      ],
+      "id": 4294967296,
+      "name": "Esfera",
+      "parent": null
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationQuat": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "VTransform"
+        },
+        {
+          "far": 100.0,
+          "fov": 60.0,
+          "near": 0.10000000149011612,
+          "type": "VCamera"
+        }
+      ],
+      "id": 4294967297,
+      "name": "Câmara",
+      "parent": null
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotationQuat": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "VTransform"
+        },
+        {
+          "color": [
+            1.0,
+            0.9599999785423279,
+            0.8999999761581421
+          ],
+          "direction": [
+            0.0,
+            -1.0,
+            0.0
+          ],
+          "enabled": true,
+          "innerCutoff": 25.0,
+          "intensity": 1.0,
+          "lightType": 2,
+          "outerCutoff": 42.0,
+          "range": 12.0,
+          "type": "VLight"
+        }
+      ],
+      "id": 4294967298,
+      "name": "Foco (spot)",
+      "parent": null
+    }
+  ],
+  "version": 1,
+  "vygo_scene": true
+}

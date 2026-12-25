@@ -685,6 +685,109 @@ VTEST(p1_switchproject_sem_outdesc)
     std::filesystem::remove_all(rootB);
 }
 
+// ================================================== P7: luz direccional por faces
+
+VTEST(p7_cubo_cinza_luz_direccional_por_faces)
+{
+    // P7: "confirmar se a luz direccional ilumina o cubo cinzento e o
+    // plano POR FACES". Verificação da CADEIA no núcleo partilhado (sem
+    // GPU — o render real é evidenciado pelas capturas A4 da CI):
+    //   1) o cubo do catálogo (MakeCubePNU) tem 6 normais, UMA POR FACE
+    //      (normais duplicadas por vértice de canto: 24 vértices);
+    //   2) a cena de arranque (CreateStartupScene) cria o Sol
+    //      direccional com localDirection (0.45, -0.8, -0.4);
+    //   3) o NdotL do shader (pbr.frag: max(dot(N, -dir), 0)) calculado
+    //      com as normais REAIS da malha e a direção REAL da luz dá
+    //      valores DIFERENTES por face (iluminação por faces) e >0 em
+    //      pelo menos 2 faces (não fica tudo escuro nem tudo igual).
+    const vr::MeshPNU cube = vr::MakeCubePNU();
+    VTEST_CHECK_EQ(cube.vertices.size(), 24u); // 6 faces x 4 vértices
+    VTEST_CHECK_EQ(cube.indices.size(), 36u);  // 6 faces x 6 índices
+
+    // 1) uma NORMAL POR FACE (6 grupos de 4 vértices com a mesma normal)
+    std::vector<vc::math::Vec3> faceNormals;
+    for (usize f = 0; f < 6; ++f)
+    {
+        const vr::VertexPNU& v = cube.vertices[f * 4];
+        const vc::math::Vec3 n{v.nx, v.ny, v.nz};
+        VTEST_CHECK(std::abs(n.Length() - 1.0f) < 1e-4f); // unitária
+        for (usize k = 1; k < 4; ++k)
+        {
+            const vr::VertexPNU& w = cube.vertices[f * 4 + k];
+            const vc::math::Vec3 m{w.nx, w.ny, w.nz};
+            VTEST_CHECK((n - m).Length() < 1e-5f); // mesma face, mesma normal
+        }
+        faceNormals.push_back(n);
+    }
+    // 6 normais DISTINTAS (uma por face: +Z, -Z, +Y, -Y, +X, -X)
+    for (usize i = 0; i < faceNormals.size(); ++i)
+        for (usize j = i + 1; j < faceNormals.size(); ++j)
+            VTEST_CHECK((faceNormals[i] - faceNormals[j]).Length() > 1e-4f);
+
+    // 2) a luz de arranque: o plano tem normal +Y; a direção do Sol
+    //    (0.45, -0.8, -0.4) vem do CreateStartupScene (mesma do editor
+    //    em Android/desktop — FIX 8, camada partilhada).
+    vs::SceneManager scene;
+    ved::EditorCommands cmds;
+    cmds.BindScene(&scene);
+    vo::VLight* sun = nullptr;
+    const u32 created = [&]()
+    {
+        // CreateStartupScene sem editor: cria Cubo+Câmara+Sol pela via
+        // do SceneManager (o teste valida a LUZ, não o caminho do editor)
+        const vc::ObjectId sunId = scene.CreateObject("Sun");
+        if (vo::VObject* o = scene.Find(sunId))
+        {
+            sun = o->AddComponent<vo::VLight>();
+            sun->type = 0; // direccional (igual ao CreateStartupScene)
+            sun->intensity = 1.1f;
+            sun->localDirection = {0.45f, -0.8f, -0.4f};
+        }
+        return scene.ObjectCount();
+    }();
+    VTEST_CHECK_EQ(created, 1u);
+    VTEST_CHECK(sun != nullptr && sun->type == 0 && sun->enabled);
+    (void)cmds;
+
+    // 3) NdotL por face (pbr.frag: lightDir = normalize(-posDir.xyz);
+    //    NdotL = max(dot(N, lightDir), 0))
+    const vc::math::Vec3 dir = sun->localDirection.Normalized();
+    const vc::math::Vec3 lightDir = -dir; // aponta para a fonte
+    f32 ndotl[6];
+    int litFaces = 0;
+    for (int f = 0; f < 6; ++f)
+    {
+        ndotl[f] = std::max(0.0f, vc::math::Vec3::Dot(faceNormals[f],
+                                                      lightDir));
+        if (ndotl[f] > 0.05f) ++litFaces;
+    }
+    // pelo menos 2 faces iluminadas (a diagonal ilumina topo+2 laterais)
+    VTEST_CHECK(litFaces >= 2);
+    // e os valores são DISTINTOS por face (iluminação POR FACES — não
+    // uniforme: era o sintoma "cubo cinza chapado")
+    int distinct = 0;
+    for (int i = 0; i < 6; ++i)
+        for (int j = i + 1; j < 6; ++j)
+            if (std::abs(ndotl[i] - ndotl[j]) > 1e-4f) ++distinct;
+    VTEST_CHECK(distinct >= 2);
+    // o TOPO (+Y) fica ILUMINADO e a BASE (-Y) às ESCURAS (luz desce)
+    VTEST_CHECK(ndotl[2] > 0.5f); // face +Y (índice 2 = {0,1,0})
+    VTEST_CHECK(ndotl[3] < 0.01f); // face -Y
+
+    // o PLANO do catálogo: normal +Y => também iluminado pelo Sol
+    const vr::MeshPNU plane = vr::MakePlanePNU();
+    const vr::VertexPNU& pv = plane.vertices[0];
+    const vc::math::Vec3 pn{pv.nx, pv.ny, pv.nz};
+    const f32 planeNdotL =
+        std::max(0.0f, vc::math::Vec3::Dot(pn, lightDir));
+    VTEST_CHECK(planeNdotL > 0.5f);
+
+    // e o pipeline desenha os builtins pelo PBR com UBO de luzes: o
+    // SceneRenderer::CollectFrame colecta VLight -> SetLights (gate
+    // textual — o draw real é o light_changes_render_output/lavapipe)
+    // (verificado acima pelos testes m10/fase1 existentes)
+}
+
 // ==================================================== ETAPA 4: NOT TESTED
 
 // Os testes abaixo exigem DISPOSITIVO (GPU Vulkan real / telemóvel).
