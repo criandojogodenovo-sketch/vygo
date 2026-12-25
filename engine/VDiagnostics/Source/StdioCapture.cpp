@@ -37,9 +37,71 @@ int g_realOut = -1, g_realErr = -1;
 #endif
 DiagnosticsHub* g_hub = nullptr;
 
+} // namespace
+
+// ---------------------------------------------------- P4: helpers públicos
+// (definidos fora da anonymous namespace para serem linkáveis nos testes)
+
+std::string StripAnsiEscapes(std::string_view s)
+{
+    // Remove sequências CSI ("\x1b[...m" etc.) e ESC isolado. O terminal
+    // do editor mostra TEXTO: códigos de cor do eco da consola vinham
+    // impressos como lixo (e quebravam o filtro por severidade).
+    std::string out;
+    out.reserve(s.size());
+    for (usize i = 0; i < s.size(); ++i)
+    {
+        if (s[i] == '\x1b')
+        {
+            ++i; // ESC
+            if (i < s.size() && s[i] == '[') // CSI: até letra final
+            {
+                ++i;
+                while (i < s.size() && !(s[i] >= '@' && s[i] <= '~')) ++i;
+            }
+            continue; // consome o caractere final do CSI / o ESC isolado
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+bool IsConsoleEcho(const std::string& cleanLine)
+{
+    // Eco do NOSSO ConsoleSink (formato sem cor: "[INFO ][VXX-000] msg").
+    // Detecção: prefixo "[SEV ]" imediatamente seguido de "[V??-" — é a
+    // assinatura do nosso formato, não de um printf genérico.
+    static const char* sevTags[] = {"[TRACE]", "[INFO ]", "[WARN ]",
+                                    "[ERROR]", "[CRIT ]"};
+    for (const char* tag : sevTags)
+    {
+        const usize tl = std::strlen(tag);
+        if (cleanLine.size() <= tl + 1) continue;
+        if (std::memcmp(cleanLine.c_str(), tag, tl) != 0) continue;
+        // depois do "[SEV ]" tem de vir "[" (código VXX-NNN)
+        return cleanLine[tl] == '[';
+    }
+    return false;
+}
+
+namespace
+{
+
 void ReportLine(const char* line, bool isStderr)
 {
     if (g_hub == nullptr || line == nullptr || line[0] == '\0') return;
+    // P4 (terminal sem códigos ANSI): o eco do ConsoleSink chega ao pipe
+    // JÁ FORMATADO com cores ("[ERROR][VRE-039]\x1b[0m msg"). O leitor
+    // re-reportava essa linha como registo novo ([printf] ...) — no
+    // terminal apareciam DUPLICADOS (o Report original + o eco) com
+    // escapes ANSI visíveis. Correcções na origem (ver Diagnostics.cpp):
+    //  1) o eco de um Report NÃO volta ao ring (dedupe do eco);
+    //  2) qualquer linha capturada é LIMPA de escapes ANSI antes de
+    //     chegar ao hub (resto do mundo: printf de terceiros).
+    // A limpeza abaixo mantém-se para o caso geral (linhas de libs).
+    std::string clean = StripAnsiEscapes(line);
+    if (clean.empty()) return;
+    if (IsConsoleEcho(clean)) return; // eco do nosso próprio Report
     // suprimir o ConsoleSink durante o report: o stdout/stderr estão
     // redireccionados para o pipe — imprimir a linha capturada aqui
     // realimentava o leitor em LOOP INFINITO
@@ -48,7 +110,7 @@ void ReportLine(const char* line, bool isStderr)
     // vai como Info. Tag printf/stderr para o filtro do terminal.
     g_hub->Report(isStderr ? Severity::Error : Severity::Info,
                   VYGO_DIAG_CODE(Diagnostics, 60),
-                  std::string(isStderr ? "[stderr] " : "[printf] ") + line);
+                  std::string(isStderr ? "[stderr] " : "[printf] ") + clean);
     g_suppress = false;
 }
 

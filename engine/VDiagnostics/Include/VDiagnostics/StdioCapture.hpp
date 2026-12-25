@@ -10,6 +10,9 @@
 
 #include "VDiagnostics/Diagnostics.hpp"
 
+#include <string>
+#include <string_view>
+
 namespace vygo::vd
 {
 class StdioCapture
@@ -27,4 +30,15 @@ public:
     /// escreve (imprimir para o pipe capturado realimentava o leitor).
     [[nodiscard]] static bool SuppressingConsole();
 };
+
+// ------------------------------------------------- P4: terminal limpo
+/// Remove sequências de escape ANSI (CSI "\x1b[...X" e ESC isolado) de
+/// uma linha. O terminal do editor mostra TEXTO — o eco colorido da
+/// consola não pode chegar com escapes visíveis.
+[[nodiscard]] std::string StripAnsiEscapes(std::string_view s);
+
+/// True se a linha (já sem ANSI) é o ECO do nosso próprio ConsoleSink
+/// (formato "[SEV ][VXX-NNN] ...") — não se re-reporta (era a origem
+/// das linhas DUPLICADAS no terminal: o registo original + o eco).
+[[nodiscard]] bool IsConsoleEcho(const std::string& cleanLine);
 } // namespace vygo::vd

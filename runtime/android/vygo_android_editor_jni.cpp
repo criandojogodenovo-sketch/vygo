@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -634,6 +635,9 @@ void BuildSnapshot()
     else s.inspector = "{}";
 
     // terminal (últimos 200 registos do ring de diagnóstico)
+    // P4: linhas LIMPAR — sem duplicados (o eco do ConsoleSink já é
+    // filtrado no StdioCapture), sem códigos ANSI (StripAnsiEscapes) e
+    // com HORA de parede (HH:MM:SS) à frente.
     if (const vd::RingBufferSink* ring = g_rt->Diag().Ring())
     {
         const auto& recs = ring->Records();
@@ -644,6 +648,26 @@ void BuildSnapshot()
             std::string line = std::string(vd::ToString(r.severity)) + " " +
                                r.code.ToString() + ": " + r.message;
             if (!r.detail.empty()) line += " [" + r.detail + "]";
+            // P4: hora de parede (relógio real do dispositivo) — o
+            // timestamp do Record é em segundos-desde-arranque, pouco
+            // útil para o utilizador saber QUANDO aconteceu.
+            {
+                char hh[16];
+                const std::time_t now = std::time(nullptr);
+                std::tm tmv{};
+#ifdef _WIN32
+                localtime_s(&tmv, &now);
+#else
+                localtime_r(&now, &tmv);
+#endif
+                std::snprintf(hh, sizeof(hh), "%02d:%02d:%02d ",
+                              tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+                line = std::string(hh) + line;
+            }
+            // P4: garantir que nenhum escape ANSI escapa (linhas
+            // capturadas de terceiros já vêm limpas do StdioCapture;
+            // esta é a defesa em profundidade da UI)
+            line = vd::StripAnsiEscapes(line);
             s.terminal.push_back(std::move(line));
         }
     }

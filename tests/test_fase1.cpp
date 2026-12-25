@@ -682,6 +682,71 @@ VTEST(f1_b10_stdio_para_o_terminal)
     vd::StdioCapture::Shutdown();
 }
 
+// ============================================== P4: terminal limpo
+
+VTEST(p4_terminal_sem_duplicados_sem_ansi)
+{
+    // P4: 1) o eco do ConsoleSink NÃO volta ao ring (cada Report era
+    // duplicado: o original + o eco re-reportado como [printf]).
+    // 2) códigos ANSI são limpos das linhas capturadas.
+    auto hub = vd::DiagnosticsHub::CreateDefault(true); // COM cor: o
+    // eco chega com escapes — o pior caso
+    vd::StdioCapture::Initialize(hub.get());
+
+    hub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Assets, 99),
+                "p4_marcador_report");
+    std::printf("p4_marcador_printf\n");
+    std::printf("\x1b[31mtexto com cor\x1b[0m\n");
+    std::fflush(stdout);
+
+    int seenReport = 0, seenPrintf = 0, seenAnsi = 0;
+    for (int i = 0; i < 100 && (seenReport == 0 || seenPrintf == 0); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        seenReport = seenPrintf = 0;
+        for (const vd::Record& r : hub->Ring()->Records())
+        {
+            if (r.message.find("p4_marcador_report") != std::string::npos)
+                ++seenReport;
+            if (r.message.find("p4_marcador_printf") != std::string::npos)
+                ++seenPrintf;
+            if (r.message.find("\x1b") != std::string::npos) ++seenAnsi;
+        }
+    }
+    // o Report aparece UMA vez (o eco colorido "[ERROR][VAS-099]..." é
+    // filtrado pelo IsConsoleEcho no StdioCapture)
+    VTEST_CHECK_EQ(seenReport, 1);
+    // o printf chega (uma vez, como [printf])
+    VTEST_CHECK_EQ(seenPrintf, 1);
+    // nenhum registo no ring contém escapes ANSI
+    VTEST_CHECK_EQ(seenAnsi, 0);
+
+    vd::StdioCapture::Shutdown();
+}
+
+VTEST(p4_strip_ansi_e_eco_helpers)
+{
+    // helpers P4 puros (sem threads): strip de escapes e dedupe do eco
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("\x1b[31mvermelho\x1b[0m"),
+                   "vermelho");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("sem\x1b[1;31m cor\x1b[0m ok"),
+                   "sem cor ok");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("normal"), "normal");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes(""), "");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("\x1b"), ""); // ESC isolado
+    // eco do nosso formato: "[SEV ][VXX-NNN] msg"
+    VTEST_CHECK(vd::IsConsoleEcho("[INFO ][VAS-001] asset importado"));
+    VTEST_CHECK(vd::IsConsoleEcho("[ERROR][VRE-039] swapchain"));
+    VTEST_CHECK(vd::IsConsoleEcho("[WARN ][VRT-023] janela restaurada"));
+    VTEST_CHECK(vd::IsConsoleEcho("[CRIT ][VCO-001] boom"));
+    VTEST_CHECK(vd::IsConsoleEcho("[TRACE][VDI-060] x"));
+    // NÃO é eco (printf normal, mesmo começando por '[')
+    VTEST_CHECK(!vd::IsConsoleEcho("[printf] msg"));
+    VTEST_CHECK(!vd::IsConsoleEcho("[VYGO] P3: swapchain a recriar"));
+    VTEST_CHECK(!vd::IsConsoleEcho("mensagem normal"));
+    VTEST_CHECK(!vd::IsConsoleEcho("[INFO ] sem código"));
+}
+
 // ============================================== P1.7: layout persistente
 
 VTEST(f1_layout_persistencia_roundtrip)
