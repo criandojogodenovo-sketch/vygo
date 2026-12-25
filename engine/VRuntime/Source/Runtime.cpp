@@ -4,6 +4,12 @@
 
 #include "VObjects/Object.hpp"
 #include "VDiagnostics/CrashCapture.hpp"
+#include "VDiagnostics/StdioCapture.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+
+#if defined(VYGO_PLATFORM_SDL3)
+#include <SDL3/SDL.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +68,27 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     m_status.diagnostics = true;
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 1),
                    "diagnostico pronto");
+
+    // ---- 1a. bloco 10 (terminal): printf/stderr -> ring (tee ao logcat/
+    // consola); logs da SDL via callback — nada se perde fora do editor.
+    vd::StdioCapture::Initialize(m_diag.get());
+#if defined(VYGO_PLATFORM_SDL3)
+    SDL_SetLogOutputFunction(
+        [](void* userdata, int category, SDL_LogPriority priority,
+           const char* message)
+        {
+            auto* hub = static_cast<vd::DiagnosticsHub*>(userdata);
+            if (hub == nullptr || message == nullptr) return;
+            vd::Severity sev = vd::Severity::Info;
+            if (priority >= SDL_LOG_PRIORITY_ERROR) sev = vd::Severity::Error;
+            else if (priority == SDL_LOG_PRIORITY_WARN)
+                sev = vd::Severity::Warning;
+            hub->Report(sev, VYGO_DIAG_CODE(Diagnostics, 61),
+                        std::string("[SDL] ") + message);
+        },
+        m_diag.get());
+    SDL_SetLogPriorities(SDL_LOG_PRIORITY_INFO); // tudo relevante
+#endif
 
     // ---- 1b. captura de crash (bloco 8): handlers de sinais + terminate
     // + incidentes (import/gravação/shaders) + relatórios em ficheiro.
@@ -387,6 +414,7 @@ void Runtime::Shutdown()
     // bloco 8: encerramento LIMPO — marca a sessão (a próxima execução só
     // avisa de crashes se ESTA sessão morreu a crashe).
     vd::CrashCapture::Shutdown();
+    vd::StdioCapture::Shutdown(); // bloco 10: devolve stdout/stderr
 
     // ordem inversa: texturas da cena (SceneRenderer) ANTES do device;
     // depois render → scripts → cena → renderer → plataforma → diagnóstico

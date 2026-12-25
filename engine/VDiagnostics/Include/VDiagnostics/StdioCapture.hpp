@@ -1,0 +1,27 @@
+// VYGO Engine — VDiagnostics/StdioCapture.hpp
+// BLOCO 10 (terminal): o terminal do editor só mostrava os registos do
+// hub de diagnóstico — printf/stderr do C++ (incl. stage logs), os logs
+// da SDL e erros Vulkan do CheckVkResult iam para o logcat/stdout e
+// PERDIAM-SE. Este módulo REDIRECCIONA stdout/stderr para um pipe e uma
+// thread leitora envia cada linha para o hub (visível nas duas UIs e
+// gravada nos incidentes pelo CrashCapture). Camada PARTILHADA: as três
+// plataformas usam o mesmo mecanismo.
+#pragma once
+
+#include "VDiagnostics/Diagnostics.hpp"
+
+namespace vygo::vd
+{
+class StdioCapture
+{
+public:
+    /// Inicia a captura (idempotente): dup2 dos fds 1/2 para um pipe +
+    /// thread leitora -> hub->Report(Info, VDI-060 "printf"). O teclado
+    /// de output original continua a receber as linhas (tee) — o logcat
+    /// do Android e as consolas desktop não perdem nada.
+    static void Initialize(DiagnosticsHub* hub);
+    /// Pára a thread e devolve os fds (encerramento ordenado).
+    static void Shutdown();
+    [[nodiscard]] static bool IsActive();
+};
+} // namespace vygo::vd
