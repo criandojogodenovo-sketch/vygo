@@ -141,8 +141,6 @@ public:
     void SetCameraNavMode(vo::CamNav mode)
     {
         m_cameraNavMode = mode;
-        m_events.Publish({vc::EventType::CameraNavChanged,
-                          static_cast<i32>(mode)});
     }
 
     /// B5: modo de navegação activo (Orbit/Pan/Zoom) — snapshot Android.
