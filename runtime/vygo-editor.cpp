@@ -60,6 +60,15 @@ struct EditorApp
     // A3: true desde o ViewportDown até o dedo/rato soltar — só então
     // o tap (up sem arrasto) selecciona/desselecciona
     bool              viewportArmed = false;
+    // P3 (alinhamento toque/viewport/raio): rect LÓGICO da viewport
+    // LIVRE (sem painéis), em px da janela. Default: janela inteira.
+    // Android: a UI nativa comunica o rect (painéis laterais/folha
+    // inferior) por nativeSetViewportRect; desktop: o hook ImGui
+    // calcula a zona central livre. O raio (ScreenPointToRay) e o
+    // ASPECTO da câmara usam ESTE rect — o toque fica alinhado com o
+    // que se vê mesmo com painéis abertos.
+    struct Rect { float x = 0, y = 0, w = 0, h = 0; } viewportRect;
+    bool              viewportRectValid = false;
 #if defined(VYGO_ANDROID)
     bool              androidNativeUi = true; // ETAPA 2: Views nativas
 #endif
@@ -119,6 +128,21 @@ ved::Ray CursorRay(int mouseX, int mouseY)
     }
     if (lw <= 0 || lh <= 0) { lw = static_cast<int>(rs->Width());
                               lh = static_cast<int>(rs->Height()); }
+
+    // P3 (alinhamento com painéis abertos): quando a UI comunicou o
+    // rect LIVRE da viewport, o raio nasce do toque RELATIVO a esse
+    // rect e a projeção usa o ASPECTO do rect (o que se VÊ na área
+    // livre). Sem rect (default): janela inteira (comportamento antigo).
+    if (g_app.viewportRectValid && g_app.viewportRect.w > 1.0f &&
+        g_app.viewportRect.h > 1.0f)
+    {
+        const auto& r = g_app.viewportRect;
+        const float lx = static_cast<float>(mouseX) - r.x;
+        const float ly = static_cast<float>(mouseY) - r.y;
+        const vc::math::Mat4 viewProj =
+            cam.ProjectionMatrix(r.w / r.h) * cam.ViewMatrix();
+        return ved::ScreenPointToRay(lx, ly, r.w, r.h, viewProj);
+    }
 
     const vc::math::Mat4 viewProj =
         cam.ProjectionMatrix(static_cast<f32>(lw) / static_cast<f32>(lh)) *
@@ -333,6 +357,17 @@ void EditorFrameHook(void*)
     {
         vandroid::PumpAndroidUi();
 
+        // P3: rect livre da viewport comunicado pela UI nativa (mudança
+        // de painéis) — aplica ao g_app para o CursorRay/aspecto.
+        {
+            float rx = 0, ry = 0, rw = 0, rh = 0;
+            if (vandroid::TakeAndroidViewportRect(&rx, &ry, &rw, &rh))
+            {
+                g_app.viewportRect = {rx, ry, rw, rh};
+                g_app.viewportRectValid = rw > 1.0f && rh > 1.0f;
+            }
+        }
+
         // import SAF pendente (a Activity copiou o ficheiro para
         // Assets/Imported); importar com a AssetManager no thread SDL
         if (const std::string pend = vandroid::TakePendingImport();
@@ -412,7 +447,31 @@ void EditorFrameHook(void*)
                     // agarrou, é manipulação (nunca tap). Se não, o down
                     // só ARMAZENA o candidato — a selecção acontece no
                     // TAP (up sem arrasto), nunca ao orbitar.
-                    if (!g_app.editor.BeginGizmoDrag(ray))
+                    // P3: o gizmo tem PRIORIDADE sobre objetos e câmara
+                    // (testado primeiro; só falha no gizmo segue o fluxo
+                    // de selecção/órbita). O grab é registado no
+                    // terminal: alça + ponto tocado (mundo).
+                    if (g_app.editor.BeginGizmoDrag(ray))
+                    {
+                        const auto& st = g_app.editor.State();
+                        const char* handleName =
+                            st.lastGizmoGrabAxis == 0 ? "eixo X" :
+                            st.lastGizmoGrabAxis == 1 ? "eixo Y" :
+                            st.lastGizmoGrabAxis == 2 ? "eixo Z" :
+                            st.lastGizmoGrabAxis == 3 ? "plano XY" :
+                            st.lastGizmoGrabAxis == 4 ? "plano YZ" :
+                            st.lastGizmoGrabAxis == 5 ? "plano ZX" :
+                            st.lastGizmoGrabAxis == 6 ? "escala uniforme"
+                                                       : "?";
+                        std::printf(
+                            "[VYGO] gizmo: alça %s agarrada — ponto "
+                            "(%.2f, %.2f, %.2f)\n",
+                            handleName,
+                            st.lastGizmoGrabPoint.x,
+                            st.lastGizmoGrabPoint.y,
+                            st.lastGizmoGrabPoint.z);
+                    }
+                    else
                     {
                         g_app.editor.ViewportDown(ray);
                         g_app.viewportArmed = true;
@@ -559,7 +618,30 @@ void EditorFrameHook(void*)
             const bool mouseDown = ImGui::IsMouseDown(0) && !io.WantCaptureMouse;
             if (mouseClicked)
             {
-                if (!g_app.editor.BeginGizmoDrag(ray))
+                // P3: gizmo primeiro (prioridade); grab registado no
+                // terminal: alça + ponto tocado (mundo) — igual ao
+                // Android (mesma camada partilhada).
+                if (g_app.editor.BeginGizmoDrag(ray))
+                {
+                    const auto& st = g_app.editor.State();
+                    const char* handleName =
+                        st.lastGizmoGrabAxis == 0 ? "eixo X" :
+                        st.lastGizmoGrabAxis == 1 ? "eixo Y" :
+                        st.lastGizmoGrabAxis == 2 ? "eixo Z" :
+                        st.lastGizmoGrabAxis == 3 ? "plano XY" :
+                        st.lastGizmoGrabAxis == 4 ? "plano YZ" :
+                        st.lastGizmoGrabAxis == 5 ? "plano ZX" :
+                        st.lastGizmoGrabAxis == 6 ? "escala uniforme"
+                                                   : "?";
+                    std::printf(
+                        "[VYGO] gizmo: alça %s agarrada — ponto "
+                        "(%.2f, %.2f, %.2f)\n",
+                        handleName,
+                        st.lastGizmoGrabPoint.x,
+                        st.lastGizmoGrabPoint.y,
+                        st.lastGizmoGrabPoint.z);
+                }
+                else
                 {
                     g_app.editor.ViewportDown(ray);
                     g_app.viewportArmed = true;

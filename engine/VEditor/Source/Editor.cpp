@@ -418,6 +418,117 @@ bool Editor::BeginGizmoDrag(const Ray& cursorRay)
     m_gizmo.BeginDrag(m_state.tool, p.axis, cursorRay,
                       t->position, t->rotation, t->scale, m_state.space);
     m_state.gizmoDragging = true;
+    // P3: registra o grab (alça + ponto tocado) — o runtime põe no
+    // terminal. GizmoPick::distance carrega coisas distintas conforme
+    // a alça (fração do segmento nos eixos Move/Scale; parâmetro t do
+    // raio no rotate) — o PONTO tocado calcula-se aqui, uniformemente:
+    // interseção do raio com a alça mais próxima do olho (eixo: ponto
+    // do segmento; plano/anel: hit do raio no plano; uniforme: hit no
+    // plano da vista). Fallback: origem do raio (near plane).
+    {
+        const Vec3 origin = Vec3(
+            sel->WorldMatrix().m[3][0], sel->WorldMatrix().m[3][1],
+            sel->WorldMatrix().m[3][2]);
+        const f32 axisLen = m_gizmo.Style().axisLength *
+            ved::Gizmo::SizeScaleForDistance(
+                (cursorRay.origin - origin).Length(),
+                m_gizmo.Style().referenceDistance);
+        bool have = false;
+        Vec3 hit{};
+        if (p.axis >= 0 && p.axis <= 2)
+        {
+            // eixo: ponto mais próximo no segmento [origem, ponta]
+            Vec3 dir = Vec3::Right();
+            if (p.axis == 1) dir = Vec3::Up();
+            else if (p.axis == 2) dir = Vec3(0, 0, 1);
+            if (m_state.space == GizmoSpace::Local)
+            {
+                const Vec4 col = sel->WorldMatrix() * Vec4(
+                    p.axis == 0 ? 1.0f : 0.0f, p.axis == 1 ? 1.0f : 0.0f,
+                    p.axis == 2 ? 1.0f : 0.0f, 0.0f);
+                dir = Vec3(col.x, col.y, col.z);
+                const f32 l = dir.Length();
+                if (l > 1e-6f) dir = dir * (1.0f / l); else dir = Vec3::Up();
+            }
+            (void)Gizmo::RayAxisDistance(cursorRay, origin, dir,
+                                          origin + dir * axisLen, &hit.x);
+            // RayAxisDistance devolve distância; o ponto: projetar o
+            // raio no instante do closest approach
+            const Vec3 w0 = cursorRay.origin - origin;
+            const Vec3 v = dir * axisLen;
+            const f32 a = Vec3::Dot(cursorRay.dir, cursorRay.dir);
+            const f32 b = Vec3::Dot(cursorRay.dir, v);
+            const f32 cc = Vec3::Dot(v, v);
+            const f32 d = Vec3::Dot(cursorRay.dir, w0);
+            const f32 e = Vec3::Dot(v, w0);
+            const f32 denom = a * cc - b * b;
+            f32 sc = 0.0f;
+            if (std::abs(denom) > 1e-8f) sc = (b * e - cc * d) / denom;
+            hit = cursorRay.origin + cursorRay.dir * sc;
+            have = true;
+        }
+        else if (p.axis >= 3 && p.axis <= 5)
+        {
+            // plano de movimento: normal = cruzado dos dois eixos
+            int a1 = (p.axis == 3) ? 0 : (p.axis == 4) ? 1 : 2;
+            int a2 = (p.axis == 3) ? 1 : (p.axis == 4) ? 2 : 0;
+            Vec3 d1 = Vec3::Right(), d2 = Vec3::Up();
+            if (a1 == 1) d1 = Vec3::Up(); else if (a1 == 2) d1 = Vec3(0, 0, 1);
+            if (a2 == 1) d2 = Vec3::Up(); else if (a2 == 2) d2 = Vec3(0, 0, 1);
+            Vec3 n = Vec3::Cross(d1, d2);
+            const f32 nl = n.Length();
+            if (nl > 1e-6f)
+            {
+                n = n * (1.0f / nl);
+                const f32 dn = Vec3::Dot(cursorRay.dir, n);
+                if (std::abs(dn) > 1e-6f)
+                {
+                    const f32 t = Vec3::Dot(origin - cursorRay.origin, n) / dn;
+                    if (t >= 0.0f)
+                    {
+                        hit = cursorRay.origin + cursorRay.dir * t;
+                        have = true;
+                    }
+                }
+            }
+        }
+        else if (p.axis == 6)
+        {
+            // uniforme: plano perpendicular à vista pelo centro
+            Vec3 viewN = cursorRay.origin - origin;
+            const f32 vl = viewN.Length();
+            viewN = vl > 1e-6f ? viewN * (1.0f / vl) : Vec3::Up();
+            const f32 dn = Vec3::Dot(cursorRay.dir, viewN);
+            if (std::abs(dn) > 1e-6f)
+            {
+                const f32 t = Vec3::Dot(origin - cursorRay.origin, viewN) / dn;
+                if (t >= 0.0f)
+                {
+                    hit = cursorRay.origin + cursorRay.dir * t;
+                    have = true;
+                }
+            }
+        }
+        else if (m_state.tool == Tool::Rotate && p.axis >= 0 && p.axis <= 2)
+        {
+            // anel: plano do círculo (normal = eixo do anel)
+            Vec3 normal = Vec3::Right();
+            if (p.axis == 1) normal = Vec3::Up();
+            else if (p.axis == 2) normal = Vec3(0, 0, 1);
+            const f32 dn = Vec3::Dot(cursorRay.dir, normal);
+            if (std::abs(dn) > 1e-6f)
+            {
+                const f32 t = Vec3::Dot(origin - cursorRay.origin, normal) / dn;
+                if (t >= 0.0f)
+                {
+                    hit = cursorRay.origin + cursorRay.dir * t;
+                    have = true;
+                }
+            }
+        }
+        m_state.lastGizmoGrabAxis = p.axis;
+        m_state.lastGizmoGrabPoint = have ? hit : cursorRay.origin;
+    }
     return true;
 }
 

@@ -741,6 +741,37 @@ void SetAssetsManager(va::AssetManager* am)
     g_assets = am;
 }
 
+// P3: rect livre da viewport (UI nativa -> editor). O setter corre no
+// thread UI do Android; o hook do frame (thread SDL) consome com
+// TakeAndroidViewportRect — sem locks na leitura do g_app depois de
+// aplicado.
+namespace
+{
+std::mutex g_vpRectMu;
+float g_vpRect[4] = {0, 0, 0, 0};
+bool  g_vpRectPending = false;
+}
+
+void SetAndroidViewportRect(float x, float y, float w, float h)
+{
+    std::lock_guard<std::mutex> lk(g_vpRectMu);
+    g_vpRect[0] = x; g_vpRect[1] = y; g_vpRect[2] = w; g_vpRect[3] = h;
+    g_vpRectPending = true;
+}
+
+bool TakeAndroidViewportRect(float* outX, float* outY,
+                             float* outW, float* outH)
+{
+    std::lock_guard<std::mutex> lk(g_vpRectMu);
+    if (!g_vpRectPending) return false;
+    g_vpRectPending = false;
+    if (outX) *outX = g_vpRect[0];
+    if (outY) *outY = g_vpRect[1];
+    if (outW) *outW = g_vpRect[2];
+    if (outH) *outH = g_vpRect[3];
+    return true;
+}
+
 } // namespace vygo::vandroid
 
 // ================================================ JNI exports (Java -> C++)
@@ -856,6 +887,20 @@ JNIEXPORT void JNICALL
 Java_com_vygo_engine_EditorJni_setCameraNav(JNIEnv*, jclass, jint nav)
 {
     UiCommand c; c.type = CMD_SET_NAV; c.a = nav; PostCommand(c);
+}
+
+// P3 (alinhamento toque/viewport/raio com painéis abertos): a UI nativa
+// comunica o rect LIVRE da viewport (px lógicos da janela SDL, sem os
+// painéis Android Views). O editor usa-o no CursorRay e no ASPECTO da
+// câmara — o raio nasce do rect visível, não da janela inteira.
+// Chamado do thread UI a cada mudança de painéis; valores <=0 => volta
+// ao default (janela inteira).
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setViewportRect(JNIEnv*, jclass,
+                                               jfloat x, jfloat y,
+                                               jfloat w, jfloat h)
+{
+    vandroid::SetAndroidViewportRect(x, y, w, h);
 }
 
 // B10: log Java (erros/toasts) para o terminal do editor (núcleo)

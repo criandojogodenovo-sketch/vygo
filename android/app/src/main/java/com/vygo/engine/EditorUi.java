@@ -158,6 +158,12 @@ public final class EditorUi {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(TOP_BAR_DP)));
         root.addView(centerCol, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // P3: rect inicial + reacção a rotações/resize (o primeiro
+        // applyPanelSizes pode correr antes do layout ter dimensões)
+        root.getViewTreeObserver().addOnGlobalLayoutListener(
+                this::pushViewportRect);
+
         return root;
     }
 
@@ -718,6 +724,30 @@ public final class EditorUi {
             bottomSheet.requestLayout();
         }
         updateToggleStates();
+        // P3 (alinhamento toque/raio): comunica ao núcleo o rect LIVRE
+        // da viewport (px lógicos da janela SDL) — o CursorRay e o
+        // aspecto da câmara passam a usar a área VISÍVEL. Coordenadas
+        // da UI Android == janela SDL (a UI está por cima da surface).
+        pushViewportRect();
+    }
+
+    /** P3: calcula o rect livre da viewport e envia-o ao núcleo. */
+    private void pushViewportRect() {
+        if (root == null || root.getWidth() == 0) return; // pré-layout
+        // margens: barra topo + rail esquerda + painel de hierarquia
+        // (ESQUERDA, a seguir ao rail) + inspector (DIREITA) + folha
+        // inferior (terminal/assets). Hierarquia e inspector são
+        // mutuamente exclusivos (P6) — no máximo um deles conta.
+        float left = dp(LEFT_BAR_DP) + (hierOpen ? dp(180) : 0);
+        float right = inspOpen ? dp(232) : 0;
+        float top = dp(TOP_BAR_DP);
+        float bottom = bottomTab >= 0 ? dp(bottomSheetDp) : 0;
+        float w = root.getWidth() - left - right;
+        float h = root.getHeight() - top - bottom;
+        if (w < 1 || h < 1) { w = root.getWidth(); h = root.getHeight(); }
+        try {
+            EditorJni.setViewportRect(left, top, w, h);
+        } catch (Throwable ignored) { }
     }
 
     private void setBottomTab(int tab, boolean toggleIfSame) {

@@ -939,6 +939,326 @@ VTEST(p2_gizmos_overlay_sem_depth_grelha_mantem)
     VTEST_CHECK(!item.isOverlay);
 }
 
+// ============================================== P3: toque nos gizmos
+
+VTEST(p3_gizmo_grab_registra_alca_e_ponto)
+{
+    // P3: BeginGizmoDrag com sucesso preenche lastGizmoGrabAxis/Point —
+    // o runtime lê estes campos para registar no terminal a ALÇA e o
+    // PONTO TOCADO (mesma camada para ImGui e Android).
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("O");
+    if (vo::VObject* o = scene.Find(id))
+        o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+    ed.Select(id);
+    ed.SetTouchMode(true);
+    ed.SetTool(ved::Tool::Move);
+
+    // câmara de teste: ecrã 800x360, objeto na origem, câmara no eixo +Z
+    const float vw = 800.0f, vh = 360.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    // yaw/pitch zero => câmara em +Z a olhar para a origem
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+
+    // toque no CENTRO-ECRÃ do eixo X do gizmo (objeto na origem):
+    // projetar o ponto mundo (0.9, 0, 0) para o ecrã e tocar aí.
+    // NOTA: a projeção VYGO JÁ faz flip Y (m[1][1]<0, Vulkan) => a
+    // conversão NDC->ecrã é directa (sem flip extra no teste).
+    const vc::math::Vec4 hp = vp * vc::math::Vec4(0.9f, 0.0f, 0.0f, 1.0f);
+    const float sx = (hp.x / hp.w + 1.0f) * 0.5f * vw;
+    const float sy = (hp.y / hp.w + 1.0f) * 0.5f * vh;
+    const ved::Ray ray = ved::ScreenPointToRay(sx, sy, vw, vh, vp);
+
+    const auto& st0 = ed.State();
+    VTEST_CHECK_EQ(st0.lastGizmoGrabAxis, -1); // começa sem grab
+    VTEST_CHECK(ed.BeginGizmoDrag(ray));
+
+    const auto& st = ed.State();
+    VTEST_CHECK(st.lastGizmoGrabAxis == 0 || st.lastGizmoGrabAxis == 3 ||
+                st.lastGizmoGrabAxis == 4); // eixo X ou plano com X
+    // o ponto tocado está PERTO do eixo X (|y|,|z| ~ 0)
+    VTEST_CHECK(std::abs(st.lastGizmoGrabPoint.y) < 0.6f);
+    VTEST_CHECK(std::abs(st.lastGizmoGrabPoint.z) < 0.6f);
+    // e está a uma distância plausível da câmara (dentro do frustum)
+    const float dist = (st.lastGizmoGrabPoint - ray.origin).Length();
+    VTEST_CHECK(dist > 0.5f && dist < 12.0f);
+    ed.ViewportUp(); // termina sem crash
+
+    // grab FALHADO (toque longe do gizmo): devolve false e NÃO arranca
+    // drag — o campo do último grab mantém o valor do grab ANTERIOR
+    // (é histórico, não estado de erro); o contrato relevante é o
+    // retorno false + gizmoDragging false.
+    const ved::Ray far = ved::ScreenPointToRay(20.0f, 20.0f, vw, vh, vp);
+    VTEST_CHECK(!ed.BeginGizmoDrag(far));
+    VTEST_CHECK(!ed.State().gizmoDragging);
+    (void)id;
+}
+
+VTEST(p3_gizmo_prioridade_sobre_objetos_e_camara)
+{
+    // P3: com um objeto SELECIONADO e ferramenta activa, um toque numa
+    // alça é do GIZMO (BeginGizmoDrag true => nunca ViewportDown/tap) —
+    // o contrato de prioridade vive no EditorFrameHook; aqui valida-se
+    // a peça central: o Pick com touchMode acerta alças onde o tap
+    // também acertaria o objeto (o gizmo decide primeiro).
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("O");
+    if (vo::VObject* o = scene.Find(id))
+    {
+        o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        o->GetTransform()->position = {0, 0, 0};
+    }
+    ed.Select(id);
+    ed.SetTouchMode(true);
+    ed.SetTool(ved::Tool::Move);
+
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const float vw = 800.0f, vh = 360.0f;
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+
+    // toque em (0.9, 0, 0): DENTRO do cubo (half 0.5 => não; 0.9 fora)
+    // mas DENTRO do raio de alça do eixo X => gizmo ganha
+    const vc::math::Vec4 hp = vp * vc::math::Vec4(0.9f, 0.0f, 0.0f, 1.0f);
+    const float sx = (hp.x / hp.w + 1.0f) * 0.5f * vw;
+    const float sy = (hp.y / hp.w + 1.0f) * 0.5f * vh; // flip já na matriz
+    const ved::Ray ray = ved::ScreenPointToRay(sx, sy, vw, vh, vp);
+
+    const bool grabbed = ed.BeginGizmoDrag(ray);
+    VTEST_CHECK(grabbed); // alça agarrada: objecto/câmara não entram
+    if (grabbed)
+    {
+        VTEST_CHECK(ed.State().gizmoDragging);
+        // durante o drag, ManipulationActive suprime a câmara
+        VTEST_CHECK(ed.ManipulationActive());
+        ed.ViewportUp();
+        VTEST_CHECK(!ed.State().gizmoDragging);
+    }
+
+    // sem selecção: gizmo nunca agarra (tap de selecção segue)
+    ed.ClearSelection();
+    VTEST_CHECK(!ed.BeginGizmoDrag(ray));
+}
+
+VTEST(p3_alvos_toque_pelo_menos_48dp)
+{
+    // P3: alvos de toque >= 48dp no ecrã base 800x360 (câmara a 6u,
+    // FOV 60° => 17.32 px/u no plano do gizmo à distância de referência).
+    // Contrato: com touchMode, o raio de picking do eixo e a meia-
+    // espessura do anel NÃO descem abaixo de touchMinPickRadius/Arc
+    // (=> raio >= 0.54u ≈ 24px+ de RAIO: alvo >= 48dp de diâmetro).
+    ved::Gizmo gz;
+    const ved::GizmoStyle& s = gz.Style();
+    VTEST_CHECK(s.touchMinPickRadius >= 0.54f);
+    VTEST_CHECK(s.touchMinPickArc >= 0.54f);
+
+    // verificação REAL do raio: raio PERPENDICULAR ao plano XY (vem de
+    // +Z) a passar 0.80u ACIMA do eixo X (dentro do mínimo 1.39, FORA
+    // do raio antigo 0.18*2.6=0.468) e em x=1.0 — FORA dos quadros dos
+    // planos (o quadro XY vive em z=0 com |y|<=0.936 e |x|<=0.936).
+    const ved::Ray high{
+        {1.0f, 0.80f, 6.0f},
+        vc::math::Vec3{0.0f, 0.0f, -1.0f}};
+
+    // touch: AGARRA o eixo X (alça com alvo >= 48dp)
+    const ved::GizmoPick pT = gz.Pick(ved::Tool::Move, high,
+                                       vc::math::Mat4::Identity(), true);
+    VTEST_CHECK(pT.hovered);
+    VTEST_CHECK_EQ(pT.axis, 0);
+
+    // rato (mesmo raio): alvo de precisão NÃO agarra
+    const ved::GizmoPick pM = gz.Pick(ved::Tool::Move, high,
+                                       vc::math::Mat4::Identity(), false);
+    VTEST_CHECK(!pM.hovered);
+
+    // contrato numérico: eixo >= 24px de raio (48dp de alvo); anel ~17px
+    // (compromisso: 1.39u fundia os 3 anéis — ver GizmoStyle)
+    VTEST_CHECK(s.touchMinPickRadius * 17.32f >= 24.0f - 1e-3f);
+    VTEST_CHECK(s.touchMinPickArc * 17.32f >= 17.0f - 1e-3f);
+}
+
+VTEST(p3_raio_alinhado_com_rect_da_viewport_paineis)
+{
+    // P3: alinhamento toque/viewport/raio COM PAINÉIS ABERTOS — o
+    // contrato de ScreenPointToRay com o rect da viewport: o toque é
+    // RELATIVO ao rect e o aspect é o do rect (não da janela inteira).
+    // Cenário Android 800x360 com painéis: rail 56 + hier 180 à
+    // esquerda, topo 48, folha 110 => rect livre (236, 48, 384, 202).
+    const float rx = 236.0f, ry = 48.0f, rw = 384.0f, rh = 202.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+
+    // aspect do RECT (384/202), não da janela (800/360)
+    const vc::math::Mat4 vpRect =
+        cam.ProjectionMatrix(rw / rh) * cam.ViewMatrix();
+
+    // toque no CENTRO do rect visível: coordenada local (rw/2, rh/2)
+    const ved::Ray center = ved::ScreenPointToRay(
+        rw * 0.5f, rh * 0.5f, rw, rh, vpRect);
+    // o raio do centro aponta para o ALVO da câmara (0,0,0): o ponto a
+    // distância 6 no raio é ~origem (o que se VÊ no centro da viewport)
+    const vc::math::Vec3 mid = center.origin + center.dir * 6.0f;
+    VTEST_CHECK(mid.Length() < 0.15f); // passa perto do alvo
+
+    // o MESMO toque resolvido pela janela INTEIRA (bug antigo: aspect
+    // 800/360 + coords absolutas) aponta para OUTRO sítio: provar o
+    // desalinhamento que o rect corrige
+    const vc::math::Mat4 vpWin =
+        cam.ProjectionMatrix(800.0f / 360.0f) * cam.ViewMatrix();
+    const ved::Ray wrong = ved::ScreenPointToRay(
+        rw * 0.5f, rh * 0.5f, 800.0f, 360.0f, vpWin);
+    const vc::math::Vec3 midW = wrong.origin + wrong.dir * 6.0f;
+    // com aspecto distinto e NDC diferente, o ponto diverge (prova que
+    // o rect importa; com painéis fechados rw/rh == janela => igual)
+    const float divergence = (mid - midW).Length();
+    VTEST_CHECK(divergence > 0.25f);
+
+    // invariante DPI: mesmas frações do rect => mesmo raio
+    const ved::Ray scaled = ved::ScreenPointToRay(
+        rw, rh, rw * 2.0f, rh * 2.0f, vpRect);
+    const vc::math::Vec3 midS = scaled.origin + scaled.dir * 6.0f;
+    VTEST_CHECK((mid - midS).Length() < 1e-3f);
+}
+
+VTEST(p3_gizmo_mover_rodar_escalar_toque)
+{
+    // P3: os três gestos com touchMode activo (a via Android), sobre o
+    // núcleo — Begin/Update/EndDrag com TRS verificados.
+    const float vw = 800.0f, vh = 360.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+    // a projeção VYGO JÁ faz flip Y (m[1][1]<0) => NDC->ecrã directo
+    const auto toScreen = [&](const vc::math::Vec3& w)
+    {
+        const vc::math::Vec4 h = vp * vc::math::Vec4(w, 1.0f);
+        return std::pair<float, float>(
+            (h.x / h.w + 1.0f) * 0.5f * vw,
+            (h.y / h.w + 1.0f) * 0.5f * vh);
+    };
+
+    // ---------- MOVER (eixo X): o drag é RELATIVO ao ponto de agarre
+    // (BeginDrag fixa o plano; o delta segue o dedo). Grab em x=0.9,
+    // dedo em x=1.2 => posição final ~ +0.3 em X, y/z ~ 0.
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("M");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Move);
+
+        const auto [sx0, sy0] = toScreen({0.9f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vp);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        const auto [sx1, sy1] = toScreen({1.2f, 0.0f, 0.0f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vp);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        VTEST_CHECK(std::abs(t->position.x - 0.3f) < 0.15f); // delta 0.3
+        VTEST_CHECK(std::abs(t->position.y) < 0.2f);
+        VTEST_CHECK(std::abs(t->position.z) < 0.2f);
+        ed.ViewportUp();
+    }
+
+    // ---------- RODAR (anel Y): câmara DIAGONAL (o anel de frente é
+    // degenerado por design — eixo ∥ vista; o editor real usa a câmara
+    // PresetEditor a 45°/30°). Arrasto de (r,0,0) para (0,0,r) no plano
+    // XZ (normal Y) => ~90° em torno de Y.
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("R");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Rotate);
+
+        vo::CameraController camD;
+        camD.SetTarget({0, 0, 0});
+        camD.SetDistance(6.0f);
+        camD.SetYaw(vc::math::Radians(45.0f));
+        camD.SetPitch(vc::math::Radians(30.0f));
+        const vc::math::Mat4 vpD =
+            camD.ProjectionMatrix(vw / vh) * camD.ViewMatrix();
+        const auto toScreenD = [&](const vc::math::Vec3& w)
+        {
+            const vc::math::Vec4 h = vpD * vc::math::Vec4(w, 1.0f);
+            return std::pair<float, float>(
+                (h.x / h.w + 1.0f) * 0.5f * vw,
+                (h.y / h.w + 1.0f) * 0.5f * vh);
+        };
+
+        // anel no plano XZ (normal Y): dois pontos do anel
+        const auto [sx0, sy0] = toScreenD({1.05f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vpD);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        VTEST_CHECK_EQ(ed.State().lastGizmoGrabAxis, 1); // anel Y
+        const auto [sx1, sy1] = toScreenD({0.0f, 0.0f, 1.05f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vpD);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        // rotação aplicada (não-identidade)
+        const vc::math::Quat q = t->rotation;
+        const bool rotated = std::abs(q.x) > 0.05f || std::abs(q.y) > 0.05f ||
+                             std::abs(q.z) > 0.05f || std::abs(q.w) < 0.999f;
+        VTEST_CHECK(rotated);
+        ed.ViewportUp();
+    }
+
+    // ---------- ESCALAR (eixo X): factor > 1 (eixo lateral, sem
+    // ambiguidade com o manipulador uniforme central em vista frontal)
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("S");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Scale);
+
+        const auto [sx0, sy0] = toScreen({1.0f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vp);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        VTEST_CHECK_EQ(ed.State().lastGizmoGrabAxis, 0); // eixo X
+        const auto [sx1, sy1] = toScreen({2.0f, 0.0f, 0.0f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vp);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        VTEST_CHECK(t->scale.x > 1.2f); // esticou em X
+        VTEST_CHECK(std::abs(t->scale.y - 1.0f) < 0.05f);
+        VTEST_CHECK(std::abs(t->scale.z - 1.0f) < 0.05f);
+        ed.ViewportUp();
+    }
+}
+
 int main()
 {
     return vtest::RunAll("FASE1");

@@ -31,4 +31,15 @@ void SetAssetsRebind(void (*fn)(const std::string& rootDir));
 /// B3: liga o AssetManager à bridge (import de imagem/audio no thread SDL).
 void SetAssetsManager(vygo::va::AssetManager* am);
 
+/// P3: rect LIVRE da viewport em px lógicos (chamado pela UI nativa
+/// quando os painéis abrem/fecham; w/h <= 0 => janela inteira). O
+/// editor usa-o no CursorRay/aspecto — toque alinhado com a área
+/// visível mesmo com painéis abertos. Thread-safe (mutex interno).
+void SetAndroidViewportRect(float x, float y, float w, float h);
+
+/// P3: lê/limpa o rect pendente (consumido no hook do frame, thread
+/// SDL). true se houve actualização.
+bool TakeAndroidViewportRect(float* outX, float* outY,
+                             float* outW, float* outH);
+
 } // namespace vygo::vandroid

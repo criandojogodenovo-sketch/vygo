@@ -41,6 +41,10 @@ public final class EditorJni {
     public static native void stopAudio();
     /** B5: ferramenta de navegação do arrasto de 1 dedo (0 orbitar/1 pan/2 zoom). */
     public static native void setCameraNav(int nav);
+    /** P3: rect LIVRE da viewport em px lógicos (sem painéis) — o núcleo
+     *  usa-o para alinhar toque/raio/aspecto com a área visível. */
+    public static native void setViewportRect(float x, float y,
+                                              float w, float h);
     /** B10: encaminha um log Java para o terminal do editor (núcleo). */
     public static native void javaLog(int severity, String tag, String message);
 

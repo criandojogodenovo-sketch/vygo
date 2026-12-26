@@ -199,6 +199,12 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
         // ---- eixos (segmento ignora a zona central: 0.16..1 do eixo)
         const f32 startFrac = 0.16f;
         f32 bestDist = 1e9f;
+        // P3 (>=48dp): raio efetivo com mínimo de toque — o dedo precisa
+        // de um alvo de pelo menos 48dp no ecrã base 800x360
+        const f32 axisRadius = touchMode
+            ? std::max(m_style.pickRadius * ss * touch,
+                       m_style.touchMinPickRadius * ss)
+            : m_style.pickRadius * ss;
         for (int axis = 0; axis < 3; ++axis)
         {
             const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -206,8 +212,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
             const Vec3 segStart = origin + dir * (axisLen * startFrac);
             f32 along = 0.0f;
             const f32 d = RayAxisDistance(ray, segStart, dir, end, &along);
-            const f32 radius = m_style.pickRadius * ss * touch;
-            if (d < radius && d < bestDist)
+            if (d < axisRadius && d < bestDist)
             {
                 bestDist = d;
                 pick.hovered = true;
@@ -248,7 +253,11 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
     else if (tool == Tool::Rotate)
     {
         // círculos nos 3 planos: interseção raio-plano, distância ao anel
-        const f32 arc = m_style.rotatePickArc * ss * touch;
+        // P3 (>=48dp): meia-espessura efetiva com mínimo de toque
+        const f32 arc = touchMode
+            ? std::max(m_style.rotatePickArc * ss * touch,
+                       m_style.touchMinPickArc * ss)
+            : m_style.rotatePickArc * ss;
         const f32 rr = m_style.rotateRadius * ss;
         f32 best = 1e9f;
         for (int axis = 0; axis < 3; ++axis)

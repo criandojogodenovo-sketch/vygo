@@ -29,6 +29,13 @@ struct EditorState
     bool       gizmoDragging = false;
     int        gizmoHoverAxis = -1;
     bool       touchMode = false; // Android — alvos maiores
+    // P3 (toque nos gizmos): último pick AGARRADO (down numa alça) —
+    // o runtime registra no terminal o PONTO TOCADO (ponto de
+    // interseção do raio com a alça, ou a origem do raio quando não
+    // há interseção mensurável) e a ALÇA (código do manipulador).
+    // -1 = nenhum grab desde o último reset.
+    int        lastGizmoGrabAxis = -1;
+    vc::math::Vec3 lastGizmoGrabPoint{};
 };
 
 /// Um registo de undo (transformação de um objeto).
