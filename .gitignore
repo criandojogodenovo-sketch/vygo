@@ -45,3 +45,6 @@ android-sdk/
 
 # testes: raízes temporárias dos suites (TestRoot)
 vtest_*/
+
+# artefactos de verificação local (ECJ)
+*.class
