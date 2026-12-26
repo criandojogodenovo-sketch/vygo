@@ -1831,7 +1831,9 @@ public final class EditorUi {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
         Button imp = new Button(activity);
-        imp.setText("Importar (SAF)");
+        // P5: era "Importar (SAF)" — "SAF" é jargão de sistema; o
+        // utilizador escolhe um FICHEIRO, o mecanismo é irrelevante.
+        imp.setText("Importar ficheiro");
         imp.setTextColor(COL_TEXT);
         imp.setBackgroundColor(COL_PANEL);
         imp.setSingleLine(true);
