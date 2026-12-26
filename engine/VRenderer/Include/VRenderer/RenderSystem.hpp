@@ -38,6 +38,11 @@ struct RenderItem
     vc::math::Vec3 color;      // tint (aplicado à cor do vértice no futuro)
     u32            meshId;     // id do mesh registado
     bool           isLine;     // usa pipeline de linhas (grelha/eixos/gizmos)
+    // P2 (gizmos tapados): desenha DEPOIS de tudo num pipeline de linhas
+    // SEM teste de profundidade — os gizmos do editor ficam SEMPRE
+    // visíveis por cima da geometria. A grelha/eixos mantêm o depth
+    // test (isLine && !isOverlay).
+    bool           isOverlay = false;
     // ---- PBR (M4): se materialId >= 0, usa pipeline PBR + material
     i32            materialId = -1; // -1 = pipeline clássico
     u32            submeshBaseIndex = 0; // primeiro índice (offset no draw)
@@ -336,6 +341,8 @@ private:
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkPipeline       m_solidPipeline = VK_NULL_HANDLE;
     VkPipeline       m_linePipeline = VK_NULL_HANDLE;
+    // P2: pipeline de linhas SEM depth test (gizmos por cima de tudo)
+    VkPipeline       m_lineOverlayPipeline = VK_NULL_HANDLE;
 
     Swapchain      m_swapchain;
     bool           m_swapchainValid = false;

@@ -422,6 +422,11 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             gi.model = vc::math::Mat4::Identity();
             gi.meshId = gizmoId;
             gi.isLine = true;
+            // P2 (gizmos tapados): OVERLAY — pipeline de linhas SEM depth
+            // test, desenhado DEPOIS de toda a geometria: as alças de
+            // Move/Rotate/Scale ficam sempre visíveis por cima dos
+            // objetos (a grelha/eixos mantêm o depth test).
+            gi.isOverlay = true;
             gi.color = {1, 1, 1};
             outItems.push_back(gi);
         }

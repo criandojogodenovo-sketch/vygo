@@ -374,6 +374,18 @@ bool RenderSystem::CreatePipelines()
     dsLine.depthWriteEnable = VK_FALSE;
     dsLine.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
+    // P2 (gizmos tapados): pipeline OVERLAY de linhas — SEM depth test.
+    // Os gizmos do editor (alças de Move/Rotate/Scale) são a ferramenta
+    // de interação: ficarem ocultos atrás do próprio objeto seleccionado
+    // tornava impossível agarrar a alça. Desenhados DEPOIS de toda a
+    // geometria com este pipeline, ficam SEMPRE visíveis (a grelha e os
+    // eixos do mundo mantêm o dsLine com depth test).
+    VkPipelineDepthStencilStateCreateInfo dsLineOverlay{};
+    dsLineOverlay.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dsLineOverlay.depthTestEnable = VK_FALSE;
+    dsLineOverlay.depthWriteEnable = VK_FALSE;
+    dsLineOverlay.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+
     VkPipelineColorBlendAttachmentState blend{};
     blend.blendEnable = VK_FALSE;
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
@@ -451,12 +463,16 @@ bool RenderSystem::CreatePipelines()
     pci.pDepthStencilState = &dsLine;
     const bool ok2 = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_linePipeline) == VK_SUCCESS;
 
+    // P2: overlay de linhas (gizmos) — mesma IA/ shaders, SEM depth test
+    pci.pDepthStencilState = &dsLineOverlay;
+    const bool ok3 = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_lineOverlayPipeline) == VK_SUCCESS;
+
     vkDestroyShaderModule(dev, vertSolid, nullptr);
     vkDestroyShaderModule(dev, fragSolid, nullptr);
     vkDestroyShaderModule(dev, vertLine, nullptr);
     vkDestroyShaderModule(dev, fragLine, nullptr);
 
-    if (!ok1 || !ok2)
+    if (!ok1 || !ok2 || !ok3)
     {
         if (g_rsHub)
             g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 36),
@@ -1111,31 +1127,56 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
     // 3. linhas POR ÚLTIMO (grelha, eixos, gizmos) — overlay de tudo.
     //    M7 FIX B: vkCmdSetLineWidth com clamp do device (1px era
     //    subpíxel em DPI ~2.75: gizmo invisível).
+    //    P2: as linhas comuns (grelha/eixos: isLine && !isOverlay) mantêm
+    //    o pipeline COM depth test; os OVERLAY (gizmos do editor) vão
+    //    num 2.º passe com o pipeline SEM depth test e linhas MAIS
+    //    GROSSAS — o gizmo é a ferramenta de interação e tem de estar
+    //    sempre visível, por cima da geometria.
     bool boundLine = false;
-    for (const RenderItem& item : items)
+    bool boundOverlay = false;
+    for (int pass = 0; pass < 2; ++pass)
     {
-        if (!item.isLine) continue;
-        if (item.meshId < 0 || static_cast<usize>(item.meshId) >= m_meshes.size()) continue;
-        const GpuMesh& mesh = m_meshes[static_cast<usize>(item.meshId)];
-        if (mesh.vertexBuffer == VK_NULL_HANDLE) continue;
-
-        if (!boundLine)
+        const bool overlayPass = (pass == 1);
+        for (const RenderItem& item : items)
         {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipeline);
-            vkCmdSetLineWidth(cmd, 2.0f < m_maxLineWidth ? 2.0f : m_maxLineWidth);
-            boundLine = true;
+            if (!item.isLine) continue;
+            if (item.isOverlay != overlayPass) continue;
+            if (item.meshId < 0 || static_cast<usize>(item.meshId) >= m_meshes.size()) continue;
+            const GpuMesh& mesh = m_meshes[static_cast<usize>(item.meshId)];
+            if (mesh.vertexBuffer == VK_NULL_HANDLE) continue;
+
+            if (overlayPass)
+            {
+                if (!boundOverlay)
+                {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                      m_lineOverlayPipeline);
+                    // P2: linhas do gizmo MAIS GROSSAS que a grelha
+                    // (clamp do device — wideLines quando disponível)
+                    const f32 w = 3.0f < m_maxLineWidth ? 3.0f : m_maxLineWidth;
+                    vkCmdSetLineWidth(cmd, w);
+                    boundOverlay = true;
+                }
+            }
+            else if (!boundLine)
+            {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  m_linePipeline);
+                vkCmdSetLineWidth(cmd, 2.0f < m_maxLineWidth ? 2.0f : m_maxLineWidth);
+                boundLine = true;
+            }
+
+            PushConstants push;
+            push.model = item.model;
+            push.viewProj = viewProj;
+            vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
+                               0, sizeof(PushConstants), &push);
+
+            const VkDeviceSize offset = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer, &offset);
+            vkCmdDraw(cmd, mesh.vertexCount, 1, 0, 0);
+            m_stats.drawCalls++;
         }
-
-        PushConstants push;
-        push.model = item.model;
-        push.viewProj = viewProj;
-        vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
-                           0, sizeof(PushConstants), &push);
-
-        const VkDeviceSize offset = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer, &offset);
-        vkCmdDraw(cmd, mesh.vertexCount, 1, 0, 0);
-        m_stats.drawCalls++;
     }
 
     // overlay do editor (ImGui): dentro do render pass, após a cena.
@@ -1372,6 +1413,7 @@ void RenderSystem::Shutdown()
     m_swapchain.Destroy();
 
     if (m_linePipeline)   vkDestroyPipeline(dev, m_linePipeline, nullptr);
+    if (m_lineOverlayPipeline) vkDestroyPipeline(dev, m_lineOverlayPipeline, nullptr); // P2
     if (m_solidPipeline)  vkDestroyPipeline(dev, m_solidPipeline, nullptr);
     if (m_pipelineLayout) vkDestroyPipelineLayout(dev, m_pipelineLayout, nullptr);
     if (m_renderPass)     vkDestroyRenderPass(dev, m_renderPass, nullptr);
@@ -1379,6 +1421,7 @@ void RenderSystem::Shutdown()
 
     // anular tudo: Shutdown() é idempotente e o destrutor pode chamar de novo
     m_linePipeline = VK_NULL_HANDLE;
+    m_lineOverlayPipeline = VK_NULL_HANDLE; // P2
     m_solidPipeline = VK_NULL_HANDLE;
     m_pipelineLayout = VK_NULL_HANDLE;
     m_renderPass = VK_NULL_HANDLE;

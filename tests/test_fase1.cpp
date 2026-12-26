@@ -853,6 +853,92 @@ VTEST(f1_layout_persistencia_roundtrip)
     std::filesystem::remove_all(dir);
 }
 
+// ============================================== P2: gizmos por cima
+
+VTEST(p2_gizmos_overlay_sem_depth_grelha_mantem)
+{
+    // P2 (gizmos tapados pelos objetos): gate de regressão textual
+    // (padrão B1 do repo; o draw real é evidenciado pelo E2E lavapipe).
+    // Contratos:
+    //   1) RenderSystem.cpp cria um pipeline de linhas SEM depth test
+    //      (dsLineOverlay: depthTestEnable = VK_FALSE);
+    //   2) o RecordCommandBuffer desenha em 2 passes: primeiro as
+    //      linhas COM depth (grelha/eixos), DEPOIS as isOverlay com o
+    //      pipeline overlay e linha MAIS GROSSA (3.0 vs 2.0);
+    //   3) SceneRenderer.cpp submete o mesh "__gizmo_frame" com
+    //      isOverlay = true (a grelha "__grid_frame" e os eixos ficam
+    //      com isOverlay = false);
+    //   4) Gizmo::BuildLines: pontas reforçadas (chevron duplo no Move,
+    //      seta adicional no Scale).
+    const std::string srcDir(VYGO_TEST_SRC_DIR);
+
+    // --- RenderSystem.cpp ---
+    std::FILE* f = std::fopen((srcDir + "/RenderSystem.cpp").c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string rs;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) rs.append(buf, n);
+    std::fclose(f);
+
+    // 1) pipeline overlay sem depth test
+    const usize dso = rs.find("dsLineOverlay");
+    VTEST_CHECK(dso != std::string::npos);
+    const std::string dsBlock = rs.substr(dso, 400);
+    VTEST_CHECK(dsBlock.find("depthTestEnable = VK_FALSE") != std::string::npos);
+    VTEST_CHECK(dsBlock.find("depthWriteEnable = VK_FALSE") != std::string::npos);
+    // criado de facto (vkCreateGraphicsPipelines -> m_lineOverlayPipeline)
+    VTEST_CHECK(rs.find("m_lineOverlayPipeline) == VK_SUCCESS") != std::string::npos);
+    // libertado no shutdown
+    VTEST_CHECK(rs.find("vkDestroyPipeline(dev, m_lineOverlayPipeline") !=
+                std::string::npos);
+
+    // 2) dois passes: overlay DEPOIS das linhas comuns; largura maior
+    const usize passLoop = rs.find("for (int pass = 0; pass < 2; ++pass)");
+    VTEST_CHECK(passLoop != std::string::npos);
+    const std::string passBlock = rs.substr(passLoop, 2400);
+    VTEST_CHECK(passBlock.find("m_lineOverlayPipeline") != std::string::npos);
+    VTEST_CHECK(passBlock.find("3.0f < m_maxLineWidth") != std::string::npos); // gizmo
+    const usize passLine2 = passBlock.find("2.0f < m_maxLineWidth");
+    VTEST_CHECK(passLine2 != std::string::npos); // grelha mantém 2.0
+    // overlay só no 2.º passe
+    VTEST_CHECK(passBlock.find("const bool overlayPass = (pass == 1)") !=
+                std::string::npos);
+
+    // --- SceneRenderer.cpp ---
+    std::FILE* fsr = std::fopen((srcDir + "/SceneRenderer.cpp").c_str(), "r");
+    VTEST_CHECK(fsr != nullptr);
+    if (fsr == nullptr) return;
+    std::string sr;
+    while ((n = std::fread(buf, 1, sizeof(buf), fsr)) > 0) sr.append(buf, n);
+    std::fclose(fsr);
+    // 3) gizmo overlay; grelha/eixos NÃO
+    const usize gz = sr.find("\"__gizmo_frame\"");
+    VTEST_CHECK(gz != std::string::npos);
+    const std::string gzBlock = sr.substr(gz, 700);
+    VTEST_CHECK(gzBlock.find("isOverlay = true") != std::string::npos);
+    const usize grid = sr.find("\"__grid_frame\"");
+    VTEST_CHECK(grid != std::string::npos);
+    const std::string gridBlock = sr.substr(grid, 500);
+    VTEST_CHECK(gridBlock.find("isOverlay") == std::string::npos);
+
+    // 4) pontas reforçadas no Gizmo.cpp (Move: 2.º chevron; Scale: seta)
+    std::FILE* fg = std::fopen(
+        (srcDir + "/../../VEditor/Source/Gizmo.cpp").c_str(), "r");
+    VTEST_CHECK(fg != nullptr);
+    if (fg == nullptr) return;
+    std::string gzSrc;
+    while ((n = std::fread(buf, 1, sizeof(buf), fg)) > 0) gzSrc.append(buf, n);
+    std::fclose(fg);
+    VTEST_CHECK(gzSrc.find("2.º chevron (dobrado)") != std::string::npos);
+    VTEST_CHECK(gzSrc.find("CHEVRON") != std::string::npos);
+
+    // contract do RenderItem: default isOverlay=false (grelha sem mudança)
+    vr::RenderItem item{};
+    VTEST_CHECK(!item.isOverlay);
+}
+
 int main()
 {
     return vtest::RunAll("FASE1");
