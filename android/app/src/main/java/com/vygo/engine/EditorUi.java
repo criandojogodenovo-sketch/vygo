@@ -1695,7 +1695,9 @@ public final class EditorUi {
         } catch (Exception ignored) { }
     }
 
-    private String lastAssetsRaw = ""; // P6: diff da lista de assets
+    private String lastAssetsRaw = null; // P6: diff da lista de assets
+    // (null = AINDA NÃO construída: o cabeçalho com o botão Importar
+    //  tem de ser montado UMA vez mesmo com a lista VAZIA)
 
     private void refreshBottom() {
         if (bottomTab < 0) return;
@@ -1706,7 +1708,7 @@ public final class EditorUi {
                 termScroller.addView(assetsList, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-                lastAssetsRaw = ""; // força rebuild ao montar
+                lastAssetsRaw = null; // força rebuild ao montar
             }
             // P6: a lista de assets TEM de actualizar (o import SAF
             // acrescenta ficheiros depois de a folha estar aberta —
@@ -1770,10 +1772,15 @@ public final class EditorUi {
         // P6: diff — só reconstrói quando a lista do projecto MUDOU (o
         // import SAF acrescenta entradas; sem isto a lista estava
         // congelada ou reconstruía a cada 100ms roubando os toques).
+        // P1 (botão Importar ausente): o diff usa null como "nunca
+        // construída" — com a lista VAZIA o diff anterior ("") fazia
+        // return ANTES de montar o cabeçalho, e o botão Importar não
+        // existia. O cabeçalho (botão + nota) monta SEMPRE na 1.ª vez;
+        // a lista de entradas é que segue o diff.
         String raw;
         try { raw = EditorJni.getAssets(); }
         catch (Exception e) { return; }
-        if (raw == null) return;
+        if (raw == null) raw = "";
         if (raw.equals(lastAssetsRaw)) return;
         lastAssetsRaw = raw;
         assetsList.removeAllViews();
@@ -1805,8 +1812,14 @@ public final class EditorUi {
         // B3: lista dos assets DO PROJECTO (núcleo): modelos, imagens e
         // áudio com metadata; imagem abre PRÉVIA, áudio REPRODUZ (núcleo)
         // P6: raw já veio do diff em cima (uma chamada só por mudança)
+        // P1: lista vazia => mensagem visível (o botão Importar já está
+        // no cabeçalho — nunca fica a folha vazia sem ação disponível)
         try {
-            if (!raw.isEmpty())
+            if (raw.isEmpty())
+                assetsList.addView(textView(
+                        "(sem assets no projecto — usa Importar)",
+                        12, COL_TEXT_DIM));
+            else
                 for (String line : raw.split("\n")) {
                     String[] f = line.split("\\|");
                     if (f.length < 4) continue;
