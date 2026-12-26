@@ -1423,13 +1423,14 @@ public final class EditorUi {
         head.setPadding(dp(4), 0, dp(4), 0);
         head.setBackgroundColor(COL_PANEL_HI);
 
-        // pega de arrasto (altura ajustável por gesto) — 28x28 no início
-        View handle = new View(activity);
-        android.graphics.drawable.GradientDrawable hd =
-                new android.graphics.drawable.GradientDrawable();
-        hd.setColor(COL_TEXT_DIM);
-        hd.setCornerRadius(dp(2));
-        handle.setBackground(hd);
+        // pega de arrasto (altura ajustável por gesto) — FIX do
+        // "quadrado cinzento": era uma View com GradientDrawable cheio
+        // (COL_TEXT_DIM) que se lia como um botão sem função. Agora é
+        // um ícone de grip (2 traços, como o ic_menu) — ícone real,
+        // alvo táctil mantido (28x28).
+        ImageView handle = new ImageView(activity);
+        handle.setImageDrawable(VectorIcons.get(activity, "drag_handle"));
+        handle.setColorFilter(COL_TEXT_DIM);
         handle.setOnTouchListener(new View.OnTouchListener() {
             float startY = 0;
             int startH = 0;
@@ -1739,29 +1740,26 @@ public final class EditorUi {
 
     private void refreshBottom() {
         if (bottomTab < 0) return;
-        ViewGroup host = (ViewGroup) terminalList.getParent();
-        if (bottomTab == 1) {
-            if (host != termScroller) { // mostrar assets
-                termScroller.removeAllViews();
-                termScroller.addView(assetsList, new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-                lastAssetsRaw = null; // força rebuild ao montar
-            }
-            // P6: a lista de assets TEM de actualizar (o import SAF
-            // acrescenta ficheiros depois de a folha estar aberta —
-            // antes só se construía UMA vez e os novos assets nunca
-            // apareciam até reabrir a app).
-            refreshAssets();
-        } else {
-            if (host != termScroller) { // mostrar terminal de novo
-                termScroller.removeAllViews();
-                termScroller.addView(terminalList, new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-            }
-            refreshTerminal();
+        // FIX (alternar Terminal/Assets): o teste de parente era feito
+        // SEMPRE sobre o terminalList — como o terminalList nasce
+        // anexado ao termScroller, 'host != termScroller' era sempre
+        // FALSO e a assetsList NUNCA era anexada: com a aba Assets
+        // seleccionada continuava a ver-se o terminal. O teste corre
+        // agora sobre o CONTENTE da aba ACTIVA.
+        ViewGroup content = bottomTab == 1 ? assetsList : terminalList;
+        if (content.getParent() != termScroller) {
+            termScroller.removeAllViews();
+            termScroller.addView(content, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (bottomTab == 1)
+                lastAssetsRaw = null; // força rebuild ao montar assets
         }
+        // actualizar a lista da aba ACTIVA (assets: o import SAF
+        // acrescenta ficheiros com a folha aberta; terminal: novos
+        // registos do núcleo).
+        if (bottomTab == 1) refreshAssets();
+        else refreshTerminal();
     }
 
     private void refreshTerminal() {
