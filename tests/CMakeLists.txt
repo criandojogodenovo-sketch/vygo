@@ -88,3 +88,27 @@ target_compile_definitions(vygo_test_fase1 PRIVATE
     VYGO_TEST_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../engine/VRenderer/Source")
 target_link_libraries(vygo_test_fase1 PRIVATE vygo_engine)
 add_test(NAME fase1 COMMAND vygo_test_fase1)
+
+# ETAPA 4: suites das etapas 1-3 (comandos, objectos, serialização,
+# retro-compatibilidade). Testes que exigem dispositivo saem como NOT
+# TESTED (VTEST_SKIP) — nunca PASS.
+add_executable(vygo_test_etapas test_etapas.cpp)
+target_link_libraries(vygo_test_etapas PRIVATE vygo_engine)
+add_test(NAME etapas COMMAND vygo_test_etapas)
+
+# A4 (evidência local): cenas de iluminação do gen_light_shots.sh
+# carregam no serializer (a CI gera as capturas reais com lavapipe).
+# O teste gera as cenas com o MESMO script da CI e valida-as.
+add_executable(vygo_test_light_scenes test_light_scenes.cpp)
+target_link_libraries(vygo_test_light_scenes PRIVATE vygo_engine)
+add_test(NAME light_scenes COMMAND vygo_test_light_scenes
+         ${CMAKE_CURRENT_BINARY_DIR}/light_scenes)
+add_custom_command(TARGET vygo_test_light_scenes PRE_BUILD
+    COMMAND ${CMAKE_COMMAND} -E env BASH_ENV= bash ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/gen_light_shots.sh
+            ${CMAKE_CURRENT_BINARY_DIR}/light_scenes $<TARGET_FILE:vygo-editor> || true)
+
+# Bloco 8 (captura de crash): relatório em ficheiro, incidentes sem
+# crash, aviso de arranque; via do sinal com fork+SIGSEGV (POSIX only).
+add_executable(vygo_test_crash test_crash.cpp)
+target_link_libraries(vygo_test_crash PRIVATE vygo_engine)
+add_test(NAME crash COMMAND vygo_test_crash)

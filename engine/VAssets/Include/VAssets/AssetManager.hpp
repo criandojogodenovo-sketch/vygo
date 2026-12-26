@@ -39,7 +39,17 @@ enum class AssetState : u8
 };
 
 /// Tipo de asset (extensível).
-enum class AssetKind : u8 { Model, Texture, Material, Count };
+enum class AssetKind : u8 { Model, Texture, Material, Audio, Count };
+
+/// Informação de um asset DO PROJECTO (varrimento de Assets/ + cache) —
+/// alimenta as UIs (Android/ImGui) e o teste de reabertura (bloco 6).
+struct AssetInfo
+{
+    AssetKind   kind = AssetKind::Model;
+    std::string path;    // relativo à raiz ("Assets/Textures/x.png")
+    std::string meta;    // "512x512" | "44100 Hz · 2ch · 3.2 s" | ""
+    bool        cached = false; // presente no cache RAM desta sessão
+};
 
 /// Entrada do cache.
 struct AssetEntry
@@ -52,7 +62,8 @@ struct AssetEntry
     u64 sourceMtime = 0;       // mtime do fonte no import (reimport)
     std::shared_ptr<ImportedModel> model;  // kind==Model
     std::string error;         // state==Failed
-    u32 useCount = 0;          // referências de VObjects (libertação)
+    std::string meta;           // bloco 3: dimensões (Texture) / duração (Audio)
+    u32 useCount = 0;           // referências de VObjects (libertação)
 };
 
 /// Resultado de operações (mensagem humana em pt).
@@ -114,6 +125,35 @@ public:
     /// testes.
     [[nodiscard]] std::vector<std::string> ExtractEmbeddedImages(
         const std::string& sourcePath, const std::string& targetDir);
+
+    // ------------------------------------------------ bloco 3: imagem/áudio
+
+    /// Importa uma IMAGEM (PNG/JPG/JPEG) ou ÁUDIO (OGG/WAV) para os
+    /// assets do projecto: valida que descodifica, copia para
+    /// Assets/Textures ou Assets/Audio quando o fonte está fora, e
+    /// regista com metadata (dimensões / canais·taxa·duração). Camada
+    /// PARTILHADA: Android (SAF) e desktop usam a mesma via.
+    [[nodiscard]] AssetResult ImportAsset(const std::string& sourcePath);
+
+    /// Assets do PROJECTO em disco (varrimento recursivo de Assets/):
+    /// modelos (.glb/.gltf/.v3d), imagens (.png/.jpg/.jpeg), áudio
+    /// (.ogg/.wav) — cache + o que estiver no disco (sobrevive a
+    /// reabrir o projecto). Ordem estável: Model, Texture, Audio.
+    [[nodiscard]] std::vector<AssetInfo> ProjectAssets() const;
+
+    /// Metadata de imagem (PNG/JPG) sem descodificar por inteiro
+    /// (stbi_info). Devolve false + motivo quando ilegível.
+    [[nodiscard]] static bool ImageInfo(const u8* data, usize size,
+                                         u32* w, u32* h,
+                                         std::string* outError);
+
+    /// Metadata de áudio (WAV PCM/float ou OGG Vorbis): taxa, canais e
+    /// duração em segundos (WAV: chunks fmt/data; OGG: granulepos da
+    /// última página / taxa do cabeçalho vorbis). PARSER puro — não
+    /// descodifica PCM (a descodificação vive no AudioPreview).
+    [[nodiscard]] static bool AudioInfo(const u8* data, usize size,
+                                        u32* rate, u32* channels,
+                                        f64* seconds, std::string* outError);
 
     // ------------------------------------------------------------ query
 

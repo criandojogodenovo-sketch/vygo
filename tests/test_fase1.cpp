@@ -17,14 +17,22 @@
 #include "VRenderer/Geometry.hpp"
 #include "VAssets/GltfImporter.hpp"
 #include "VRenderer/RenderSystem.hpp"
+#include "VRenderer/Swapchain.hpp"
+#include "VObjects/CameraController.hpp"
+#include "VEditor/ProjectManager.hpp"
+#include "VEditor/SceneSerializer.hpp"
+#include "VEditor/EditorCommands.hpp"
 #include "VObjects/Object.hpp"
 #include "VScene/Scene.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <string>
 #include <cstdio>
 #include <filesystem>
+#include <thread>
+#include "VDiagnostics/StdioCapture.hpp"
 
 using namespace vygo;
 using vygo::vc::math::Quat;
@@ -246,21 +254,42 @@ VTEST(f1_selecao_toque_objeto_certo)
 
 VTEST(f1_selecao_toque_vazio_desseleciona)
 {
-    // P0.3: tocar no VAZIO desseleciona (ClearSelection via ViewportDown)
+    // P0.3 + AUDITORIA A3: tocar no VAZIO desselecciona — mas SÓ no TAP
+    // (up sem arrasto). O ViewportDown arma; ViewportTap decide.
     vs::SceneManager scene;
     ved::Editor editor;
     editor.BindScene(&scene);
     editor.CreateObjectWithMesh("Cubo", "cube");
     VTEST_CHECK(editor.Selected() != nullptr); // Create seleciona
 
-    // toque longe de tudo => desseleciona
-    const bool any = editor.ViewportDown({{50, 50, 0}, {0, 0, 1}});
-    VTEST_CHECK(!any);
+    // toque longe de tudo: down (arma) + tap => desseleciona
+    editor.ViewportDown({{50, 50, 0}, {0, 0, 1}});
+    editor.ViewportTap({{50, 50, 0}, {0, 0, 1}});
     VTEST_CHECK(editor.Selected() == nullptr);
 
     // e re-selecionar volta a dar objeto
-    VTEST_CHECK(editor.ViewportDown({{0, 0, 8}, {0, 0, -1}}));
+    editor.ViewportDown({{0, 0, 8}, {0, 0, -1}});
+    editor.ViewportTap({{0, 0, 8}, {0, 0, -1}});
     VTEST_CHECK(editor.Selected() != nullptr);
+}
+
+VTEST(f1_a3_arrasto_nao_desselecciona)
+{
+    // A3: orbitar/pan (arrasto do mesmo toque) NÃO desselecciona — só o
+    // toque curto (sem arrasto) no vazio desselecciona.
+    vs::SceneManager scene;
+    ved::Editor editor;
+    editor.BindScene(&scene);
+    editor.CreateObjectWithMesh("Cubo", "cube");
+    VTEST_CHECK(editor.Selected() != nullptr);
+
+    // down no vazio + MOVE (arrasto além do slop) + up: SEM tap
+    const ved::Ray downRay{{50, 50, 0}, {0, 0, 1}};
+    editor.ViewportDown(downRay);
+    // 0.05 em unidades do near plane >> slop (0.02)
+    editor.ViewportMove({{50, 55, 0}, {0, 0, 1}});
+    editor.ViewportTap({{50, 55, 0}, {0, 0, 1}}); // tap ignorado (houve arrasto)
+    VTEST_CHECK(editor.Selected() != nullptr); // selecção intacta
 }
 
 // ============================================== P1.4: Move/Scale por eixo
@@ -480,6 +509,319 @@ VTEST(f1_suboptimal_politica_recriacao)
                 std::string::npos); // sem bloco de recriação p/ suboptimal
 }
 
+// ============================================== Bloco 1: restauro janela
+
+VTEST(f1_b1_swapchain_morta_sem_crash)
+{
+    // Bloco 1: AcquireNext com swapchain destruída (o estado deixado por
+    // um RecreateSurface falhado ao voltar do selector SAF) tem de
+    // devolver false SEM chamar vkAcquireNextImageKHR com handles
+    // mortos — era o crash nativo "a app fecha ao importar".
+    vr::Swapchain sw;
+    u32 idx = 999;
+    bool recreate = true;
+    VTEST_CHECK(!sw.AcquireNext(VK_NULL_HANDLE, &idx, &recreate));
+    VTEST_CHECK(!recreate);
+    // Destroy em swapchain vazia: idempotente, sem crash
+    sw.Destroy();
+}
+
+VTEST(f1_b1_recreate_ordem_superficie_primeiro)
+{
+    // Bloco 1: contrato da ordem segura (gate de regressão textual como
+    // o P1.8 — o caminho real é exercido pelo E2E lavapipe com
+    // --recreate e pelo emulador):
+    //   1) a NOVA VkSurfaceKHR é criada ANTES de destruir a antiga;
+    //   2) falhar a nova superfície deixa a antiga intacta.
+    const std::string srcPath = std::string(VYGO_TEST_SRC_DIR) +
+                                "/RenderSystem.cpp";
+    std::FILE* f = std::fopen(srcPath.c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string src;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+    std::fclose(f);
+    const usize pos = src.find("RenderSystem::RecreateSurface");
+    VTEST_CHECK(pos != std::string::npos);
+    const std::string body = src.substr(pos, 3500);
+    // a criação da nova superfície vem ANTES de qualquer destruição
+    const usize createNew = body.find("CreateVulkanSurface");
+    const usize destroyFirst = body.find("vkDestroySurfaceKHR");
+    VTEST_CHECK(createNew != std::string::npos);
+    VTEST_CHECK(destroyFirst != std::string::npos);
+    VTEST_CHECK(createNew < destroyFirst);
+    // falha na nova superfície mantém a antiga (return sem destruir)
+    const usize failKeep = body.find("mantida a superfície anterior");
+    VTEST_CHECK(failKeep != std::string::npos);
+    // o reset da fence só depois do acquire com sucesso
+    const std::string rf = src.substr(src.find("RenderSystem::RenderFrame"));
+    VTEST_CHECK(rf.find("vkResetFences") != std::string::npos);
+    const usize resetPos = rf.find("vkResetFences");
+    const usize acquirePos = rf.find("AcquireNext");
+    VTEST_CHECK(acquirePos < resetPos);
+}
+
+VTEST(p5_surface_lost_recria_uma_vez_espera_valida)
+{
+    // P5 (SURFACE_LOST / "superficie sem formatos"): gate de regressão
+    // textual (o caminho Vulkan real exige dispositivo — telemóvel ou
+    // lavapipe E2E):
+    //   1) o AcquireNext reporta SURFACE_LOST em parâmetro PRÓPRIO (não
+    //      fica confundido com o recreate comum);
+    //   2) o RenderFrame NÃO chama Swapchain::Recreate sobre a superfície
+    //      morta (era a origem de "superficie sem formatos": 0 formatos
+    //      => swapchain destruída para sempre);
+    //   3) chama RecreateSurface UMA vez (superfície pela plataforma) e,
+    //      se falhar, SALTA o frame (espera pelo próximo restauro).
+    const std::string srcPath = std::string(VYGO_TEST_SRC_DIR) +
+                                "/RenderSystem.cpp";
+    std::FILE* f = std::fopen(srcPath.c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string src;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) src.append(buf, n);
+    std::fclose(f);
+
+    // corpo do RenderFrame (do nome até ao fim do acquire-fail block)
+    const usize framePos = src.find("RenderSystem::RenderFrame");
+    VTEST_CHECK(framePos != std::string::npos);
+    const std::string rf = src.substr(framePos, 4200);
+
+    // 1) surfaceLost é lido do AcquireNext e tratado ANTES do recreate
+    const usize lostPos = rf.find("surfaceLost");
+    const usize recPos = rf.find("if (recreate)");
+    VTEST_CHECK(lostPos != std::string::npos);
+    VTEST_CHECK(recPos != std::string::npos);
+    VTEST_CHECK(lostPos < recPos);
+
+    // 2) dentro do ramo surfaceLost: RecreateSurface UMA vez; falha =>
+    //    Skip (espera), nunca Swapchain::Recreate sobre a morta
+    const usize branch = rf.find("if (surfaceLost)");
+    VTEST_CHECK(branch != std::string::npos);
+    const std::string body = rf.substr(branch, recPos - branch);
+    VTEST_CHECK(body.find("RecreateSurface") != std::string::npos);
+    VTEST_CHECK(body.find("FrameResult::Skip") != std::string::npos);
+    // o ramo NÃO contém a recriação comum da swapchain (que usava a
+    // superfície morta)
+    VTEST_CHECK(body.find("m_swapchain.Recreate") == std::string::npos);
+
+    // 3) AcquireNext (Swapchain.cpp): SURFACE_LOST => outSurfaceLost,
+    //    NÃO outRecreate (não basta recriar a swapchain)
+    const std::string swPath = std::string(VYGO_TEST_SRC_DIR) +
+                               "/Swapchain.cpp";
+    std::FILE* fs = std::fopen(swPath.c_str(), "r");
+    VTEST_CHECK(fs != nullptr);
+    if (fs != nullptr)
+    {
+        std::string sw;
+        while ((n = std::fread(buf, 1, sizeof(buf), fs)) > 0) sw.append(buf, n);
+        std::fclose(fs);
+        const usize sl = sw.find("VK_ERROR_SURFACE_LOST_KHR");
+        VTEST_CHECK(sl != std::string::npos);
+        // o bloco SURFACE_LOST liga o flag próprio e DESLIGA o recreate
+        const std::string block = sw.substr(sl, 1400);
+        VTEST_CHECK(block.find("*outSurfaceLost = true") != std::string::npos);
+        VTEST_CHECK(block.find("*outRecreate = false") != std::string::npos);
+    }
+
+    // unitário: AcquireNext com swapchain destruída devolve false SEM
+    // recreate e SEM surfaceLost (estado Bloco 1: skip simples)
+    vr::Swapchain sw2;
+    u32 idx2 = 777;
+    bool rec2 = true, lost2 = true;
+    VTEST_CHECK(!sw2.AcquireNext(VK_NULL_HANDLE, &idx2, &rec2, &lost2));
+    VTEST_CHECK(!rec2);
+    VTEST_CHECK(!lost2);
+}
+
+// ============================================== B4: nomes repetidos
+
+VTEST(f1_b4_projecto_repetido_recusado)
+{
+    // B4: criar por cima de um projecto existente destruía o manifesto
+    // silenciosamente — o núcleo recusa com erro explícito.
+    ved::ProjectDesc d;
+    const std::string root = "vtest_b4_dup";
+    std::filesystem::remove_all(root);
+    VTEST_CHECK(ved::ProjectManager::Create(root, "Um", &d).ok);
+    ved::ProjectDesc d2;
+    const ved::ProjectError e = ved::ProjectManager::Create(root, "Outro", &d2);
+    VTEST_CHECK(!e.ok);
+    VTEST_CHECK(e.message.find("repetido") != std::string::npos ||
+                e.message.find("ja existe") != std::string::npos);
+    // e o manifesto ORIGINAL sobrevive
+    VTEST_CHECK(std::filesystem::exists(root + "/project.vygo"));
+    std::filesystem::remove_all(root);
+}
+
+// ============================================== B9: mundo grande
+
+VTEST(f1_b9_grelha_infinita)
+{
+    // grelha centrada na câmara com fade: linhas ±R, principais cada 10,
+    // cor desvanece para o fundo (sem blend no pipeline de linhas)
+    const vr::GeneratedMesh g1 = vr::MakeGridInfinite(0.0f, 0.0f, 30.0f);
+    VTEST_CHECK(g1.vertices.size() > 4);
+    // deslocar a câmara move a grelha (snap a 1u): linhas mudam de sítio
+    const vr::GeneratedMesh g2 = vr::MakeGridInfinite(3.5f, 7.5f, 30.0f);
+    VTEST_CHECK(g1.vertices.size() == g2.vertices.size());
+    bool anyMoved = false;
+    for (usize i = 0; i < g1.vertices.size(); ++i)
+        if (std::abs(g1.vertices[i].x - g2.vertices[i].x) > 1e-4f ||
+            std::abs(g1.vertices[i].z - g2.vertices[i].z) > 1e-4f)
+        { anyMoved = true; break; }
+    VTEST_CHECK(anyMoved);
+    // vértices dentro do raio pedido RELATIVOS AO CENTRO snapped
+    // (a grelha SEGUE a câmara: c0=floor(3.5)=3, c1=floor(7.5)=7, half=30)
+    const f32 ecx = 3.0f, ecz = 7.0f, tol = 1.0f;
+    for (const auto& v : g2.vertices)
+    {
+        VTEST_CHECK(std::abs(v.x - ecx) <= 30.0f + tol);
+        VTEST_CHECK(std::abs(v.z - ecz) <= 30.0f + tol);
+    }
+    // fade: existe pelo menos uma linha com cor de fundo (borda) e uma
+    // viva (centro)
+    f32 maxC = 0.0f, minC = 1.0f;
+    for (const auto& v : g1.vertices)
+    {
+        const f32 c = (v.r + v.g + v.b) / 3.0f;
+        maxC = std::max(maxC, c);
+        minC = std::min(minC, c);
+    }
+    VTEST_CHECK(maxC > minC + 0.02f); // contraste centro<>borda
+}
+
+VTEST(f1_b9_camara_mundo_grande)
+{
+    // far 10000 (era 200), zoom até 5000 (era 500), near dinâmico ~1% da
+    // distância (z-fighting) — sem limites artificiais de posição
+    vo::CameraController cam;
+    cam.PresetEditor();
+    VTEST_CHECK(cam.FarPlane() >= 10000.0f - 0.5f);
+    cam.SetDistance(4200.0f);
+    VTEST_CHECK(cam.Distance() >= 4199.0f); // dentro do novo limite
+    cam.SetDistance(9000.0f);
+    VTEST_CHECK(cam.Distance() <= 5000.5f);  // clamp em ~5000
+    // near dinâmico: 1% da distância, clamp 0.05..2
+    cam.SetDistance(300.0f);
+    const vc::math::Mat4 p = cam.ProjectionMatrix(16.0f / 9.0f);
+    (void)p;
+    VTEST_CHECK(cam.NearPlane() >= 0.05f - 1e-6f);
+    // posição a 5000 unidades sobrevive ao round-trip do .vscene
+    vs::SceneManager scene;
+    ved::EditorCommands::NewProject("vtest_b9_5000", "T", nullptr);
+    const vc::ObjectId id = scene.CreateObject("Longe");
+    if (vo::VObject* o = scene.Find(id))
+        o->GetTransform()->position = {5000.0f, 0.5f, -5000.0f};
+    ved::SerializeStats st;
+    VTEST_CHECK(ved::SceneSerializer::Save(scene, "vtest_b9_5000/Scenes/Main.vscene", &st).ok);
+    vs::SceneManager reloaded;
+    VTEST_CHECK(ved::SceneSerializer::Load(reloaded, "vtest_b9_5000/Scenes/Main.vscene", &st).ok);
+    bool ok5000 = false;
+    reloaded.ForEach([&](vo::VObject* o)
+    {
+        if (o->Name() == "Longe")
+        {
+            // float32: a 5000u a resolução é ~0.0005 — tolerância 0.01
+            ok5000 = std::abs(o->GetTransform()->position.x - 5000.0f) < 0.01f &&
+                     std::abs(o->GetTransform()->position.z + 5000.0f) < 0.01f;
+        }
+    });
+    VTEST_CHECK(ok5000);
+    std::filesystem::remove_all("vtest_b9_5000");
+}
+
+// ============================================== B10: captura stdio
+
+VTEST(f1_b10_stdio_para_o_terminal)
+{
+    // printf/stderr chegam ao ring do hub (o terminal antes só mostrava
+    // Report()) — a thread leitora é assíncrona: esperar com limite.
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    vd::StdioCapture::Initialize(hub.get());
+    std::printf("b10_marcador_printf_42\n");
+    std::fflush(stdout);
+    bool seen = false;
+    for (int i = 0; i < 100 && !seen; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        for (const vd::Record& r : hub->Ring()->Records())
+            if (r.message.find("b10_marcador_printf_42") != std::string::npos)
+                seen = true;
+    }
+    VTEST_CHECK(seen);
+    vd::StdioCapture::Shutdown();
+}
+
+// ============================================== P4: terminal limpo
+
+VTEST(p4_terminal_sem_duplicados_sem_ansi)
+{
+    // P4: 1) o eco do ConsoleSink NÃO volta ao ring (cada Report era
+    // duplicado: o original + o eco re-reportado como [printf]).
+    // 2) códigos ANSI são limpos das linhas capturadas.
+    auto hub = vd::DiagnosticsHub::CreateDefault(true); // COM cor: o
+    // eco chega com escapes — o pior caso
+    vd::StdioCapture::Initialize(hub.get());
+
+    hub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Assets, 99),
+                "p4_marcador_report");
+    std::printf("p4_marcador_printf\n");
+    std::printf("\x1b[31mtexto com cor\x1b[0m\n");
+    std::fflush(stdout);
+
+    int seenReport = 0, seenPrintf = 0, seenAnsi = 0;
+    for (int i = 0; i < 100 && (seenReport == 0 || seenPrintf == 0); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        seenReport = seenPrintf = 0;
+        for (const vd::Record& r : hub->Ring()->Records())
+        {
+            if (r.message.find("p4_marcador_report") != std::string::npos)
+                ++seenReport;
+            if (r.message.find("p4_marcador_printf") != std::string::npos)
+                ++seenPrintf;
+            if (r.message.find("\x1b") != std::string::npos) ++seenAnsi;
+        }
+    }
+    // o Report aparece UMA vez (o eco colorido "[ERROR][VAS-099]..." é
+    // filtrado pelo IsConsoleEcho no StdioCapture)
+    VTEST_CHECK_EQ(seenReport, 1);
+    // o printf chega (uma vez, como [printf])
+    VTEST_CHECK_EQ(seenPrintf, 1);
+    // nenhum registo no ring contém escapes ANSI
+    VTEST_CHECK_EQ(seenAnsi, 0);
+
+    vd::StdioCapture::Shutdown();
+}
+
+VTEST(p4_strip_ansi_e_eco_helpers)
+{
+    // helpers P4 puros (sem threads): strip de escapes e dedupe do eco
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("\x1b[31mvermelho\x1b[0m"),
+                   "vermelho");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("sem\x1b[1;31m cor\x1b[0m ok"),
+                   "sem cor ok");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("normal"), "normal");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes(""), "");
+    VTEST_CHECK_EQ(vd::StripAnsiEscapes("\x1b"), ""); // ESC isolado
+    // eco do nosso formato: "[SEV ][VXX-NNN] msg"
+    VTEST_CHECK(vd::IsConsoleEcho("[INFO ][VAS-001] asset importado"));
+    VTEST_CHECK(vd::IsConsoleEcho("[ERROR][VRE-039] swapchain"));
+    VTEST_CHECK(vd::IsConsoleEcho("[WARN ][VRT-023] janela restaurada"));
+    VTEST_CHECK(vd::IsConsoleEcho("[CRIT ][VCO-001] boom"));
+    VTEST_CHECK(vd::IsConsoleEcho("[TRACE][VDI-060] x"));
+    // NÃO é eco (printf normal, mesmo começando por '[')
+    VTEST_CHECK(!vd::IsConsoleEcho("[printf] msg"));
+    VTEST_CHECK(!vd::IsConsoleEcho("[VYGO] P3: swapchain a recriar"));
+    VTEST_CHECK(!vd::IsConsoleEcho("mensagem normal"));
+    VTEST_CHECK(!vd::IsConsoleEcho("[INFO ] sem código"));
+}
+
 // ============================================== P1.7: layout persistente
 
 VTEST(f1_layout_persistencia_roundtrip)
@@ -509,6 +851,412 @@ VTEST(f1_layout_persistencia_roundtrip)
     ui.LoadPanelLayout(dir); // carrega com clamps — sem crash
     (void)before;
     std::filesystem::remove_all(dir);
+}
+
+// ============================================== P2: gizmos por cima
+
+VTEST(p2_gizmos_overlay_sem_depth_grelha_mantem)
+{
+    // P2 (gizmos tapados pelos objetos): gate de regressão textual
+    // (padrão B1 do repo; o draw real é evidenciado pelo E2E lavapipe).
+    // Contratos:
+    //   1) RenderSystem.cpp cria um pipeline de linhas SEM depth test
+    //      (dsLineOverlay: depthTestEnable = VK_FALSE);
+    //   2) o RecordCommandBuffer desenha em 2 passes: primeiro as
+    //      linhas COM depth (grelha/eixos), DEPOIS as isOverlay com o
+    //      pipeline overlay e linha MAIS GROSSA (3.0 vs 2.0);
+    //   3) SceneRenderer.cpp submete o mesh "__gizmo_frame" com
+    //      isOverlay = true (a grelha "__grid_frame" e os eixos ficam
+    //      com isOverlay = false);
+    //   4) Gizmo::BuildLines: pontas reforçadas (chevron duplo no Move,
+    //      seta adicional no Scale).
+    const std::string srcDir(VYGO_TEST_SRC_DIR);
+
+    // --- RenderSystem.cpp ---
+    std::FILE* f = std::fopen((srcDir + "/RenderSystem.cpp").c_str(), "r");
+    VTEST_CHECK(f != nullptr);
+    if (f == nullptr) return;
+    std::string rs;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) rs.append(buf, n);
+    std::fclose(f);
+
+    // 1) pipeline overlay sem depth test
+    const usize dso = rs.find("dsLineOverlay");
+    VTEST_CHECK(dso != std::string::npos);
+    const std::string dsBlock = rs.substr(dso, 400);
+    VTEST_CHECK(dsBlock.find("depthTestEnable = VK_FALSE") != std::string::npos);
+    VTEST_CHECK(dsBlock.find("depthWriteEnable = VK_FALSE") != std::string::npos);
+    // criado de facto (vkCreateGraphicsPipelines -> m_lineOverlayPipeline)
+    VTEST_CHECK(rs.find("m_lineOverlayPipeline) == VK_SUCCESS") != std::string::npos);
+    // libertado no shutdown
+    VTEST_CHECK(rs.find("vkDestroyPipeline(dev, m_lineOverlayPipeline") !=
+                std::string::npos);
+
+    // 2) dois passes: overlay DEPOIS das linhas comuns; largura maior
+    const usize passLoop = rs.find("for (int pass = 0; pass < 2; ++pass)");
+    VTEST_CHECK(passLoop != std::string::npos);
+    const std::string passBlock = rs.substr(passLoop, 2400);
+    VTEST_CHECK(passBlock.find("m_lineOverlayPipeline") != std::string::npos);
+    VTEST_CHECK(passBlock.find("3.0f < m_maxLineWidth") != std::string::npos); // gizmo
+    const usize passLine2 = passBlock.find("2.0f < m_maxLineWidth");
+    VTEST_CHECK(passLine2 != std::string::npos); // grelha mantém 2.0
+    // overlay só no 2.º passe
+    VTEST_CHECK(passBlock.find("const bool overlayPass = (pass == 1)") !=
+                std::string::npos);
+
+    // --- SceneRenderer.cpp ---
+    std::FILE* fsr = std::fopen((srcDir + "/SceneRenderer.cpp").c_str(), "r");
+    VTEST_CHECK(fsr != nullptr);
+    if (fsr == nullptr) return;
+    std::string sr;
+    while ((n = std::fread(buf, 1, sizeof(buf), fsr)) > 0) sr.append(buf, n);
+    std::fclose(fsr);
+    // 3) gizmo overlay; grelha/eixos NÃO
+    const usize gz = sr.find("\"__gizmo_frame\"");
+    VTEST_CHECK(gz != std::string::npos);
+    const std::string gzBlock = sr.substr(gz, 700);
+    VTEST_CHECK(gzBlock.find("isOverlay = true") != std::string::npos);
+    const usize grid = sr.find("\"__grid_frame\"");
+    VTEST_CHECK(grid != std::string::npos);
+    const std::string gridBlock = sr.substr(grid, 500);
+    VTEST_CHECK(gridBlock.find("isOverlay") == std::string::npos);
+
+    // 4) pontas reforçadas no Gizmo.cpp (Move: 2.º chevron; Scale: seta)
+    std::FILE* fg = std::fopen(
+        (srcDir + "/../../VEditor/Source/Gizmo.cpp").c_str(), "r");
+    VTEST_CHECK(fg != nullptr);
+    if (fg == nullptr) return;
+    std::string gzSrc;
+    while ((n = std::fread(buf, 1, sizeof(buf), fg)) > 0) gzSrc.append(buf, n);
+    std::fclose(fg);
+    VTEST_CHECK(gzSrc.find("2.º chevron (dobrado)") != std::string::npos);
+    VTEST_CHECK(gzSrc.find("CHEVRON") != std::string::npos);
+
+    // contract do RenderItem: default isOverlay=false (grelha sem mudança)
+    vr::RenderItem item{};
+    VTEST_CHECK(!item.isOverlay);
+}
+
+// ============================================== P3: toque nos gizmos
+
+VTEST(p3_gizmo_grab_registra_alca_e_ponto)
+{
+    // P3: BeginGizmoDrag com sucesso preenche lastGizmoGrabAxis/Point —
+    // o runtime lê estes campos para registar no terminal a ALÇA e o
+    // PONTO TOCADO (mesma camada para ImGui e Android).
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("O");
+    if (vo::VObject* o = scene.Find(id))
+        o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+    ed.Select(id);
+    ed.SetTouchMode(true);
+    ed.SetTool(ved::Tool::Move);
+
+    // câmara de teste: ecrã 800x360, objeto na origem, câmara no eixo +Z
+    const float vw = 800.0f, vh = 360.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    // yaw/pitch zero => câmara em +Z a olhar para a origem
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+
+    // toque no CENTRO-ECRÃ do eixo X do gizmo (objeto na origem):
+    // projetar o ponto mundo (0.9, 0, 0) para o ecrã e tocar aí.
+    // NOTA: a projeção VYGO JÁ faz flip Y (m[1][1]<0, Vulkan) => a
+    // conversão NDC->ecrã é directa (sem flip extra no teste).
+    const vc::math::Vec4 hp = vp * vc::math::Vec4(0.9f, 0.0f, 0.0f, 1.0f);
+    const float sx = (hp.x / hp.w + 1.0f) * 0.5f * vw;
+    const float sy = (hp.y / hp.w + 1.0f) * 0.5f * vh;
+    const ved::Ray ray = ved::ScreenPointToRay(sx, sy, vw, vh, vp);
+
+    const auto& st0 = ed.State();
+    VTEST_CHECK_EQ(st0.lastGizmoGrabAxis, -1); // começa sem grab
+    VTEST_CHECK(ed.BeginGizmoDrag(ray));
+
+    const auto& st = ed.State();
+    VTEST_CHECK(st.lastGizmoGrabAxis == 0 || st.lastGizmoGrabAxis == 3 ||
+                st.lastGizmoGrabAxis == 4); // eixo X ou plano com X
+    // o ponto tocado está PERTO do eixo X (|y|,|z| ~ 0)
+    VTEST_CHECK(std::abs(st.lastGizmoGrabPoint.y) < 0.6f);
+    VTEST_CHECK(std::abs(st.lastGizmoGrabPoint.z) < 0.6f);
+    // e está a uma distância plausível da câmara (dentro do frustum)
+    const float dist = (st.lastGizmoGrabPoint - ray.origin).Length();
+    VTEST_CHECK(dist > 0.5f && dist < 12.0f);
+    ed.ViewportUp(); // termina sem crash
+
+    // grab FALHADO (toque longe do gizmo): devolve false e NÃO arranca
+    // drag — o campo do último grab mantém o valor do grab ANTERIOR
+    // (é histórico, não estado de erro); o contrato relevante é o
+    // retorno false + gizmoDragging false.
+    const ved::Ray far = ved::ScreenPointToRay(20.0f, 20.0f, vw, vh, vp);
+    VTEST_CHECK(!ed.BeginGizmoDrag(far));
+    VTEST_CHECK(!ed.State().gizmoDragging);
+    (void)id;
+}
+
+VTEST(p3_gizmo_prioridade_sobre_objetos_e_camara)
+{
+    // P3: com um objeto SELECIONADO e ferramenta activa, um toque numa
+    // alça é do GIZMO (BeginGizmoDrag true => nunca ViewportDown/tap) —
+    // o contrato de prioridade vive no EditorFrameHook; aqui valida-se
+    // a peça central: o Pick com touchMode acerta alças onde o tap
+    // também acertaria o objeto (o gizmo decide primeiro).
+    vs::SceneManager scene;
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("O");
+    if (vo::VObject* o = scene.Find(id))
+    {
+        o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        o->GetTransform()->position = {0, 0, 0};
+    }
+    ed.Select(id);
+    ed.SetTouchMode(true);
+    ed.SetTool(ved::Tool::Move);
+
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const float vw = 800.0f, vh = 360.0f;
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+
+    // toque em (0.9, 0, 0): DENTRO do cubo (half 0.5 => não; 0.9 fora)
+    // mas DENTRO do raio de alça do eixo X => gizmo ganha
+    const vc::math::Vec4 hp = vp * vc::math::Vec4(0.9f, 0.0f, 0.0f, 1.0f);
+    const float sx = (hp.x / hp.w + 1.0f) * 0.5f * vw;
+    const float sy = (hp.y / hp.w + 1.0f) * 0.5f * vh; // flip já na matriz
+    const ved::Ray ray = ved::ScreenPointToRay(sx, sy, vw, vh, vp);
+
+    const bool grabbed = ed.BeginGizmoDrag(ray);
+    VTEST_CHECK(grabbed); // alça agarrada: objecto/câmara não entram
+    if (grabbed)
+    {
+        VTEST_CHECK(ed.State().gizmoDragging);
+        // durante o drag, ManipulationActive suprime a câmara
+        VTEST_CHECK(ed.ManipulationActive());
+        ed.ViewportUp();
+        VTEST_CHECK(!ed.State().gizmoDragging);
+    }
+
+    // sem selecção: gizmo nunca agarra (tap de selecção segue)
+    ed.ClearSelection();
+    VTEST_CHECK(!ed.BeginGizmoDrag(ray));
+}
+
+VTEST(p3_alvos_toque_pelo_menos_48dp)
+{
+    // P3: alvos de toque >= 48dp no ecrã base 800x360 (câmara a 6u,
+    // FOV 60° => 17.32 px/u no plano do gizmo à distância de referência).
+    // Contrato: com touchMode, o raio de picking do eixo e a meia-
+    // espessura do anel NÃO descem abaixo de touchMinPickRadius/Arc
+    // (=> raio >= 0.54u ≈ 24px+ de RAIO: alvo >= 48dp de diâmetro).
+    ved::Gizmo gz;
+    const ved::GizmoStyle& s = gz.Style();
+    VTEST_CHECK(s.touchMinPickRadius >= 0.54f);
+    VTEST_CHECK(s.touchMinPickArc >= 0.54f);
+
+    // verificação REAL do raio: raio PERPENDICULAR ao plano XY (vem de
+    // +Z) a passar 0.80u ACIMA do eixo X (dentro do mínimo 1.39, FORA
+    // do raio antigo 0.18*2.6=0.468) e em x=1.0 — FORA dos quadros dos
+    // planos (o quadro XY vive em z=0 com |y|<=0.936 e |x|<=0.936).
+    const ved::Ray high{
+        {1.0f, 0.80f, 6.0f},
+        vc::math::Vec3{0.0f, 0.0f, -1.0f}};
+
+    // touch: AGARRA o eixo X (alça com alvo >= 48dp)
+    const ved::GizmoPick pT = gz.Pick(ved::Tool::Move, high,
+                                       vc::math::Mat4::Identity(), true);
+    VTEST_CHECK(pT.hovered);
+    VTEST_CHECK_EQ(pT.axis, 0);
+
+    // rato (mesmo raio): alvo de precisão NÃO agarra
+    const ved::GizmoPick pM = gz.Pick(ved::Tool::Move, high,
+                                       vc::math::Mat4::Identity(), false);
+    VTEST_CHECK(!pM.hovered);
+
+    // contrato numérico: eixo >= 24px de raio (48dp de alvo); anel ~17px
+    // (compromisso: 1.39u fundia os 3 anéis — ver GizmoStyle)
+    VTEST_CHECK(s.touchMinPickRadius * 17.32f >= 24.0f - 1e-3f);
+    VTEST_CHECK(s.touchMinPickArc * 17.32f >= 17.0f - 1e-3f);
+}
+
+VTEST(p3_raio_alinhado_com_rect_da_viewport_paineis)
+{
+    // P3: alinhamento toque/viewport/raio COM PAINÉIS ABERTOS — o
+    // contrato de ScreenPointToRay com o rect da viewport: o toque é
+    // RELATIVO ao rect e o aspect é o do rect (não da janela inteira).
+    // Cenário Android 800x360 com painéis: rail 56 + hier 180 à
+    // esquerda, topo 48, folha 110 => rect livre (236, 48, 384, 202).
+    const float rx = 236.0f, ry = 48.0f, rw = 384.0f, rh = 202.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+
+    // aspect do RECT (384/202), não da janela (800/360)
+    const vc::math::Mat4 vpRect =
+        cam.ProjectionMatrix(rw / rh) * cam.ViewMatrix();
+
+    // toque no CENTRO do rect visível: coordenada local (rw/2, rh/2)
+    const ved::Ray center = ved::ScreenPointToRay(
+        rw * 0.5f, rh * 0.5f, rw, rh, vpRect);
+    // o raio do centro aponta para o ALVO da câmara (0,0,0): o ponto a
+    // distância 6 no raio é ~origem (o que se VÊ no centro da viewport)
+    const vc::math::Vec3 mid = center.origin + center.dir * 6.0f;
+    VTEST_CHECK(mid.Length() < 0.15f); // passa perto do alvo
+
+    // o MESMO toque resolvido pela janela INTEIRA (bug antigo: aspect
+    // 800/360 + coords absolutas) aponta para OUTRO sítio: provar o
+    // desalinhamento que o rect corrige
+    const vc::math::Mat4 vpWin =
+        cam.ProjectionMatrix(800.0f / 360.0f) * cam.ViewMatrix();
+    const ved::Ray wrong = ved::ScreenPointToRay(
+        rw * 0.5f, rh * 0.5f, 800.0f, 360.0f, vpWin);
+    const vc::math::Vec3 midW = wrong.origin + wrong.dir * 6.0f;
+    // com aspecto distinto e NDC diferente, o ponto diverge (prova que
+    // o rect importa; com painéis fechados rw/rh == janela => igual)
+    const float divergence = (mid - midW).Length();
+    VTEST_CHECK(divergence > 0.25f);
+
+    // invariante DPI: mesmas frações do rect => mesmo raio
+    const ved::Ray scaled = ved::ScreenPointToRay(
+        rw, rh, rw * 2.0f, rh * 2.0f, vpRect);
+    const vc::math::Vec3 midS = scaled.origin + scaled.dir * 6.0f;
+    VTEST_CHECK((mid - midS).Length() < 1e-3f);
+}
+
+VTEST(p3_gizmo_mover_rodar_escalar_toque)
+{
+    // P3: os três gestos com touchMode activo (a via Android), sobre o
+    // núcleo — Begin/Update/EndDrag com TRS verificados.
+    const float vw = 800.0f, vh = 360.0f;
+    vo::CameraController cam;
+    cam.SetTarget({0, 0, 0});
+    cam.SetDistance(6.0f);
+    cam.SetYaw(0.0f);
+    cam.SetPitch(0.0f);
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
+    // a projeção VYGO JÁ faz flip Y (m[1][1]<0) => NDC->ecrã directo
+    const auto toScreen = [&](const vc::math::Vec3& w)
+    {
+        const vc::math::Vec4 h = vp * vc::math::Vec4(w, 1.0f);
+        return std::pair<float, float>(
+            (h.x / h.w + 1.0f) * 0.5f * vw,
+            (h.y / h.w + 1.0f) * 0.5f * vh);
+    };
+
+    // ---------- MOVER (eixo X): o drag é RELATIVO ao ponto de agarre
+    // (BeginDrag fixa o plano; o delta segue o dedo). Grab em x=0.9,
+    // dedo em x=1.2 => posição final ~ +0.3 em X, y/z ~ 0.
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("M");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Move);
+
+        const auto [sx0, sy0] = toScreen({0.9f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vp);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        const auto [sx1, sy1] = toScreen({1.2f, 0.0f, 0.0f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vp);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        VTEST_CHECK(std::abs(t->position.x - 0.3f) < 0.15f); // delta 0.3
+        VTEST_CHECK(std::abs(t->position.y) < 0.2f);
+        VTEST_CHECK(std::abs(t->position.z) < 0.2f);
+        ed.ViewportUp();
+    }
+
+    // ---------- RODAR (anel Y): câmara DIAGONAL (o anel de frente é
+    // degenerado por design — eixo ∥ vista; o editor real usa a câmara
+    // PresetEditor a 45°/30°). Arrasto de (r,0,0) para (0,0,r) no plano
+    // XZ (normal Y) => ~90° em torno de Y.
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("R");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Rotate);
+
+        vo::CameraController camD;
+        camD.SetTarget({0, 0, 0});
+        camD.SetDistance(6.0f);
+        camD.SetYaw(vc::math::Radians(45.0f));
+        camD.SetPitch(vc::math::Radians(30.0f));
+        const vc::math::Mat4 vpD =
+            camD.ProjectionMatrix(vw / vh) * camD.ViewMatrix();
+        const auto toScreenD = [&](const vc::math::Vec3& w)
+        {
+            const vc::math::Vec4 h = vpD * vc::math::Vec4(w, 1.0f);
+            return std::pair<float, float>(
+                (h.x / h.w + 1.0f) * 0.5f * vw,
+                (h.y / h.w + 1.0f) * 0.5f * vh);
+        };
+
+        // anel no plano XZ (normal Y): dois pontos do anel
+        const auto [sx0, sy0] = toScreenD({1.05f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vpD);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        VTEST_CHECK_EQ(ed.State().lastGizmoGrabAxis, 1); // anel Y
+        const auto [sx1, sy1] = toScreenD({0.0f, 0.0f, 1.05f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vpD);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        // rotação aplicada (não-identidade)
+        const vc::math::Quat q = t->rotation;
+        const bool rotated = std::abs(q.x) > 0.05f || std::abs(q.y) > 0.05f ||
+                             std::abs(q.z) > 0.05f || std::abs(q.w) < 0.999f;
+        VTEST_CHECK(rotated);
+        ed.ViewportUp();
+    }
+
+    // ---------- ESCALAR (eixo X): factor > 1 (eixo lateral, sem
+    // ambiguidade com o manipulador uniforme central em vista frontal)
+    {
+        vs::SceneManager scene;
+        ved::Editor ed;
+        ed.BindScene(&scene);
+        const vc::ObjectId id = scene.CreateObject("S");
+        if (vo::VObject* o = scene.Find(id))
+            o->AddComponent<vo::VMeshRenderer>()->meshName = "cube";
+        ed.Select(id);
+        ed.SetTouchMode(true);
+        ed.SetTool(ved::Tool::Scale);
+
+        const auto [sx0, sy0] = toScreen({1.0f, 0.0f, 0.0f});
+        const ved::Ray grab = ved::ScreenPointToRay(sx0, sy0, vw, vh, vp);
+        VTEST_CHECK(ed.BeginGizmoDrag(grab));
+        VTEST_CHECK_EQ(ed.State().lastGizmoGrabAxis, 0); // eixo X
+        const auto [sx1, sy1] = toScreen({2.0f, 0.0f, 0.0f});
+        const ved::Ray drag = ved::ScreenPointToRay(sx1, sy1, vw, vh, vp);
+        ed.UpdateGizmoDrag(drag);
+        const auto* t = scene.Find(id)->GetTransform();
+        VTEST_CHECK(t->scale.x > 1.2f); // esticou em X
+        VTEST_CHECK(std::abs(t->scale.y - 1.0f) < 0.05f);
+        VTEST_CHECK(std::abs(t->scale.z - 1.0f) < 0.05f);
+        ed.ViewportUp();
+    }
 }
 
 int main()

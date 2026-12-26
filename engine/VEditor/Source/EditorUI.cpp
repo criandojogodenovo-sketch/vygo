@@ -4,16 +4,20 @@
 // API do Editor (core), que valida tudo.
 
 #include "VEditor/EditorUI.hpp"
+#include "VEditor/EditorCommands.hpp" // ETAPA 1: ações via camada de comandos
 #include "VPlatform/PlatformAndroid.hpp"
 
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp" // M6: Foco/ResetView (uso por valor)
 #include "VAssets/AssetManager.hpp"
+#include "VAssets/AudioPreview.hpp"
 #include "VAssets/AssetPath.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <filesystem>
 #include <system_error>
 #include <cstdlib>
@@ -659,14 +663,23 @@ void EditorUI::DrawToolbar()
         ImGui::OpenPopup("+objeto");
     if (ImGui::BeginPopup("+objeto"))
     {
-        // T5: tipos de objeto — Vazio (só transform), Cubo (builtin
-        // "cube") e Cápsula (builtin "capsule", geometria MakeCapsule).
-        if (ImGui::MenuItem("Vazio"))
-            m_editor->CreateObjectWithMesh("Vazio", "");
-        if (ImGui::MenuItem("Cubo"))
-            m_editor->CreateObjectWithMesh("Cubo", "cube");
-        if (ImGui::MenuItem("Cápsula"))
-            m_editor->CreateObjectWithMesh("Cápsula", "capsule");
+        // ETAPA 3: catálogo por categorias (Vazio / 3D / Câmara / Luzes)
+        // partilhado com o Android — ObjectTypeCatalog() é a única fonte.
+        const char* lastCategory = nullptr;
+        for (const ObjectTypeDesc& t : ObjectTypeCatalog())
+        {
+            if (lastCategory != nullptr && std::strcmp(t.category,
+                                                       lastCategory) != 0)
+                ImGui::Separator();
+            lastCategory = t.category;
+            if (ImGui::MenuItem(t.name))
+            {
+                if (m_commands != nullptr)
+                    m_commands->CreateObjectByType(t.id);
+                else
+                    m_editor->CreateObjectWithMesh(t.name, t.mesh);
+            }
+        }
         ImGui::EndPopup();
     }
     SameLineWrap(ButtonWidth("+ Filho"));
@@ -680,10 +693,28 @@ void EditorUI::DrawToolbar()
         m_editor->DeleteSelected();
     SameLineWrap(ButtonWidth("Desfazer"));
     if (ImGui::Button("Desfazer"))
-        m_editor->Undo();
+    {
+        // ETAPA 1: undo via camada de comandos (mesma política Android);
+        // fallback: núcleo direto (compatibilidade de testes sem bind)
+        if (m_commands != nullptr) m_commands->Undo();
+        else if (m_editor->UndoStruct() == 0) m_editor->Undo();
+    }
     SameLineWrap(ButtonWidth("Refazer"));
     if (ImGui::Button("Refazer"))
-        m_editor->Redo();
+    {
+        if (m_commands != nullptr) m_commands->Redo();
+        else if (m_editor->RedoStruct() == 0) m_editor->Redo();
+    }
+    // ETAPA 1: estado "por guardar" (mesma marca do Android) quando a
+    // camada de comandos está ligada
+    if (m_commands != nullptr && m_commands->Dirty())
+    {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::TextUnformatted("*");
+        ImGui::PopStyleColor();
+    }
 
     // ---- navegação da câmara (M6): mesmas linhas com wrap
     SameLineWrap(ButtonWidth("Orbitar") + 8.0f); // separador visual extra
@@ -785,6 +816,29 @@ void EditorUI::DrawObjectNode(VObject* obj, int depth)
         if (ImGui::Button("OK")) { m_editor->RenameSelected(m_ui.renameBuffer); m_ui.renameActive = false; }
         return;
     }
+
+    // ETAPA 3: ícone por tipo na hierarquia. A fonte embutida cobre os
+    // glifos latinos + símbolos básicos; usamos marcas textuais curtas
+    // coloridas (mesma semântica dos ícones vectoriais do Android).
+    const char* typeMark = "[ ]";
+    ImVec4 markColor(0.55f, 0.57f, 0.62f, 1.0f);
+    if (obj->FindComponent<vygo::vo::VCamera>() != nullptr)
+    {
+        typeMark = "[C]"; markColor = ImVec4(0.35f, 0.62f, 0.95f, 1.0f);
+    }
+    else if (const auto* l = obj->FindComponent<vygo::vo::VLight>())
+    {
+        typeMark = "[L]"; markColor = ImVec4(0.96f, 0.78f, 0.30f, 1.0f);
+        if (!l->enabled) markColor.w = 0.5f;
+    }
+    else if (obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr)
+    {
+        typeMark = "[M]"; markColor = ImVec4(0.62f, 0.78f, 0.62f, 1.0f);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, markColor);
+    ImGui::TextUnformatted(typeMark);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
 
     const bool opened = ImGui::TreeNodeEx(
         reinterpret_cast<void*>(static_cast<uintptr_t>(obj->Id().Packed())),
@@ -976,7 +1030,9 @@ void EditorUI::DrawTransformEditor(VObject* obj)
 
     bool changed = false;
 
-    changed |= DragVec3("Posicao", &t->position, 0.05f, -10000.0f, 10000.0f);
+    // B9: SEM limites artificiais de posição (antes ±10000)
+    changed |= DragVec3("Posicao", &t->position, 0.05f,
+                        -3.0e38f, 3.0e38f);
 
     // rotação: edita em graus Euler, converte para quaternion
     Vec3 euler = t->rotation.ToEulerDegrees();
@@ -1035,6 +1091,44 @@ void EditorUI::DrawComponentList(VObject* obj)
                 m_scene->SetActiveCamera(obj->Id());
             if (ImGui::Button("Remover VCamera"))
                 obj->RemoveComponent<vygo::vo::VCamera>();
+            ImGui::TreePop();
+        }
+    }
+    // ETAPA 3: inspector da luz — cor, intensidade, alcance, ângulo
+    // (spot) e activa. Os 3 tipos (dir/point/spot) já eram suportados
+    // pelo renderer (auditoria: shader PBR + SceneRenderer OK).
+    if (auto* light = obj->FindComponent<vygo::vo::VLight>())
+    {
+        if (ImGui::TreeNode("VLight"))
+        {
+            const char* typeNames[3] = {"Direccional", "Pontual", "Foco (spot)"};
+            ImGui::Text("Tipo: %s", typeNames[std::min<int>(light->type, 2)]);
+            f32 col[3] = {light->color.x, light->color.y, light->color.z};
+            if (ImGui::ColorEdit3("Cor", col))
+                light->color = {col[0], col[1], col[2]};
+            ImGui::DragFloat("Intensidade", &light->intensity, 0.05f,
+                             0.0f, 100.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (light->type != 0) // alcance: point/spot
+            {
+                ImGui::DragFloat("Alcance", &light->range, 0.1f, 0.1f,
+                                 200.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            }
+            if (light->type == 2) // ângulos: spot
+            {
+                ImGui::DragFloat("Angulo interno", &light->innerCutoffDeg,
+                                 0.5f, 1.0f, 89.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                ImGui::DragFloat("Angulo externo", &light->outerCutoffDeg,
+                                 0.5f, 2.0f, 90.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                if (light->outerCutoffDeg < light->innerCutoffDeg + 0.5f)
+                    light->outerCutoffDeg = light->innerCutoffDeg + 0.5f;
+            }
+            ImGui::Checkbox("Ativa", &light->enabled);
+            if (ImGui::Button("Remover VLight"))
+                obj->RemoveComponent<vygo::vo::VLight>();
             ImGui::TreePop();
         }
     }
@@ -1293,11 +1387,123 @@ void EditorUI::DrawAssetBrowser()
 
     ImGui::Separator();
 
-    // listagem das entradas do gestor
+    // ------------------------------------------------ bloco 3: lista do projecto
+    // (varrimento Assets/ com cache ~1.5 s — modelos, imagens e áudio;
+    // imagem mostra PRÉVIA real (descriptor do ImGui), áudio reproduz no
+    // NÚCLEO (AudioPreview, SDL audio nas 3 plataformas))
+    if (ImGui::GetTime() - m_assetListTime > 1.5)
+    {
+        m_assetListTime = ImGui::GetTime();
+        m_assetList.clear();
+        if (m_assets != nullptr)
+            for (const va::AssetInfo& a : m_assets->ProjectAssets())
+                m_assetList.push_back({a.path, a.kind, a.meta, a.cached});
+    }
+    if (m_assetList.empty())
+        ImGui::TextDisabled("(sem assets — importa modelos/imagens/áudio)");
+    for (const auto& a : m_assetList)
+    {
+        ImGui::PushID(a.path.c_str());
+        const char* kindMark = a.kind == va::AssetKind::Model ? "[M]"
+                             : a.kind == va::AssetKind::Texture ? "[I]"
+                             : "[A]";
+        const bool isModel = a.kind == va::AssetKind::Model;
+        ImGui::Bullet();
+        ImGui::TextUnformatted(kindMark);
+        ImGui::SameLine();
+        ImGui::Text("%s", va::AssetPath::FileName(a.path).c_str());
+        if (!a.meta.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", a.meta.c_str());
+        }
+
+        if (isModel)
+        {
+            // drag source: caminho do asset (instanciar na hierarquia)
+            if (ImGui::BeginDragDropSource())
+            {
+                ImGui::SetDragDropPayload("VYGO_ASSET", a.path.data(),
+                                          a.path.size() + 1);
+                ImGui::TextUnformatted(a.path.c_str());
+                ImGui::EndDragDropSource();
+            }
+            // duplo clique: instanciar
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+            {
+                if (std::shared_ptr<va::ImportedModel> mdl =
+                        m_assets->Get(m_assets->Find(a.path)))
+                    InstantiateModelToScene(m_scene, m_editor, mdl, a.path);
+            }
+        }
+        else if (a.kind == va::AssetKind::Texture && m_sceneRenderer != nullptr)
+        {
+            ImGui::SameLine();
+            const bool open = (m_previewKey == a.path);
+            if (ImGui::Button(open ? "Fechar prévia" : "Prévia"))
+                m_previewKey = open ? std::string() : a.path;
+            if (open)
+            {
+                // upload para o pool (cache por nome) + descriptor ImGui
+                const std::string poolName = "preview:" + a.path;
+                int texId = m_sceneRenderer->textures.Find(poolName);
+                if (texId < 0)
+                {
+                    std::string err;
+                    u32 w = 0, h = 0;
+                    std::vector<u8> rgba;
+                    std::ifstream f(m_assets->Resolve(a.path),
+                                    std::ios::binary);
+                    if (f.is_open())
+                    {
+                        std::ostringstream ss;
+                        ss << f.rdbuf();
+                        const std::string bytes = ss.str();
+                        rgba = va::AssetManager::DecodeTexture(
+                            reinterpret_cast<const u8*>(bytes.data()),
+                            bytes.size(), &w, &h, &err);
+                    }
+                    if (!rgba.empty())
+                        texId = m_sceneRenderer->textures.Upload(
+                            poolName, rgba.data(), w, h);
+                    else
+                        ImGui::TextDisabled("prévia falhou: %s", err.c_str());
+                }
+                if (texId >= 0 && m_sceneRenderer->RS() != nullptr)
+                {
+                    const VkDescriptorSet set = m_sceneRenderer->RS()
+                        ->PreviewDescriptor(poolName, texId,
+                                           &m_sceneRenderer->textures);
+                    if (set != VK_NULL_HANDLE)
+                        ImGui::Image(reinterpret_cast<ImTextureID>(set),
+                                     ImVec2(160, 160 * 0.62f), ImVec2(0, 0),
+                                     ImVec2(1, 1));
+                }
+            }
+        }
+        else if (a.kind == va::AssetKind::Audio)
+        {
+            ImGui::SameLine();
+            va::AudioPreview& player = va::AudioPreview::Instance();
+            if (player.Playing() && player.Name() == a.path)
+            {
+                if (ImGui::Button("Parar")) player.Stop();
+            }
+            else if (ImGui::Button("Reproduzir"))
+            {
+                if (!player.Play(m_assets->Resolve(a.path)))
+                    ImGui::TextDisabled("%s", player.LastError().c_str());
+            }
+        }
+        ImGui::PopID();
+    }
+
+    // ---- cache RAM (estado das importações desta sessão)
+    ImGui::Separator();
     const auto& entries = m_assets->Entries();
     if (entries.empty())
     {
-        ImGui::TextDisabled("(nenhum asset importado)");
+        ImGui::TextDisabled("(nenhum asset importado nesta sessão)");
     }
     for (const va::AssetEntry& e : entries)
     {
@@ -1307,24 +1513,6 @@ void EditorUI::DrawAssetBrowser()
             : (e.state == va::AssetState::Failed) ? "x" : "~";
         ImGui::Bullet();
         ImGui::Text("%s %s", stateIcon, va::AssetPath::FileName(e.path).c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%u verts)",
-            e.model ? static_cast<unsigned>(e.model->data.mesh.VertexCount()) : 0u);
-
-        // drag source: caminho do asset
-        if (ImGui::BeginDragDropSource())
-        {
-            ImGui::SetDragDropPayload("VYGO_ASSET", e.path.data(),
-                                      e.path.size() + 1);
-            ImGui::TextUnformatted(e.path.c_str());
-            ImGui::EndDragDropSource();
-        }
-        // duplo clique: instanciar diretamente
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) &&
-            e.state == va::AssetState::Ready)
-        {
-            InstantiateModelToScene(m_scene, m_editor, e.model, e.path);
-        }
         if (e.state == va::AssetState::Failed && !e.error.empty())
         {
             ImGui::Indent();
@@ -1410,6 +1598,33 @@ void EditorUI::DrawConsole()
                              m_consoleFilter, sizeof(m_consoleFilter));
     ImGui::SameLine();
     ImGui::Checkbox("Auto", &m_consoleAutoScroll);
+    ImGui::SameLine();
+    if (ImGui::Button("Copiar")) // B10: terminal (filtro aplicado)
+    {
+        if (m_diag != nullptr && m_diag->Ring() != nullptr)
+        {
+            const vd::Severity cpMin = (m_consoleMinSeverity == 0)
+                ? vd::Severity::Info
+                : (m_consoleMinSeverity == 1) ? vd::Severity::Warning
+                                              : vd::Severity::Error;
+            const char* cpFil = m_consoleFilter;
+            const bool cpHas = m_consoleFilter[0] != '\0';
+            ImGui::LogToClipboard();
+            for (const vd::Record& r : m_diag->Ring()->Records())
+            {
+                if (r.severity < cpMin) continue;
+                if (cpHas && r.message.find(cpFil) == std::string::npos &&
+                    r.detail.find(cpFil) == std::string::npos) continue;
+                ImGui::LogText("[%8.3f] %s %s: %s%s%s", r.timestamp,
+                               vd::ToString(r.severity),
+                               r.code.ToString().c_str(),
+                               r.message.c_str(),
+                               r.detail.empty() ? "" : " | ",
+                               r.detail.c_str());
+            }
+            ImGui::LogFinish();
+        }
+    }
     ImGui::SameLine();
     if (ImGui::Button("Limpar"))
     {

@@ -64,9 +64,34 @@ struct Registrar
         }                                                                       \
     } while (0)
 
+// ETAPA 4: teste NÃO EXECUTADO no ambiente corrente (exige GPU real,
+// telemóvel, ou outro dispositivo). Imprime NOT TESTED e NUNCA conta
+// como PASS — o relatório de testes distingue "passou" de "não
+// verificado aqui" (requisito: testes saltados aparecem como NOT
+// TESTED, não como PASS). SkipCount() já está no namespace vtest.
+inline int& SkipCount()
+{
+    static int c = 0;
+    return c;
+}
+
+#define VTEST_SKIP(reason)                                                     \
+    do {                                                                        \
+        std::printf("    NOT TESTED: %s\n", reason);                            \
+        ++::vtest::SkipCount();                                                 \
+        return;                                                                 \
+    } while (0)
+
 /// Executa todos os testes registados; devolve 0 se todos passarem.
 inline int RunAll(const char* suiteName)
 {
+    // CI Linux (ETAPA 4): stdout é PIPE-bufferizado no CTest — num
+    // SEGFAULT o buffer perde-se e o teste morre SEM output (foi o que
+    // aconteceu com a suite platform no job gcc: SegFault 0.64s sem
+    // uma linha). Sem buffer, a última linha impressa marca o sítio
+    // exacto do crash. (O MSVC já o fazia pelo 0xC0000409; agora em
+    // todas as plataformas.)
+    setvbuf(stdout, nullptr, _IONBF, 0);
 #if defined(_MSC_VER)
     // FASE1/F2 (diagnóstico do crash 0xC0000409 na suite assets): stdout
     // SEM buffer em todas as suites — num fail-fast (abort/invalid-
@@ -92,6 +117,7 @@ inline int RunAll(const char* suiteName)
     {
         const int before = FailureCount();
         std::printf("  [.] %s\n", t.name.c_str());
+        const int skipsBefore = SkipCount();
 #if defined(_MSC_VER)
         // DIAG: excepção a escapar do teste => FAIL impresso em vez de
         // fastfail opaco. Linux/Android mantêm o comportamento anterior.
@@ -104,10 +130,15 @@ inline int RunAll(const char* suiteName)
 #else
         t.fn();
 #endif
-        if (FailureCount() == before) ++passed;
+        // ETAPA 4: saltado (VTEST_SKIP) NÃO conta como passado — sai
+        // como NOT TESTED no relatório; só passa quem correu sem falhas
+        if (FailureCount() == before && SkipCount() == skipsBefore) ++passed;
+        else if (SkipCount() > skipsBefore)
+            std::printf("  [-] NOT TESTED: %s\n", t.name.c_str());
         else std::printf("  [x] %s\n", t.name.c_str());
     }
-    std::printf("== %d/%d testes passaram ==\n", passed, static_cast<int>(Registry().size()));
+    std::printf("== %d/%d testes passaram, %d NOT TESTED ==\n",
+                passed, static_cast<int>(Registry().size()), SkipCount());
     return (FailureCount() == 0) ? 0 : 1;
 }
 

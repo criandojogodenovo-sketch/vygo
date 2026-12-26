@@ -77,6 +77,33 @@ struct MeshPNUT
 /// Cubo unitário centrado na origem (lado 1), com normais e cor base.
 [[nodiscard]] GeneratedMesh MakeCube(f32 r = 0.85f, f32 g = 0.20f, f32 f32b = 0.24f);
 
+// ---------------------------- ETAPA 3: primitivas PBR (normais + UV) ------
+// Malhas unitárias (cabem num cubo de lado 1) no formato MeshPNU — o
+// pipeline PBR desenha-as com a iluminação dinâmica da cena (dir/
+// point/spot; auditoria ETAPA 3: os 3 tipos já existiam no shader).
+// UVs coerentes por superfície para texturas futuras.
+
+/// Esfera unitária (raio 0.5), eixo Y, UV esféricas (seam em u=0/1).
+[[nodiscard]] MeshPNU MakeSpherePNU(int segments = 32, int rings = 16);
+
+/// Plano unitário no XZ (1x1, normal +Y, UV 0..1).
+[[nodiscard]] MeshPNU MakePlanePNU();
+
+/// Cilindro unitário (raio 0.5, altura 1, eixo Y) com tampas.
+[[nodiscard]] MeshPNU MakeCylinderPNU(int segments = 32);
+
+/// Cone unitário (raio da base 0.5, altura 1, eixo Y, ápice em +Y).
+[[nodiscard]] MeshPNU MakeConePNU(int segments = 32);
+
+/// Torus unitário (raio do tubo 0.15, raio do anel 0.35, eixo Y).
+[[nodiscard]] MeshPNU MakeTorusPNU(int segments = 32, int rings = 16);
+
+/// Cápsula PBR (raio 0.25, cinta 0.5 — mesma proporção da MakeCapsule).
+[[nodiscard]] MeshPNU MakeCapsulePNU(int segments = 20, int ringsPerCap = 6);
+
+/// Cubo PBR (lado 1) — 6 faces com UV 0..1 por face.
+[[nodiscard]] MeshPNU MakeCubePNU();
+
 /// T5: cápsula unitária (raio 0.25, cilindro 0.5 => altura total 1),
 /// eixo Y, normais suaves por vértice (hemisférios + cinta). Usada no
 /// "+ Objeto" do editor; picking via AABB real (±0.25 xz, ±0.5 y).
@@ -87,6 +114,15 @@ struct MeshPNUT
 /// Linhas principais (eixos) com cor própria; secundárias esbatidas.
 [[nodiscard]] GeneratedMesh MakeGrid(i32 halfExtent = 10,
                                      f32 r = 0.28f, f32 g = 0.28f, f32 b = 0.32f);
+
+/// BLOCO 9: grelha "infinita" — construída CADA FRAME centrada na câmara
+/// (cx,cz = alvo com snap a 1 unidade). Linhas de 1 em 1; principais a
+/// cada 10 (mais vivas); desvanecimento para a COR DE FUNDO do editor
+/// nas bordas (o pipeline de linhas não tem blending) — parece infinita
+/// sem linhas a "terminar". radius: half-extent em unidades.
+[[nodiscard]] GeneratedMesh MakeGridInfinite(f32 cx, f32 cz, f32 radius,
+                                             f32 r = 0.28f, f32 g = 0.28f,
+                                             f32 b = 0.32f);
 
 /// Eixos XYZ: X vermelho, Y verde, Z azul (comprimento configurável).
 [[nodiscard]] GeneratedMesh MakeAxes(f32 length = 1.0f);

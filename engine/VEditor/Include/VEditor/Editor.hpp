@@ -29,6 +29,13 @@ struct EditorState
     bool       gizmoDragging = false;
     int        gizmoHoverAxis = -1;
     bool       touchMode = false; // Android — alvos maiores
+    // P3 (toque nos gizmos): último pick AGARRADO (down numa alça) —
+    // o runtime registra no terminal o PONTO TOCADO (ponto de
+    // interseção do raio com a alça, ou a origem do raio quando não
+    // há interseção mensurável) e a ALÇA (código do manipulador).
+    // -1 = nenhum grab desde o último reset.
+    int        lastGizmoGrabAxis = -1;
+    vc::math::Vec3 lastGizmoGrabPoint{};
 };
 
 /// Um registo de undo (transformação de um objeto).
@@ -167,6 +174,14 @@ public:
     /// Renomeia (nome não vazio).
     EditorResult RenameSelected(const std::string& newName);
 
+    /// B2 (Inspector): liga/desliga todos os componentes não-transform
+    /// do objeto ("activo" do objeto — mesh/câmara/luz).
+    void ToggleActive(vc::ObjectId id);
+    /// B2 (Inspector): adiciona componente por tipo — "mesh",
+    /// "camera", "light_dir"/"light_point"/"light_spot". Falha (false)
+    /// se o objeto já tem o componente ou o tipo é desconhecido.
+    [[nodiscard]] bool AddComponent(vc::ObjectId id, const std::string& type);
+
     /// Reparenting: torna o selecionado filho de newParent
     /// (kInvalidObjectId => raiz). Valida ciclos via cena.
     EditorResult ReparentSelected(vc::ObjectId newParent);
@@ -185,14 +200,20 @@ public:
     /// Termina drag (grava undo).
     void EndGizmoDrag();
 
-    /// MARCO 6 — FASE 4: máquina de estados de interação do viewport.
+    /// MARCO 6 — FASE 4 + AUDITORIA A3: máquina de estados do viewport.
     /// Um toque no painel da UI NÃO entra aqui (o chamador só chama quando
-    /// o input não é da UI). Um toque no viewport seleciona; só quando o
-    /// dedo/rato desloca (> slop) é que a manipulação começa. Estados:
-    ///   Idle -> ViewportDown -> (slop superado + sobre alça) Dragging
-    ///   Idle -> ViewportDown -> (slop superado, sem alça) -> câmara
-    /// ViewportUp termina o que estiver ativo SEM perder a transformação.
+    /// o input não é da UI). A3: o DOWN apenas ARMAZENA o candidato;
+    /// ViewportMove marca o arrasto (> slop); ViewportTap (up SEM arrasto)
+    /// é o único caminho de seleccionar/desselecionar — orbitar/pan/pinch
+    /// (arrasto) NÃO mexem na selecção. Estados:
+    ///   Idle -> ViewportDown -> (slop + alça) Dragging -> ViewportUp
+    ///   Idle -> ViewportDown -> (slop, sem alça) câmara -> ViewportUp
+    ///   Idle -> ViewportDown -> ViewportTap (sem slop) = select
     bool ViewportDown(const Ray& cursorRay);
+    /// A3: chamar durante o arrasto (marca "não é um tap").
+    void ViewportMove(const Ray& cursorRay);
+    /// A3: up sem arrasto — selecciona/desselecciona.
+    void ViewportTap(const Ray& cursorRay);
     void ViewportUp();
     /// true enquanto um drag está ativo (para a câmara se suprimir).
     [[nodiscard]] bool ManipulationActive() const
@@ -217,6 +238,20 @@ public:
     [[nodiscard]] vc::ObjectId Redo();
     [[nodiscard]] bool CanUndo() const { return !m_undo.empty() || !m_structUndo.empty(); }
     [[nodiscard]] bool CanRedo() const { return !m_redo.empty() || !m_structRedo.empty(); }
+
+    /// P2 (SAF): repor o editor para uma cena nova/outra cena — limpa
+    /// seleção e histórico de undo/redo (os snapshots referenciam
+    /// objectos que deixam de existir). Usado ao trocar de projecto
+    /// (EditorCommands::SwitchProject) na camada PARTILHADA (Android e
+    /// desktop passam pelo mesmo código).
+    void ResetForScene()
+    {
+        Select(vc::kInvalidObjectId);
+        m_undo.clear();
+        m_redo.clear();
+        m_structUndo.clear();
+        m_structRedo.clear();
+    }
 
     // ------------------------------------------------ undo estrutural (5A.6)
     /// Snapshot de um objeto (com filhos por ordem) para undo/redo.
@@ -274,6 +309,9 @@ private:
     std::vector<UndoEntry> m_undo;
     std::vector<UndoEntry> m_redo;
     UndoEntry m_dragStart{}; // para o drag corrente
+    // A3: estado do tap (toque curto vs arrasto de câmara)
+    vc::math::Vec3 m_tapDownPos;
+    bool           m_tapMovedBeyondSlop = false;
 
     // undo/redo estrutural (5A.6)
     std::vector<StructUndoEntry> m_structUndo;

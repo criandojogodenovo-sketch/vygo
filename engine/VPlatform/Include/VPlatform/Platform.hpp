@@ -182,6 +182,17 @@ public:
     using RawEventHook = bool (*)(void* user, const void* sdlEvent);
     virtual void SetRawEventHook(void* /*user*/, RawEventHook /*hook*/) {}
 
+    /// ETAPA 2 (autosave): true se a app vai para background desde a
+    /// última consulta (WILL_ENTER_BACKGROUND no SDL3/Android onPause).
+    /// O editor grava a cena antes de o SO poder matar o processo.
+    [[nodiscard]] virtual bool ConsumeEnteringBackground() { return false; }
+
+    /// P3 (ecrã escuro): true se a janela foi restaurada/exposta desde
+    /// a última consulta (Android: voltar do selector SAF ou de
+    /// minimizado entrega uma superfície NOVA). O Runtime recria a
+    /// swapchain no próximo frame.
+    [[nodiscard]] virtual bool ConsumeWindowRestored() { return false; }
+
     /// Janela nativa (para criação de VkSurfaceKHR); inválida em headless.
     [[nodiscard]] virtual NativeWindowHandle NativeWindow() const = 0;
 
@@ -197,5 +208,14 @@ std::unique_ptr<IPlatform> CreatePlatform(const PlatformDesc& desc,
 
 /// Fábrica explícita do backend headless (testes/CI).
 std::unique_ptr<IPlatform> CreateHeadlessPlatform();
+
+/// Bloco 8 (crash): pasta PRIVADA de ficheiros da APP (nunca dentro do
+/// projecto — os crash reports/incidentes têm de sobreviver a trocas de
+/// projecto). ÚNICA camada de plataforma para estes caminhos:
+///  - Android: getExternalFilesDir(null) com fallback getFilesDir()
+///    (AndroidFilesDir());
+///  - Windows/Linux: $USERPROFILE|$HOME/.vygo (criada se inexistente),
+///    fallback o directório corrente.
+[[nodiscard]] std::string AppFilesDir();
 
 } // namespace vygo::vp

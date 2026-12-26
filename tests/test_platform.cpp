@@ -95,8 +95,18 @@ static bool WindowBackendAvailable()
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     auto probe = vp::CreateSDL3Platform();
     if (probe == nullptr) return false;
-    if (!probe->Initialize(WindowDesc("Probe"))) return false;
+    if (!probe->Initialize(WindowDesc("Probe")))
+    {
+        // CI: a razão do skip tem de aparecer no log (senão "skip vs
+        // crash" é indistinguível no relatório)
+        std::printf("    (probe: Initialize falhou: %s)\n",
+                    SDL_GetError() ? SDL_GetError() : "(sem erro SDL)");
+        return false;
+    }
     const bool ok = probe->HasWindow();
+    if (!ok)
+        std::printf("    (probe: sem janela: %s)\n",
+                    SDL_GetError() ? SDL_GetError() : "(sem erro SDL)");
     probe->Shutdown();
     return ok;
 }
@@ -207,19 +217,21 @@ VTEST(plataforma_runtime_initialize_duplo)
     vrt::RuntimeDesc desc;
     desc.platform = WindowDesc("RuntimeApp");
     desc.maxFrames = 2;
-    // FASE1/F2 FIX: render offscreen (sem swapchain). Com ICD Vulkan
-    // presente (lavapipe na CI), a swapchain no driver offscreen da SDL
-    // deadlockava o Run() (threads llvmpipe em futex; job Linux >1h).
-    // O contrato VRT-002 é da PLATAFORMA (uma janela); o render com
-    // janela real é exercido pelo E2E do editor (xvfb) e pelo suite
-    // renderer (offscreen readback).
-    desc.renderer.offscreen = true;
-    // FASE1/F2 FIX: render OFFSCREEN (sem swapchain). Com um ICD Vulkan
-    // presente (lavapipe na CI), criar uma SWAPCHAIN no driver offscreen
-    // da SDL deadlockava o Run() (threads llvmpipe em futex — job Linux
-    // pendurado >1h). O contrato VRT-002 em teste é da PLATAFORMA (uma
-    // janela); o caminho de render com janela real é exercido pelo E2E
-    // do editor (xvfb) e pelo suite renderer (offscreen readback).
+    // FASE1/F2 FIX: o contrato VRT-002 é da PLATAFORMA (uma janela pelo
+    // caminho do Runtime: CreatePlatform devolve o backend JÁ
+    // inicializado; o Runtime NÃO volta a chamar Initialize do backend —
+    // era o duplicado que gerava o 2.º SDL_CreateWindow). O render com
+    // janela real é exercido pelo E2E do editor (xvfb) e pelos suites
+    // renderer/render_offscreen/assets (offscreen readback).
+    //
+    // P5: renderer REACTIVADO. A causa real do SEGV na CI era do NÚCLEO
+    // (commit 4892c2b): o Runtime NÃO inicializava o pool de texturas
+    // do SceneRenderer => material default do PBR com descriptors nunca
+    // escritos => primeiro draw PNU ligava lixo => lavapipe 26.2
+    // crasheava (SEGV na thread do driver; a mesa 25 local sobrevivia,
+    // por isso não reproduzia). Corrigido o pool + CreateMaterial falha
+    // controlado + material inválido nunca desenhado. Este teste volta
+    // a provar o caminho completo (Runtime+device+draw) na CI com ICD.
     desc.renderer.offscreen = true;
     desc.renderer.offscreenWidth = 256;
     desc.renderer.offscreenHeight = 256;
@@ -227,6 +239,11 @@ VTEST(plataforma_runtime_initialize_duplo)
     vrt::Runtime rt;
     VTEST_CHECK(rt.Initialize(desc));
     VTEST_CHECK(rt.SubsystemState().platform);
+    // P5: com ICD presente (CI lavapipe), o device fica pronto — os 2
+    // frames com draw PBR provam o fix do pool de texturas (4892c2b)
+    if (rt.SubsystemState().rendererDevice)
+        std::printf("    (P5: renderer ACTIVO — device pronto, draw PBR "
+                    "nos 2 frames)\n");
     // backend real (não headless) quando o offscreen está disponível
     const bool gotSdlBackend =
         std::string(rt.Platform()->BackendName()) == "SDL3";

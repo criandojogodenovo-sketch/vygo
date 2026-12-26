@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VYGO: pega de arrasto da folha inferior (2 traços horizontais
+     largos — linguagem visual do ic_menu; antes era um quadrado
+     cinzento 28x28 que se lia como um botão sem função) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M7,10h10v2.4H7zM7,14.2h10v2.4H7z" />
+</vector>

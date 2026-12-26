@@ -323,12 +323,45 @@ void Swapchain::Destroy()
 
 // ------------------------------------------------------- acquire / present
 
-bool Swapchain::AcquireNext(VkSemaphore imageAvailable, u32* outIndex, bool* outRecreate)
+bool Swapchain::AcquireNext(VkSemaphore imageAvailable, u32* outIndex,
+                            bool* outRecreate, bool* outSurfaceLost)
 {
     *outRecreate = false;
+    if (outSurfaceLost != nullptr) *outSurfaceLost = false;
+    // Bloco 1: swapchain destruída (RecreateSurface falhou / em curso) —
+    // nunca se chama vkAcquireNextImageKHR com VK_NULL_HANDLE (UB/crash
+    // no driver; era o fecho ao voltar do selector SAF no Android).
+    if (m_device == VK_NULL_HANDLE || m_swapchain == VK_NULL_HANDLE ||
+        m_surface == VK_NULL_HANDLE)
+        return false;
     const VkResult r = vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX,
                                              imageAvailable, VK_NULL_HANDLE, outIndex);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { *outRecreate = true; return false; }
+    // P3 (ecrã escuro)/P5 (auditoria): superfície destruída pelo Android
+    // (selector SAF/minimizar recriam o ANativeWindow). NÃO se recria a
+    // swapchain AQUI sobre a superfície morta (vkGetPhysicalDevice-
+    // SurfaceFormatsKHR devolvia 0 formatos => "superficie sem formatos"
+    // => swapchain destruída para sempre): o RenderFrame trata o
+    // SURFACE_LOST à parte — espera por uma superfície VÁLIDA e recria
+    // UMA VEZ pela plataforma (RecreateSurface cria a VkSurfaceKHR
+    // primeiro; falhou => mantém o render suspenso até ao próximo
+    // restauro da janela).
+    if (r == VK_ERROR_SURFACE_LOST_KHR || r == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT)
+    {
+        std::printf("[VYGO] P3: acquire %s — swapchain a recriar\n",
+                    r == VK_ERROR_SURFACE_LOST_KHR
+                        ? "VK_ERROR_SURFACE_LOST" : "FULLSCREEN_EXCLUSIVE_LOST");
+        if (g_swHub)
+            g_swHub->Report(vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Renderer, 21),
+                            std::string("acquire: superfície perdida (") +
+                            (r == VK_ERROR_SURFACE_LOST_KHR
+                                 ? "SURFACE_LOST" : "EXCLUSIVE_LOST") +
+                            ") — à espera de superfície válida (recriação única)", VYGO_SRC());
+        *outRecreate = false; // P5: a swapchain SÓ não é suficiente
+        if (outSurfaceLost != nullptr) *outSurfaceLost = true;
+        return false;
+    }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return false;
 
     // T3: rotação (180°/90°/270°) nem sempre gera VK_ERROR_OUT_OF_DATE —

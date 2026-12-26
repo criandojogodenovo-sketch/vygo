@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- VYGO: sem permissões de armazenamento irrestritas. Ficheiros via
-         SAF (ACTION_OPEN_DOCUMENT_TREE + persistable URI grants). -->
+    <!-- C1: "acesso a todos os ficheiros" — os projectos vivem na pasta
+         que o UTILIZADOR escolher (ex.: /storage/emulated/0/VYGO). O
+         SAF continua a funcionar; MANAGE_EXTERNAL_STORAGE permite aos
+         projectos abrirem nas TRÊS plataformas por caminho relativo
+         (Android/Windows/Linux) sem cópias intermédias quando o
+         utilizador concede o acesso total nas Definições. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+                     android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                     android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <!-- 5B.3: required=false — sem Vulkan o motor arranca em modo headless
          com mensagem clara (exit 2) em vez de a app não instalar / fechar
          silenciosamente em dispositivos GPU antigas. -->
@@ -26,7 +36,8 @@
             android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode|keyboard"
+            android:windowSoftInputMode="adjustResize"
             android:hardwareAccelerated="true"
             android:launchMode="singleTask">
             <intent-filter>

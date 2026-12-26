@@ -199,6 +199,12 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
         // ---- eixos (segmento ignora a zona central: 0.16..1 do eixo)
         const f32 startFrac = 0.16f;
         f32 bestDist = 1e9f;
+        // P3 (>=48dp): raio efetivo com mínimo de toque — o dedo precisa
+        // de um alvo de pelo menos 48dp no ecrã base 800x360
+        const f32 axisRadius = touchMode
+            ? std::max(m_style.pickRadius * ss * touch,
+                       m_style.touchMinPickRadius * ss)
+            : m_style.pickRadius * ss;
         for (int axis = 0; axis < 3; ++axis)
         {
             const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -206,8 +212,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
             const Vec3 segStart = origin + dir * (axisLen * startFrac);
             f32 along = 0.0f;
             const f32 d = RayAxisDistance(ray, segStart, dir, end, &along);
-            const f32 radius = m_style.pickRadius * ss * touch;
-            if (d < radius && d < bestDist)
+            if (d < axisRadius && d < bestDist)
             {
                 bestDist = d;
                 pick.hovered = true;
@@ -248,7 +253,11 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
     else if (tool == Tool::Rotate)
     {
         // círculos nos 3 planos: interseção raio-plano, distância ao anel
-        const f32 arc = m_style.rotatePickArc * ss * touch;
+        // P3 (>=48dp): meia-espessura efetiva com mínimo de toque
+        const f32 arc = touchMode
+            ? std::max(m_style.rotatePickArc * ss * touch,
+                       m_style.touchMinPickArc * ss)
+            : m_style.rotatePickArc * ss;
         const f32 rr = m_style.rotateRadius * ss;
         f32 best = 1e9f;
         for (int axis = 0; axis < 3; ++axis)
@@ -559,7 +568,9 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
 
         if (tool == Tool::Move)
         {
-            // 2) setas (chevrons) nas pontas
+            // 2) setas (chevrons DUPLAS) nas pontas — P2: pontas mais
+            //    visíveis (o alvo do dedo; uma única linha em ângulo
+            //    rasante era difícil de ver/tocar)
             for (int axis = 0; axis < 3; ++axis)
             {
                 const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -574,6 +585,11 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const Vec3 c = axisColor(axis, kAxisColors[axis]);
                 lines.push_back({end - dir * back + perp * head, end, c});
                 lines.push_back({end - dir * back - perp * head, end, c});
+                // P2: 2.º chevron (dobrado) — ponta inequívoca
+                const f32 head2 = 0.26f * ss;
+                const f32 back2 = 0.36f * ss;
+                lines.push_back({end - dir * back2 + perp * head2, end, c});
+                lines.push_back({end - dir * back2 - perp * head2, end, c});
             }
             // 3) quadros dos planos de movimento (entre eixos)
             for (int code = 3; code <= 5; ++code)
@@ -602,7 +618,9 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
         }
         else // Scale
         {
-            // caixas nas pontas (3 linhas cruzadas por eixo)
+            // caixas nas pontas (3 linhas cruzadas por eixo) + P2: CHEVRON
+            // de seta na ponta (o 'cubo' de 3 cruzes era pequeno/rasante —
+            // a ponta do eixo de escala agora tem forma de seta inequívoca)
             for (int axis = 0; axis < 3; ++axis)
             {
                 const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -616,6 +634,18 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const Vec3 perp2 = Vec3::Cross(dir, perp1).Normalized()
                                         * (m_style.scaleBoxSize * ss);
                 lines.push_back({end - perp2, end + perp2, c});
+                // P2: seta (chevron) na direção do eixo, no plano da vista
+                const Vec3 toCamS = (camPos - origin).Normalized();
+                Vec3 perpV = Vec3::Cross(dir, toCamS);
+                const f32 pvLen = perpV.Length();
+                if (pvLen > 1e-4f)
+                {
+                    perpV = perpV * (1.0f / pvLen);
+                    const f32 head = 0.14f * ss;
+                    const f32 back = 0.20f * ss;
+                    lines.push_back({end - dir * back + perpV * head, end, c});
+                    lines.push_back({end - dir * back - perpV * head, end, c});
+                }
             }
             // quadrado central: escala uniforme
             {

@@ -13,6 +13,7 @@
 
 #if defined(_WIN32)
 #include <direct.h> // _mkdir
+#include <filesystem>
 #define VYGO_MKDIR(p) ::_mkdir(p)
 #else
 #define VYGO_MKDIR(p) ::mkdir(p, 0755)
@@ -36,6 +37,20 @@ bool DirExists(const std::string& p)
     return (st.st_mode & _S_IFDIR) != 0;
 #else
     return S_ISDIR(st.st_mode);
+#endif
+}
+
+/// B4: um FICHEIRO existe (não directório — o DirExists acima via S_ISDIR
+/// dizia sempre "não" para o project.vygo e a recusa de repetidos não
+/// disparava).
+bool FileExists(const std::string& p)
+{
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return false;
+#if defined(_WIN32)
+    return (st.st_mode & _S_IFREG) != 0;
+#else
+    return S_ISREG(st.st_mode);
 #endif
 }
 
@@ -67,7 +82,10 @@ bool WriteFile(const std::string& path, const std::string& content)
         f.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!f.good()) { f.close(); std::remove(tmp.c_str()); return false; }
     }
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    // ETAPA 4 (MSVC CI): rename com substituição (ver SceneSerializer)
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 bool ReadFile(const std::string& path, std::string* out)
@@ -115,6 +133,13 @@ ProjectError ProjectManager::Create(const std::string& rootDir,
 {
     if (name.empty()) return ProjectError::Fail("nome de projeto vazio");
     if (rootDir.empty()) return ProjectError::Fail("diretorio raiz vazio");
+
+    // B4: recusar nomes/pastas repetidos — criar por cima de um projecto
+    // existente destruía o manifesto/cena silenciosamente. (A app Android
+    // valida ANTES pelo nome em todas as raízes; o núcleo é autoritativo.)
+    if (FileExists(rootDir + "/" + kManifestName))
+        return ProjectError::Fail("ja existe um projeto em '" + rootDir +
+                                  "' (nome repetido)");
 
     if (!MakeDirs(rootDir))
         return ProjectError::Fail("impossivel criar diretorio '" + rootDir + "'");

@@ -49,6 +49,14 @@ public:
     /// Referência da cena para o futuro (.vscene com meshes externas).
     void SetFallbackMesh(const std::string& name) { m_fallbackMesh = name; }
 
+    // ------------------------------------------------ B4: grelha/eixos
+    /// Mostra/esconde a grelha do chão (definições do editor).
+    void SetGridVisible(bool on) { m_showGrid = on; }
+    [[nodiscard]] bool GridVisible() const { return m_showGrid; }
+    /// Mostra/esconde os eixos XYZ da origem.
+    void SetAxesVisible(bool on) { m_showAxes = on; }
+    [[nodiscard]] bool AxesVisible() const { return m_showAxes; }
+
     // ----------------------------------------------------- assets (M4)
     /// Liga o pipeline de assets: texturas + asset manager.
     /// A partir daqui, CollectFrame emite items PBR para VMeshRenderers
@@ -72,6 +80,10 @@ public:
 
 private:
     RenderSystem* m_rs = nullptr;
+public:
+    /// bloco 3: acesso ao RenderSystem (prévia de imagens no ImGui)
+    [[nodiscard]] RenderSystem* RS() const { return m_rs; }
+private:
     std::string   m_fallbackMesh = "cube";
     bool          m_showGrid = true;
     bool          m_showAxes = true;

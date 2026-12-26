@@ -41,3 +41,10 @@ android/local.properties
 tools/diagnostic/reports/
 android-sdk/
 .vygo/
+.build-ci/
+
+# testes: raízes temporárias dos suites (TestRoot)
+vtest_*/
+
+# artefactos de verificação local (ECJ)
+*.class

@@ -10,15 +10,18 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vygo::vs { class SceneManager; }
 namespace vygo::vo { class VObject; class CameraController; }
-namespace vygo::va { class AssetManager; struct ImportedModel; }
+namespace vygo::va { class AssetManager; struct ImportedModel; struct AssetInfo; enum class AssetKind : u8; }
 namespace vygo::vr { class SceneRenderer; }
 namespace vygo::vd { class DiagnosticsHub; }
 
 namespace vygo::ved
 {
+
+class EditorCommands; // ETAPA 1: a UI ImGui consome a camada de comandos
 
 /// Inicializa o contexto ImGui + tema VYGO (uma vez por processo).
 void EditorUI_InitTheme();
@@ -37,6 +40,15 @@ enum class EditorLayout : u8
 /// (Select/Move/... são ferramentas de EDIÇÃO; isto decide o que um
 /// arrasto primário faz na viewport vazia).
 enum class NavTool : u8 { Orbit, Pan, Zoom };
+
+/// Bloco 3: linha da lista de assets do projecto (cache do painel).
+struct AssetListEntry
+{
+    std::string path;
+    va::AssetKind kind{};
+    std::string meta;
+    bool cached = false;
+};
 
 /// Estado da UI (popups, inputs de texto, arrasto hierarquia).
 struct EditorUIState
@@ -67,6 +79,11 @@ public:
         m_editor = editor;
         m_scene = scene;
     }
+
+    /// ETAPA 1: liga a camada de comandos partilhada. Os botões
+    /// Desfazer/Refazer (e o estado "por guardar") passam por AQUI —
+    /// mesma política do Android (JNI). nullptr = comportamento antigo.
+    void BindCommands(EditorCommands* commands) { m_commands = commands; }
 
     /// Liga o gestor de assets (M4): painel de assets + import + materiais.
     void BindAssets(va::AssetManager* assets, vr::SceneRenderer* renderer)
@@ -171,6 +188,7 @@ private:
 
     Editor* m_editor = nullptr;
     vs::SceneManager* m_scene = nullptr;
+    EditorCommands* m_commands = nullptr; // ETAPA 1: undo/redo/save via comandos
     va::AssetManager* m_assets = nullptr;
     vr::SceneRenderer* m_sceneRenderer = nullptr;
     vd::DiagnosticsHub* m_diag = nullptr; // consola (5A.6)
@@ -203,6 +221,12 @@ private:
     float m_desktopHierW = 290.0f;   // desktop: larguras em px (200..520)
     float m_desktopInspW = 320.0f;
     bool  m_layoutDirty = false;     // dirty => gravar no fim do frame
+
+    // bloco 3: cache da lista de assets (varrimento de disco a cada
+    // ~1.5 s, não por frame) + pré-visualização ativa (chave do asset)
+    std::vector<AssetListEntry> m_assetList;
+    f64 m_assetListTime = -100.0;
+    std::string m_previewKey; // asset com a prévia aberta (imagem)
 
 
     /// P1.7: painel resizable (desktop) + sincronização da largura.

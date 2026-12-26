@@ -37,6 +37,15 @@ struct RuntimeDesc
     i32                maxFrames = -1;
     /// Sem cor ANSI na consola (CI/logs redirecionados).
     bool               colorConsole = true;
+    /// CI/ETAPA 4: NÃO criar instância/dispositivo Vulkan. Para testes
+    /// cujo contrato é da PLATAFORMA (janelas VRT-002): o lavapipe 26.2
+    /// (ubuntu-26.04 CI) crasheia NUMA THREAD PRÓPRIA no primeiro draw
+    /// PBR quando a instância tem as extensões de surface da SDL
+    /// offscreen (SEGV dentro de libvulkan_lvp.so, thread T5 criada no
+    /// vkCreateDevice — ver ASan do job gcc). O render continua coberto
+    /// pelos suites renderer/render_offscreen/assets e pelo E2E do
+    /// editor (xvfb com X11 real, onde o driver não crasha).
+    bool               wantRenderer = true;
 };
 
 /// Estado dos subsistemas para relatório honesto.
@@ -101,6 +110,20 @@ public:
         m_editorHook = fn;
     }
 
+    /// ETAPA 2 (autosave): chamado UMA VEZ quando a app vai para
+    /// background (WILL_ENTER_BACKGROUND / Android onPause) — antes de
+    /// o SO poder matar o processo. O editor grava a cena aqui.
+    void SetBackgroundHook(void* user, void (*fn)(void*))
+    {
+        m_backgroundHookUser = user;
+        m_backgroundHook = fn;
+    }
+
+    /// ETAPA 2 (autosave): dispara o hook de background AGORA (chamado
+    /// também pelo bridge Android quando o onPause chega pela Activity
+    /// antes do evento SDL). Seguro chamar mais do que uma vez.
+    void NotifyGoingToBackground();
+
     // ---- MARCO 6: arbitragem de input ----
     /// O editor chama isto (do hook) para suprimir a câmara neste frame:
     /// true quando a UI captura o input ou um drag de gizmo está ativo.
@@ -120,6 +143,9 @@ public:
         m_cameraNavMode = mode;
     }
 
+    /// B5: modo de navegação activo (Orbit/Pan/Zoom) — snapshot Android.
+    [[nodiscard]] vo::CamNav CameraNavMode() const { return m_cameraNavMode; }
+
     /// Relatório textual de estado (para arranque e testes).
     [[nodiscard]] std::string StatusReport() const;
 
@@ -135,6 +161,12 @@ private:
     std::unique_ptr<vd::DiagnosticsHub> m_diag;
     std::unique_ptr<vp::IPlatform>      m_platform;
     std::unique_ptr<vr::RendererContext> m_renderer;
+    /// Bloco 1: DONO da superfície de plataforma. O RenderSystem guarda
+    /// o ponteiro CRU para a recriar (RecreateSurface ao voltar do
+    /// selector SAF) — antes era um unique_ptr LOCAL de Initialize()
+    /// => use-after-free no primeiro RecreateSurface (crash nativo "a
+    /// app fecha ao importar"; apanhado pelo ASAN com --recreate).
+    std::unique_ptr<vr::IPlatformSurface> m_surfaceAdapter{};
     std::unique_ptr<vr::RenderSystem>   m_renderSystem;
     std::unique_ptr<vr::SceneRenderer>  m_sceneRenderer;
     vo::CameraController                m_editorCamera;
@@ -147,6 +179,8 @@ private:
     // hook do editor: chamado por frame no ciclo principal
     void* m_editorHookUser = nullptr;
     void (*m_editorHook)(void*) = nullptr;
+    void* m_backgroundHookUser = nullptr;    // ETAPA 2: autosave
+    void (*m_backgroundHook)(void*) = nullptr; // ETAPA 2: autosave
 
     // M6: câmara suprimida neste frame (UI/drag ativo)
     bool m_cameraSuppressed = false;

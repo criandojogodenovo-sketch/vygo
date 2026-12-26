@@ -38,7 +38,8 @@ std::string Editor::UniqueName(const std::string& base) const
 GizmoStyle Editor::TouchStyle(bool touch)
 {
     GizmoStyle s;
-    if (touch) s.touchScale = 1.8f; // os restantes valores multiplicam-se
+    // A3: alças com área de toque maior (2.6 — ver GizmoStyle)
+    if (touch) s.touchScale = 2.6f; // os restantes valores multiplicam-se
     return s;
 }
 
@@ -70,6 +71,34 @@ vc::ObjectId Editor::PickObject(const Ray& ray) const
 
     vc::ObjectId best = vc::kInvalidObjectId;
     f32 bestT = std::numeric_limits<f32>::max();
+
+    // ETAPA 3: helpers de câmara/luz são tocáveis — raio vs esfera de
+    // raio fixo na posição do objecto (os ícones são linhas, sem AABB
+    // de mesh). Raio 0.35: dedo-tolerante no toque, sem roubar cliques
+    // de meshes próximas (o teste de mesh abaixo continua a correr e o
+    // mais PRÓXIMO ganha).
+    m_scene->ForEach([&](VObject* obj)
+    {
+        const bool isCam = obj->FindComponent<vygo::vo::VCamera>() != nullptr;
+        const bool isLight = obj->FindComponent<vygo::vo::VLight>() != nullptr;
+        if (!isCam && !isLight) return;
+
+        const Mat4 world = obj->WorldMatrix();
+        const Vec3 center{world.m[3][0], world.m[3][1], world.m[3][2]};
+        constexpr f32 kHelperRadius = 0.35f;
+        // interseção raio-esfera
+        const Vec3 oc = ray.origin - center;
+        const f32 b = Vec3::Dot(oc, ray.dir);
+        const f32 c = Vec3::Dot(oc, oc) - kHelperRadius * kHelperRadius;
+        const f32 disc = b * b - c;
+        if (disc < 0.0f) return;
+        const f32 t = -b - std::sqrt(disc);
+        if (t >= 0.0f && t < bestT)
+        {
+            bestT = t;
+            best = obj->Id();
+        }
+    });
 
     m_scene->ForEach([&](VObject* obj)
     {
@@ -214,6 +243,22 @@ void Editor::DuplicateSubtree(VObject* src, vc::ObjectId newParentId,
             ccam->nearPlane = cam->nearPlane;
             ccam->farPlane = cam->farPlane;
         }
+        // ETAPA 3: duplicar luz (cor/intensidade/alcance/ângulos/tipo)
+        if (auto* l = src->FindComponent<vygo::vo::VLight>())
+        {
+            auto* cl = copy->AddComponent<vygo::vo::VLight>();
+            if (cl != nullptr)
+            {
+                cl->type = l->type;
+                cl->color = l->color;
+                cl->intensity = l->intensity;
+                cl->range = l->range;
+                cl->innerCutoffDeg = l->innerCutoffDeg;
+                cl->outerCutoffDeg = l->outerCutoffDeg;
+                cl->localDirection = l->localDirection;
+                cl->enabled = l->enabled;
+            }
+        }
         // filhos (recursão)
         for (VObject* child : src->Children())
             DuplicateSubtree(child, copyId, scene, suffix);
@@ -268,6 +313,62 @@ EditorResult Editor::RenameSelected(const std::string& newName)
     return EditorResult::Ok;
 }
 
+// ------------------------------------------------ B2: activo + componentes
+
+void Editor::ToggleActive(vc::ObjectId id)
+{
+    VObject* obj = (m_scene != nullptr) ? m_scene->Find(id) : nullptr;
+    if (obj == nullptr) return;
+    // B2: "activo" do objecto = todos os componentes ligados/desligados
+    // de uma vez (o VObject não tem flag própria; os componentes sim).
+    // O VTransform mantém-se ACTIVO (senão o objeto "perde" a
+    // transformação ao reactivar): só mesh/câmara/luz mudam.
+    bool anyEnabled = false;
+    for (auto& c : obj->Components())
+        if (c->Kind() != vygo::vo::ComponentKind::Transform && c->Enabled())
+        { anyEnabled = true; break; }
+    for (auto& c : obj->Components())
+        if (c->Kind() != vygo::vo::ComponentKind::Transform)
+            c->SetEnabled(!anyEnabled);
+}
+
+bool Editor::AddComponent(vc::ObjectId id, const std::string& type)
+{
+    VObject* obj = (m_scene != nullptr) ? m_scene->Find(id) : nullptr;
+    if (obj == nullptr) return false;
+    if (type == "mesh" || type == "mesh_renderer")
+    {
+        if (obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr)
+            return false; // já tem
+        obj->AddComponent<vygo::vo::VMeshRenderer>()->meshName = "cube";
+        return true;
+    }
+    if (type == "camera")
+    {
+        if (obj->FindComponent<vygo::vo::VCamera>() != nullptr) return false;
+        obj->AddComponent<vygo::vo::VCamera>();
+        return true;
+    }
+    // luzes: light_dir / light_point / light_spot
+    int lightType = -1;
+    if (type == "light_dir" || type == "light") lightType = 0;
+    else if (type == "light_point") lightType = 1;
+    else if (type == "light_spot") lightType = 2;
+    if (lightType < 0) return false;
+    if (obj->FindComponent<vygo::vo::VLight>() != nullptr) return false;
+    if (auto* l = obj->AddComponent<vygo::vo::VLight>())
+    {
+        l->type = static_cast<u8>(lightType);
+        if (lightType == 2)
+        {
+            l->localDirection = {0.0f, -1.0f, 0.0f};
+            l->range = 12.0f;
+        }
+        return true;
+    }
+    return false;
+}
+
 EditorResult Editor::ReparentSelected(vc::ObjectId newParent)
 {
     if (m_scene == nullptr) return EditorResult::InvalidArgument;
@@ -317,6 +418,117 @@ bool Editor::BeginGizmoDrag(const Ray& cursorRay)
     m_gizmo.BeginDrag(m_state.tool, p.axis, cursorRay,
                       t->position, t->rotation, t->scale, m_state.space);
     m_state.gizmoDragging = true;
+    // P3: registra o grab (alça + ponto tocado) — o runtime põe no
+    // terminal. GizmoPick::distance carrega coisas distintas conforme
+    // a alça (fração do segmento nos eixos Move/Scale; parâmetro t do
+    // raio no rotate) — o PONTO tocado calcula-se aqui, uniformemente:
+    // interseção do raio com a alça mais próxima do olho (eixo: ponto
+    // do segmento; plano/anel: hit do raio no plano; uniforme: hit no
+    // plano da vista). Fallback: origem do raio (near plane).
+    {
+        const Vec3 origin = Vec3(
+            sel->WorldMatrix().m[3][0], sel->WorldMatrix().m[3][1],
+            sel->WorldMatrix().m[3][2]);
+        const f32 axisLen = m_gizmo.Style().axisLength *
+            ved::Gizmo::SizeScaleForDistance(
+                (cursorRay.origin - origin).Length(),
+                m_gizmo.Style().referenceDistance);
+        bool have = false;
+        Vec3 hit{};
+        if (p.axis >= 0 && p.axis <= 2)
+        {
+            // eixo: ponto mais próximo no segmento [origem, ponta]
+            Vec3 dir = Vec3::Right();
+            if (p.axis == 1) dir = Vec3::Up();
+            else if (p.axis == 2) dir = Vec3(0, 0, 1);
+            if (m_state.space == GizmoSpace::Local)
+            {
+                const Vec4 col = sel->WorldMatrix() * Vec4(
+                    p.axis == 0 ? 1.0f : 0.0f, p.axis == 1 ? 1.0f : 0.0f,
+                    p.axis == 2 ? 1.0f : 0.0f, 0.0f);
+                dir = Vec3(col.x, col.y, col.z);
+                const f32 l = dir.Length();
+                if (l > 1e-6f) dir = dir * (1.0f / l); else dir = Vec3::Up();
+            }
+            (void)Gizmo::RayAxisDistance(cursorRay, origin, dir,
+                                          origin + dir * axisLen, &hit.x);
+            // RayAxisDistance devolve distância; o ponto: projetar o
+            // raio no instante do closest approach
+            const Vec3 w0 = cursorRay.origin - origin;
+            const Vec3 v = dir * axisLen;
+            const f32 a = Vec3::Dot(cursorRay.dir, cursorRay.dir);
+            const f32 b = Vec3::Dot(cursorRay.dir, v);
+            const f32 cc = Vec3::Dot(v, v);
+            const f32 d = Vec3::Dot(cursorRay.dir, w0);
+            const f32 e = Vec3::Dot(v, w0);
+            const f32 denom = a * cc - b * b;
+            f32 sc = 0.0f;
+            if (std::abs(denom) > 1e-8f) sc = (b * e - cc * d) / denom;
+            hit = cursorRay.origin + cursorRay.dir * sc;
+            have = true;
+        }
+        else if (p.axis >= 3 && p.axis <= 5)
+        {
+            // plano de movimento: normal = cruzado dos dois eixos
+            int a1 = (p.axis == 3) ? 0 : (p.axis == 4) ? 1 : 2;
+            int a2 = (p.axis == 3) ? 1 : (p.axis == 4) ? 2 : 0;
+            Vec3 d1 = Vec3::Right(), d2 = Vec3::Up();
+            if (a1 == 1) d1 = Vec3::Up(); else if (a1 == 2) d1 = Vec3(0, 0, 1);
+            if (a2 == 1) d2 = Vec3::Up(); else if (a2 == 2) d2 = Vec3(0, 0, 1);
+            Vec3 n = Vec3::Cross(d1, d2);
+            const f32 nl = n.Length();
+            if (nl > 1e-6f)
+            {
+                n = n * (1.0f / nl);
+                const f32 dn = Vec3::Dot(cursorRay.dir, n);
+                if (std::abs(dn) > 1e-6f)
+                {
+                    const f32 t = Vec3::Dot(origin - cursorRay.origin, n) / dn;
+                    if (t >= 0.0f)
+                    {
+                        hit = cursorRay.origin + cursorRay.dir * t;
+                        have = true;
+                    }
+                }
+            }
+        }
+        else if (p.axis == 6)
+        {
+            // uniforme: plano perpendicular à vista pelo centro
+            Vec3 viewN = cursorRay.origin - origin;
+            const f32 vl = viewN.Length();
+            viewN = vl > 1e-6f ? viewN * (1.0f / vl) : Vec3::Up();
+            const f32 dn = Vec3::Dot(cursorRay.dir, viewN);
+            if (std::abs(dn) > 1e-6f)
+            {
+                const f32 t = Vec3::Dot(origin - cursorRay.origin, viewN) / dn;
+                if (t >= 0.0f)
+                {
+                    hit = cursorRay.origin + cursorRay.dir * t;
+                    have = true;
+                }
+            }
+        }
+        else if (m_state.tool == Tool::Rotate && p.axis >= 0 && p.axis <= 2)
+        {
+            // anel: plano do círculo (normal = eixo do anel)
+            Vec3 normal = Vec3::Right();
+            if (p.axis == 1) normal = Vec3::Up();
+            else if (p.axis == 2) normal = Vec3(0, 0, 1);
+            const f32 dn = Vec3::Dot(cursorRay.dir, normal);
+            if (std::abs(dn) > 1e-6f)
+            {
+                const f32 t = Vec3::Dot(origin - cursorRay.origin, normal) / dn;
+                if (t >= 0.0f)
+                {
+                    hit = cursorRay.origin + cursorRay.dir * t;
+                    have = true;
+                }
+            }
+        }
+        m_state.lastGizmoGrabAxis = p.axis;
+        m_state.lastGizmoGrabPoint = have ? hit : cursorRay.origin;
+    }
     return true;
 }
 
@@ -381,14 +593,32 @@ std::vector<Gizmo::Line> Editor::BuildGizmoLines(const Vec3& camPos) const
 
 bool Editor::ViewportDown(const Ray& cursorRay)
 {
-    // um toque no viewport: primeiro SELECIONA (nunca transforma);
-    // a manipulação só começa se o arrasto partir de uma alça do gizmo.
-    // FASE1/P0.3: tocar no VAZIO desseleciona (o destaque da hierarquia
-    // acompanha — sem isto a seleção antiga ficava "presa").
+    // A3: um toque no viewport ARMAZENA o candidato de selecção — a
+    // selecção/desselecção só acontece no TAP (up sem arrasto). Antes:
+    // o down desseleccionava logo; orbitar/pan (arrasto do mesmo dedo)
+    // limpava a selecção a cada gesto de câmara.
+    m_tapDownPos = cursorRay.origin;
+    m_tapMovedBeyondSlop = false;
+    return true;
+}
+
+void Editor::ViewportMove(const Ray& cursorRay)
+{
+    // A3: deslocação desde o down além da tolerância (≈24 px em unidades
+    // do near plane — 0.02 do raio) = arrasto de câmara/gizmo, não um tap
+    if (m_tapMovedBeyondSlop) return;
+    const vc::math::Vec3 d = cursorRay.origin - m_tapDownPos;
+    if (d.LengthSq() > 0.02f * 0.02f) m_tapMovedBeyondSlop = true;
+}
+
+void Editor::ViewportTap(const Ray& cursorRay)
+{
+    // A3: toque CURTO (sem arrasto) — selecciona o objecto tocado ou
+    // DESSELECIONA no vazio. Orbitar/pan/pinch nunca chegam aqui.
+    if (m_tapMovedBeyondSlop) return;
     const vc::ObjectId hit = PickObject(cursorRay);
     if (hit != vc::kInvalidObjectId) Select(hit);
     else ClearSelection();
-    return (Selected() != nullptr);
 }
 
 void Editor::ViewportUp()
@@ -721,8 +951,20 @@ u32 Editor::RedoStruct()
             break;
         case UndoOp::DeleteObject:
             for (const ObjectSnapshot& s : e.before)
-                if (s.id != vc::kInvalidObjectId)
+            {
+                if (s.id != vc::kInvalidObjectId &&
+                    m_scene->Find(s.id) != nullptr)
+                {
                     m_scene->DestroyObject(s.id);
+                }
+                else if (vo::VObject* byName = m_scene->FindByName(s.name))
+                {
+                    // ETAPA 4: o undo-delete recria com ID NOVO; o redo
+                    // antigo procurava o id antigo (no-op silencioso).
+                    // Fallback por nome (nomes únicos via UniqueName).
+                    m_scene->DestroyObject(byName->Id());
+                }
+            }
             Select(vc::kInvalidObjectId);
             break;
         case UndoOp::Reparent:

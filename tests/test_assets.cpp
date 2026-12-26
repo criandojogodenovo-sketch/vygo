@@ -10,6 +10,8 @@
 #include "VAssets/AsyncLoader.hpp"
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
+#include "VEditor/Editor.hpp"
+#include "VEditor/EditorCommands.hpp"
 #include "VRenderer/RenderSystem.hpp"
 #include "VRenderer/SceneRenderer.hpp"
 #include "VObjects/CameraController.hpp"
@@ -76,6 +78,65 @@ VTEST(assetpath_normalize_join)
                    "a/b/c.png");
     VTEST_CHECK(va::AssetPath::IsUnder("Assets/Models/x.v3d", "Assets"));
     VTEST_CHECK(!va::AssetPath::IsUnder("Assets2/x", "Assets"));
+}
+
+VTEST(p2_normalize_preserva_caminhos_absolutos)
+{
+    // P2: a '/' inicial era REMOVIDA ("/x" -> "x") — os caminhos
+    // absolutos da plataforma (Android "/data/user/0/...", Linux
+    // "/home/...", Windows "C:/...") ficavam RELATIVOS e o import
+    // procurava na raiz errada.
+    // --- Linux (POSIX) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("/home/u/proj/a.glb"),
+                   "/home/u/proj/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("//home//u//x"), "/home/u/x");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("/"), "/");
+    // --- Android (POSIX; raiz da app) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "/data/user/0/com.vygo.engine/files/MeuProjeto"),
+        "/data/user/0/com.vygo.engine/files/MeuProjeto");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "/data/user/0/com.vygo.engine/files/MeuProjeto/Assets/Imported/x.glb"),
+        "/data/user/0/com.vygo.engine/files/MeuProjeto/Assets/Imported/x.glb");
+    // barras invertidas num caminho absolto (Windows-style num raiz POSIX)
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("\\/data\\/x"), "/data/x");
+    // --- Windows (drive + UNC) ---
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("C:\\Users\\u\\proj\\a.glb"),
+                   "C:/Users/u/proj/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("c:/Users/u/a.glb"),
+                   "c:/Users/u/a.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("D://a//b.glb"), "D:/a/b.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize(
+        "\\\\server\\share\\proj\\a.glb"), "//server/share/proj/a.glb");
+    // relativos continuam iguais (sem regressão)
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("Assets/Imported/x.glb"),
+                   "Assets/Imported/x.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("./Assets/x"), "Assets/x");
+    VTEST_CHECK_EQ(va::AssetPath::Normalize("a/./b"), "a/b");
+    // IsAbsolute
+    VTEST_CHECK(va::AssetPath::IsAbsolute("/data/x"));
+    VTEST_CHECK(va::AssetPath::IsAbsolute("C:/x"));
+    VTEST_CHECK(va::AssetPath::IsAbsolute("//srv/share"));
+    VTEST_CHECK(!va::AssetPath::IsAbsolute("Assets/x"));
+    VTEST_CHECK(!va::AssetPath::IsAbsolute("C:x")); // sem '/' não é absolto
+}
+
+VTEST(p2_join_absoluto_nao_prefixa_raiz)
+{
+    // P2: juntar raiz + caminho ABSOLUTO devolve o absoluto (o import
+    // pós-troca de projecto recebia a raiz NOVA mas o ficheiro estava
+    // no caminho absoluto antigo — concatenar "raizNova + /abs" criava
+    // um caminho inexistente).
+    VTEST_CHECK_EQ(va::AssetPath::Join("/proj/B", "/data/app/A/x.glb"),
+                   "/data/app/A/x.glb");
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto",
+                   "C:/Users/u/x.glb"), "C:/Users/u/x.glb");
+    // relativos continuam a juntar pela raiz
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto", "Assets/x.glb"),
+                   "MeuProjeto/Assets/x.glb");
+    // raiz vazia/relativa sem regressão
+    VTEST_CHECK_EQ(va::AssetPath::Join("", "x/y"), "x/y");
+    VTEST_CHECK_EQ(va::AssetPath::Join("MeuProjeto", ""), "MeuProjeto");
 }
 
 // --------------------------------------------------------- importação GLTF
@@ -669,6 +730,205 @@ VTEST(async_loader_cancela_e_fica_consistente)
     loader.Shutdown();
     VTEST_CHECK(!loader.Running());
     fs::remove_all("vtest_cancel");
+}
+
+// ============================================== Bloco 2: import na raiz aberta
+
+namespace
+{
+/// Prepara um "projecto" com a fixture completa (.gltf + .bin externo +
+/// textura checker.png) em Assets/Imported — o cenário multi-ficheiro
+/// do selector SAF do Android.
+void PrepareB2Project(const std::string& root)
+{
+    fs::remove_all(root);
+    fs::create_directories(root + "/Assets/Imported");
+    fs::copy_file(kGltf, root + "/Assets/Imported/duas_caixas.gltf",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(kBin, root + "/Assets/Imported/duas_caixas.bin",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(FIX("checker.png"), root + "/Assets/Imported/checker.png",
+                  fs::copy_options::overwrite_existing);
+}
+} // namespace
+
+VTEST(b2_import_escreve_na_raiz_do_projecto_aberto)
+{
+    // B2: o import resolve SEMPRE pela raiz do projecto LIGADO
+    // (BindProject) — nunca por uma raiz fixa (o Android copiava sempre
+    // para MeuProjeto). O .gltf + .bin + textura importam e o .v3d
+    // persistente fica DEBAIXO da raiz aberta.
+    PrepareB2Project("vtest_b2_projA");
+    va::AssetManager amA;
+    amA.BindProject("vtest_b2_projA", nullptr);
+    va::AssetResult r =
+        amA.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(r.ok);
+    if (!r.ok) std::printf("    erro: %s\n", r.message.c_str());
+    // o .v3d persistente vive DENTRO da raiz aberta
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projA/Assets/Models/Imported/duas_caixas.v3d"));
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projA/Assets/Models/Imported/duas_caixas.v3db"));
+
+    // o MESMO caminho relativo com OUTRO projecto aberto (raiz B, sem
+    // o ficheiro): erro REAL com mensagem citando o ficheiro — nunca
+    // silêncio, nunca crash
+    PrepareB2Project("vtest_b2_projB");
+    fs::remove_all("vtest_b2_projB/Assets/Imported"); // raiz B vazia
+    va::AssetManager amB;
+    amB.BindProject("vtest_b2_projB", nullptr);
+    va::AssetResult r2 =
+        amB.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(!r2.ok);
+    VTEST_CHECK(!r2.message.empty());
+    VTEST_CHECK(r2.message.find("duas_caixas.gltf") != std::string::npos);
+
+    // e um GLB binário: a fixture usa buffer EXTERNO (uri .bin) — o
+    // cenário multi-ficheiro do SAF. SEM o .bin ao lado: erro REAL do
+    // importador citando o buffer (não silêncio, não crash).
+    fs::create_directories("vtest_b2_projB/Assets/Imported");
+    fs::copy_file(kGlb, "vtest_b2_projB/Assets/Imported/duas_caixas.glb",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult rNoBin =
+        amB.ImportModel("Assets/Imported/duas_caixas.glb");
+    VTEST_CHECK(!rNoBin.ok);
+    VTEST_CHECK(rNoBin.message.find("buffer") != std::string::npos);
+
+    // COM o .bin + textura ao lado (selecção multi-ficheiro do SAF):
+    // importa e o .v3d persiste na raiz aberta
+    fs::copy_file(kBin, "vtest_b2_projB/Assets/Imported/duas_caixas.bin",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(FIX("checker.png"),
+                  "vtest_b2_projB/Assets/Imported/checker.png",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult r3 =
+        amB.ImportModel("Assets/Imported/duas_caixas.glb");
+    VTEST_CHECK(r3.ok);
+    if (!r3.ok) std::printf("    erro glb: %s\n", r3.message.c_str());
+    VTEST_CHECK(fs::exists(
+        "vtest_b2_projB/Assets/Models/Imported/duas_caixas.v3d"));
+
+    fs::remove_all("vtest_b2_projA");
+    fs::remove_all("vtest_b2_projB");
+}
+
+VTEST(p3_import_pos_troca_de_projecto_mesma_raiz)
+{
+    // P3: importar DEPOIS de trocar de projecto — a Activity copia o
+    // ficheiro para a raiz do projecto ABERTO; o import tem de o
+    // encontrar na MESMA raiz (e nunca ir procurar à raiz antiga).
+    // Usa nome NÃO-ASCII (重音.glb) — o SAF preserva o nome UTF-8.
+    const std::string rootA = "vtest_p3_projA";
+    const std::string rootB = "vtest_p3_projB";
+    fs::remove_all(rootA);
+    fs::remove_all(rootB);
+    PrepareB2Project(rootA); // .gltf/.bin/png na raiz A
+    PrepareB2Project(rootB);
+
+    // 1) ficheiro copiado para a raiz B (projecto NOVO), AssetManager
+    //    LIGADO à raiz B (pós-troca): import directo funciona
+    fs::copy_file(kGlb, rootB + "/Assets/Imported/重音.glb",
+                  fs::copy_options::overwrite_existing);
+    fs::copy_file(kBin, rootB + "/Assets/Imported/重音.bin",
+                  fs::copy_options::overwrite_existing);
+    va::AssetManager amB;
+    amB.BindProject(rootB, nullptr);
+    va::AssetResult r1 = amB.ImportModel("Assets/Imported/重音.glb");
+    VTEST_CHECK(r1.ok);
+    if (!r1.ok) std::printf("    erro r1: %s\n", r1.message.c_str());
+    // o .v3d persiste na raiz B (mesma raiz), com o nome não-ASCII
+    VTEST_CHECK(fs::exists(rootB + "/Assets/Models/Imported/重音.v3d"));
+
+    // 2) caminho RELATIVO solto (só o nome): o import procura na MESMA
+    //    raiz ligada (Assets/Imported/<nome>) — era o caso do SAF que
+    //    copiava para a raiz nova com o gestor ainda ligado à antiga
+    va::AssetManager amB2;
+    amB2.BindProject(rootB, nullptr);
+    va::AssetResult r2 = amB2.ImportModel("重音.glb");
+    VTEST_CHECK(r2.ok);
+    if (!r2.ok) std::printf("    erro r2: %s\n", r2.message.c_str());
+
+    // 3) ficheiro INEXISTENTE: erro regista o caminho ABSOLUTO
+    //    (requisito: "registar o caminho absoluto no erro")
+    va::AssetManager amB3;
+    amB3.BindProject(rootB, nullptr);
+    va::AssetResult r3 = amB3.ImportModel("Assets/Imported/não_existe.glb");
+    VTEST_CHECK(!r3.ok);
+    VTEST_CHECK(r3.message.find("não_existe.glb") != std::string::npos);
+    // absoluto: contém a raiz ligada (relativa ao CWD do teste) — o
+    // "procurado em:" aponta o sítio REAL onde se procurou
+    VTEST_CHECK(r3.message.find(rootB) != std::string::npos ||
+                r3.message.find("procurado em") != std::string::npos);
+
+    // 4) raiz A ligada, ficheiro SÓ na B: erro (não se adivinha raiz
+    //    alheia) — mas o caminho absoluto do lado B não aparece como OK
+    va::AssetManager amA;
+    amA.BindProject(rootA, nullptr);
+    fs::copy_file(kGlb, rootA + "/Assets/Imported/só_A.glb",
+                  fs::copy_options::overwrite_existing);
+    va::AssetResult r4 = amA.ImportModel("Assets/Imported/só_A.glb");
+    VTEST_CHECK(r4.ok); // existe na A: importa bem (sem .bin externo o
+    // GLB embutido importa; a fixture usa buffer externo => erro citando
+    // o buffer, também aceitável). Confirma só que não crash e reporta.
+    if (!r4.ok)
+        VTEST_CHECK(!r4.message.empty());
+
+    fs::remove_all(rootA);
+    fs::remove_all(rootB);
+}
+
+VTEST(b2_instanciar_modelo_na_cena_caminho_relativo)
+{
+    // B2: "instanciar na cena" — a camada partilhada cria os VObjects
+    // por node com meshName = caminho RELATIVO ao projecto (a mesma via
+    // do drop de asset no desktop e do import SAF no Android).
+    PrepareB2Project("vtest_b2_inst");
+    va::AssetManager am;
+    am.BindProject("vtest_b2_inst", nullptr);
+    va::AssetResult r =
+        am.ImportModel("Assets/Imported/duas_caixas.gltf");
+    VTEST_CHECK(r.ok);
+    std::shared_ptr<va::ImportedModel> model = am.Get(r.handle);
+    VTEST_CHECK(model != nullptr);
+    if (model == nullptr) { fs::remove_all("vtest_b2_inst"); return; }
+
+    vs::SceneManager scene;
+    ved::Editor editor;
+    ved::EditorCommands cmds;
+    editor.BindScene(&scene);
+    cmds.BindScene(&scene);
+    cmds.BindEditor(&editor);
+
+    std::vector<vc::math::Vec3> pos, scl;
+    std::vector<vc::math::Quat> rot;
+    std::vector<std::string> names;
+    std::vector<std::vector<usize>> children;
+    std::vector<u8> hasMesh;
+    for (const va::ModelNode& n : model->scene.nodes)
+    {
+        pos.push_back(n.position);
+        rot.push_back(n.rotation);
+        scl.push_back(n.scale);
+        names.emplace_back(n.name);
+        children.push_back(n.children);
+        hasMesh.push_back(n.meshSubmeshCount > 0 ? 1 : 0);
+    }
+    const vc::ObjectId rootId = cmds.InstantiateImportedModel(
+        "Assets/Imported/duas_caixas.gltf", pos, rot, scl, names, children,
+        model->scene.roots, hasMesh);
+    VTEST_CHECK(rootId != vc::kInvalidObjectId);
+    VTEST_CHECK_EQ(scene.ObjectCount(), model->scene.nodes.size());
+
+    // todos os nodes com malha referenciam o asset por caminho RELATIVO
+    // (portável entre plataformas e projectos)
+    scene.ForEach([&](vo::VObject* obj)
+    {
+        if (auto* mr = obj->FindComponent<vo::VMeshRenderer>())
+            VTEST_CHECK(mr->meshName ==
+                        "Assets/Imported/duas_caixas.gltf");
+    });
+    fs::remove_all("vtest_b2_inst");
 }
 
 int main()
