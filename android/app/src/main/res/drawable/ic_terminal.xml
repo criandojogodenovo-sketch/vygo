@@ -1,8 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- VYGO: terminal -->
+<!-- VYGO: terminal (contorno + prompt ">_" — o interior é VAZIO; o
+     path antigo sem fillType desenhava o monitor CHEIO e, com o tint
+     cinzento, lia-se como um "quadrado cinzento" sem significado) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M3,4h18v16H3z M5,6v12h14V6z M7,8l3,3l-3,3l1.2,1.2L12.5,11L8.2,6.8z M13,14h5v1.5h-5z"/>
+    <!-- moldura do monitor: contorno 1.5px, interior transparente -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3,4.75h18v13.5H3z M4.5,6.25v10.5h15V6.25z" />
+    <!-- base/pe -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9,19.5h6v1.5H9z" />
+    <!-- prompt: ">" à esquerda -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.8,8.2l0.9,-1.1l4.2,3.9l-4.2,3.9l-0.9,-1.1l3.1,-2.8z" />
+    <!-- prompt: "_" à direita -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.2,13.6h4.4v1.5h-4.4z" />
 </vector>

@@ -1593,19 +1593,27 @@ public final class EditorUi {
 
     private int[] navBtnIds = new int[0];
 
-    /** P6: botão de câmara COMPACTO (40dp de altura, pill escuro) —
-     *  canto do ecrã, não domina a viewport. */
+    /** P5/P6: botão de câmara MUITO COMPACTO (32dp, pill com cantos
+     *  arredondados e borda) — canto do ecrã, quase não come a viewport.
+     *  Nota: alvo abaixo dos 48dp recomendados para toque PRINCIPAL;
+     *  são controlos secundários de câmara (o arrasto da viewport é o
+     *  meio principal) e o pedido foi 'mais pequenos'. */
     private Button camSmallButton(String label, Runnable r) {
         Button b = new Button(activity);
         b.setText(label);
         b.setTextColor(COL_TEXT);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
         b.setAllCaps(false);
-        b.setBackgroundColor(COL_PANEL);
+        android.graphics.drawable.GradientDrawable pill =
+                new android.graphics.drawable.GradientDrawable();
+        pill.setColor(COL_PANEL);
+        pill.setCornerRadius(dp(16));
+        pill.setStroke(dp(1), COL_PANEL_HI);
+        b.setBackground(pill);
         b.setSingleLine(true);
         b.setPadding(dp(8), 0, dp(8), 0);
-        b.setMinHeight(dp(40));
-        b.setMinimumHeight(dp(40));
+        b.setMinHeight(dp(32));
+        b.setMinimumHeight(dp(32));
         b.setOnClickListener(v -> r.run());
         return b;
     }
