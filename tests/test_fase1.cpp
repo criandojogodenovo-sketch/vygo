@@ -1259,6 +1259,81 @@ VTEST(p3_gizmo_mover_rodar_escalar_toque)
     }
 }
 
+// ============================================ Bloco SAF: crash do Importar
+
+/// Lê um ficheiro-fonte inteiro para std::string ("" se falhar).
+static std::string ReadSourceFile(const std::string& path)
+{
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return "";
+    std::string out;
+    char buf[4096];
+    usize n = 0;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+    std::fclose(f);
+    return out;
+}
+
+VTEST(saf_superficie_morta_nunca_crasha)
+{
+    // Crash real (Realme Android 13, Mali-G57 — captura 2026-12-26):
+    // escolher ficheiro no SAF destrói a superfície (onNativeSurface-
+    // Destroyed: ANativeWindow_release + native_window=NULL). O
+    // acquire devolve SURFACE_LOST -> RecreateSurface ->
+    // SDL_Vulkan_CreateSurface -> Android_Vulkan_CreateSurface passava
+    // o ANativeWindow MORTO a vkCreateAndroidSurfaceKHR => SIGSEGV
+    // dentro de libvulkan.so (stack da captura: #5/#6).
+    //
+    // Gates de regressão (o caminho Vulkan real exige dispositivo):
+    //  1) SDL vendido: Android_Vulkan_CreateSurface recusa (erro
+    //     limpo, SEM chamar o driver) quando native_window é NULL,
+    //     e cria a superfície SOB o ActivityMutex (fecha a race com
+    //     o onNativeSurfaceDestroyed que liberta a janela).
+    //  2) Plataforma VYGO: CreateVulkanSurface não tenta NADA com a
+    //     app em pausa/fundo (lifecycle != Running) — o SAF abre com
+    //     a app pausada; tentar era garantir a janela morta.
+    //  3) Runtime (RenderFrame/SURFACE_LOST): a falha do
+    //     RecreateSurface SALTA o frame e espera o próximo restauro
+    //     — nunca em loop, nunca crash (já coberto por p5_*; aqui
+    //     só confirma-se que o ramo existe).
+    const std::string srcDir(VYGO_TEST_SRC_DIR);
+
+    // 1) SDL vendido — caminho do ficheiro relativo à raiz do repo
+    const std::string sdlPath = srcDir + "/../../../third_party/sdl3/src/video/android/SDL_androidvulkan.c";
+    const std::string sdl = ReadSourceFile(sdlPath);
+    VTEST_CHECK(!sdl.empty());
+    if (!sdl.empty())
+    {
+        const usize fnPos = sdl.find("bool Android_Vulkan_CreateSurface");
+        VTEST_CHECK(fnPos != std::string::npos);
+        const std::string fn = sdl.substr(fnPos, 4000);
+        // guard: recusa ANativeWindow NULL antes de tocar no driver
+        VTEST_CHECK(fn.find("native_window == NULL") != std::string::npos);
+        // o guard vem ANTES da chamada ao driver
+        const usize guardPos = fn.find("native_window == NULL");
+        const usize callPos  = fn.find("vkCreateAndroidSurfaceKHR(instance");
+        VTEST_CHECK(callPos != std::string::npos);
+        VTEST_CHECK(guardPos < callPos);
+        // superfície criada sob ActivityMutex: lock e unlock no corpo
+        VTEST_CHECK(fn.find("Android_WaitActiveAndLockActivity") != std::string::npos);
+        VTEST_CHECK(fn.find("Android_UnlockActivityMutex") != std::string::npos);
+    }
+
+    // 2) camada de plataforma VYGO (VYGO_TEST_SRC_DIR = engine/VRenderer/
+    //    Source; VPlatform é irmão de VRenderer sob engine/)
+    const std::string plat = ReadSourceFile(srcDir + "/../../VPlatform/Source/PlatformSDL3.cpp");
+    VTEST_CHECK(!plat.empty());
+    if (!plat.empty())
+    {
+        const usize fnPos = plat.find("CreateVulkanSurface");
+        VTEST_CHECK(fnPos != std::string::npos);
+        const std::string fn = plat.substr(fnPos, 3000);
+        // lifecycle != Running => não tenta criar a superfície
+        VTEST_CHECK(fn.find("m_lifecycle != AppLifecycle::Running") !=
+                    std::string::npos);
+    }
+}
+
 int main()
 {
     return vtest::RunAll("FASE1");

@@ -507,6 +507,23 @@ public:
             PLAT_LOGE("surface: janela/instancia nula");
             return false;
         }
+        // VYGO FIX (crash ao escolher ficheiro no SAF): ao ABRIR o
+        // seletor, o Android destrói a superfície (onNativeSurface-
+        // Destroyed -> ANativeWindow_release + native_window=NULL).
+        // Um SURFACE_LOST do acquire levava o RecreateSurface a pedir
+        // uma VkSurfaceKHR sobre esse ANativeWindow MORTO => SIGSEGV
+        // dentro de libvulkan.so. Se o ciclo de vida diz que a app
+        // está em pausa/fundo, a janela nativa pode não existir: NÃO
+        // tentar (o guard do SDL devolveria erro; aqui evitamos logo
+        // a chamada). O próximo EXPOSED/RESTORED (superfície nova)
+        // volta a tentar com segurança.
+        if (m_lifecycle != AppLifecycle::Running)
+        {
+            PLAT_LOGI("surface: app em pausa/fundo (lifecycle=%d) — "
+                      "superfície não criada; espera do restauro",
+                      static_cast<int>(m_lifecycle));
+            return false;
+        }
         const bool ok = SDL_Vulkan_CreateSurface(m_window, instance, nullptr, outSurface);
         if (!ok)
         {

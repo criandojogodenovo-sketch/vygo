@@ -33,6 +33,12 @@
 #include "SDL_androidvideo.h"
 #include "SDL_androidwindow.h"
 
+// VYGO FIX: guard da superficie (crash SAF) — declarações vindas dos
+// headers core android (SDL_android.h / SDL_androidevents.h), que não
+// sao incluidos aqui directamente para nao arrastar JNI ao backend.
+extern bool Android_WaitActiveAndLockActivity(void);
+extern void Android_UnlockActivityMutex(void);
+
 #include "SDL_androidvulkan.h"
 
 
@@ -146,12 +152,33 @@ bool Android_Vulkan_CreateSurface(SDL_VideoDevice *_this,
         return SDL_SetError(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME
                             " extension is not enabled in the Vulkan instance.");
     }
+
+    // VYGO FIX (crash ao voltar do selector SAF): a superfície Android é
+    // destruída em background (onNativeSurfaceDestroyed faz
+    // ANativeWindow_release e poe native_window a NULL) e recriada em
+    // foreground. Se a app pedir uma VkSurfaceKHR nesse intervalo
+    // (SURFACE_LOST do acquire -> RecreateSurface), o
+    // vkCreateAndroidSurfaceKHR recebia o ponteiro morto => SIGSEGV
+    // dentro de libvulkan.so (stack: Android_Vulkan_CreateSurface).
+    // Guard duplo sob ActivityMutex (o mesmo do onNativeSurfaceDestroyed
+    // — fecha a race: o ANativeWindow não pode ser libertado a meio da
+    // criação): janela nativa inexistente => erro LIMPO (nunca crash);
+    // o chamador tenta de novo no proximo restauro da janela.
+    if (!Android_WaitActiveAndLockActivity()) {
+        return SDL_SetError("VYGO: activity em pausa/destruida — superficie nao criada");
+    }
+    if (windowData == NULL || windowData->native_window == NULL) {
+        Android_UnlockActivityMutex();
+        return SDL_SetError("VYGO: ANativeWindow indisponivel (app em background) — superficie nao criada");
+    }
+
     SDL_zero(createInfo);
     createInfo.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
     createInfo.pNext = NULL;
     createInfo.flags = 0;
     createInfo.window = windowData->native_window;
     result = vkCreateAndroidSurfaceKHR(instance, &createInfo, allocator, surface);
+    Android_UnlockActivityMutex();
     if (result != VK_SUCCESS) {
         return SDL_SetError("vkCreateAndroidSurfaceKHR failed: %s", SDL_Vulkan_GetResultString(result));
     }
