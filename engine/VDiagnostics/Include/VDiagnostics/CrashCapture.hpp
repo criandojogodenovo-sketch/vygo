@@ -78,6 +78,14 @@ public:
     static void RecordIncident(const std::string& kind,
                                const std::string& message);
 
+    /// P2 (registo persistente do terminal): caminho do ficheiro de
+    /// log da sessão actual (<dir>/Crashes/terminal_<stamp>.log, uma
+    /// linha por registo do terminal com flush imediato). "" se o
+    /// sink estiver desligado (pasta indisponível). Ao crashe, o
+    /// relatório arquiva a cópia da sessão (terminal_<stamp>.txt
+    /// junto do crash_*.txt).
+    [[nodiscard]] static std::string TerminalLogPath();
+
     // ------------------------------------------------ arranque (aviso)
 
     /// Avisos de arranque: crashes detectados desde o INÍCIO da última

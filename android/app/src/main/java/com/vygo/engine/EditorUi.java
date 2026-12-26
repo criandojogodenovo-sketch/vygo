@@ -426,14 +426,20 @@ public final class EditorUi {
 
     // ------------------------------------------ bloco 8: capturas de crash
 
-    /** Ficheiros de crash (crash_*.txt + incidentos.log), mais recentes
-     *  primeiro. A pasta é a MESMA do núcleo (nativeGetAppFilesRoot via
-     *  MainActivity.crashesDir()). */
+    /** Ficheiros de crash (crash_*.txt + terminal_*.txt arquivados +
+     *  incidentos.log), mais recentes primeiro. A pasta é a MESMA do
+     *  núcleo (nativeGetAppFilesRoot via MainActivity.crashesDir()). */
     private java.io.File[] listCrashFiles() {
         try {
             java.io.File[] files = crashDir().listFiles(
                     f -> f != null && f.isFile() &&
                          (f.getName().startsWith("crash_") ||
+                          // P2: arquivo da sessão de terminal criado pelo
+                          // crash (registo persistente da sessão que
+                          // fechou — "a sessão anterior vê-se nas
+                          // Capturas de crash")
+                          (f.getName().startsWith("terminal_") &&
+                           f.getName().endsWith(".txt")) ||
                           f.getName().equals("incidentos.log")));
             if (files == null) return new java.io.File[0];
             java.util.Arrays.sort(files, (a, b) ->

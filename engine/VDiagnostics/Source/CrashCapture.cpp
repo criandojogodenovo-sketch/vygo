@@ -35,7 +35,9 @@
 #include <direct.h>
 #define VYGO_OPEN_WRITE(p) ::_open((p), _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IWRITE)
 #define VYGO_OPEN_APPEND(p) ::_open((p), _O_WRONLY | _O_APPEND | _O_CREAT, _S_IWRITE)
+#define VYGO_OPEN_READ(p) ::_open((p), _O_RDONLY)
 #define VYGO_WRITE_FD(fd, b, n) ::_write((fd), (b), static_cast<unsigned>(n))
+#define VYGO_READ_FD(fd, b, n) ::_read((fd), (b), static_cast<unsigned>(n))
 #define VYGO_CLOSE_FD(fd) ::_close(fd)
 #define VYGO_GETPID() ::_getpid()
 #else
@@ -45,7 +47,9 @@
 #include <errno.h>
 #define VYGO_OPEN_WRITE(p) ::open((p), O_WRONLY | O_CREAT | O_TRUNC, 0644)
 #define VYGO_OPEN_APPEND(p) ::open((p), O_WRONLY | O_APPEND | O_CREAT, 0644)
+#define VYGO_OPEN_READ(p) ::open((p), O_RDONLY)
 #define VYGO_WRITE_FD(fd, b, n) ::write((fd), (b), static_cast<isize>(n))
+#define VYGO_READ_FD(fd, b, n) ::read((fd), (b), static_cast<isize>(n))
 #define VYGO_CLOSE_FD(fd) ::close(fd)
 #define VYGO_GETPID() ::getpid()
 #endif
@@ -222,6 +226,11 @@ usize AppendStackTrace(char* buf, usize cap)
 }
 
 // --------------------------------------------------- escrita do relatório
+
+// P2: arquiva a cópia da sessão do registo persistente do terminal
+// junto do relatório de crash (definição na secção de sinks, depois
+// da classe TerminalFileSink — é ela que guarda o caminho da sessão).
+void WriteReportArchiveTerminal(const char* reportPath);
 /// Abre (cria) o ficheiro do relatório e escreve o CABEÇALHO (data,
 /// pid, causa, mensagem). Fase 1 — corre SEM nada arriscado; se as fases
 /// seguintes falharem, o ficheiro já tem o essencial.
@@ -295,6 +304,14 @@ void WriteReportAppendTail(const char* path)
     VYGO_CLOSE_FD(fd);
 }
 
+/// Fase 4 (P2): arquiva a cópia da SESSÃO do registo persistente do
+/// terminal junto do relatório de crash (terminal_<stamp>.txt —
+/// mesma data/hora do relatório). Best effort: falha silenciosa (o
+/// relatório já tem o tail de 64 linhas; isto dá o histórico COMPLETO
+/// da sessão, com timestamps, para "ver a sessão anterior nas Capturas
+/// de crash"). Corre no handler de sinal: só primitives async-safe
+/// (open/read/write/close — SEM std::filesystem).
+
 /// Escreve o relatório completo de uma vez (contexto normal — testes,
 /// API pública). Chama as 3 fases em sequência no mesmo ficheiro.
 bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
@@ -307,6 +324,7 @@ bool WriteReportRaw(const char* cause, const char* message, char* pathOut,
     }
     WriteReportAppendStack(pathOut);
     WriteReportAppendTail(pathOut);
+    WriteReportArchiveTerminal(pathOut); // P2: sessão completa arquivada
     return true;
 }
 
@@ -343,6 +361,9 @@ void VygoCrashSignalHandler(int sig)
         // impede a fase 1 nem o tratamento do sinal pelo sistema
         WriteReportAppendStack(path);
         WriteReportAppendTail(path);
+        // fase 4 (P2): arquiva o registo persistente da sessão junto
+        // do relatório (async-safe: open/read/write/close)
+        WriteReportArchiveTerminal(path);
     }
     // devolve ao sistema: tombstone/ApplicationExitInfo continuam a existir
 #if !defined(_WIN32)
@@ -374,6 +395,88 @@ void VygoCrashTerminateHandler()
 }
 
 // ---------------------------------------------------------------- sinks
+/// Registo PERSISTENTE do terminal (P2 do crash do Importar): cada
+/// linha do terminal (o MESMO fluxo do RingBufferSink — todos os
+/// registos do hub) vai também para ficheiro, com FLUSH POR LINHA.
+/// Assim, depois de um fecho abrupto, a sessão anterior vê-se nas
+/// Capturas de crash (o relatório arquiva a cópia da sessão — ver
+/// ArchiveTerminalLog()). Camada PARTILHADA: Android, Windows, Linux.
+/// Escrita com fd aberto (open/append) + write(2): sobrevive a um
+/// crash a meio (nada fica em buffer do userspace). A abertura usa
+/// o caminho da pasta Crashes (única camada de plataforma: filesDir
+/// vem de vp::AppFilesDir() no Runtime).
+class TerminalFileSink final : public IDiagSink
+{
+public:
+    void Write(const Record& rec) override
+    {
+        if (m_fd < 0) return; // desligado (pasta indisponível)
+        char line[kTermLineLen];
+        char stamp[40] = {};
+        // hora local legível por linha (o ficheiro sobrevive entre
+        // sessões; o timestamp resolve "quando é que isto aconteceu")
+        const std::time_t now = std::time(nullptr);
+        std::tm tmv{};
+#if defined(_WIN32)
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        std::snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d",
+                      tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
+                      tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+        const int n = std::snprintf(
+            line, sizeof(line), "[%s] %s %s: %s%s%s\n",
+            stamp, ToString(rec.severity), rec.code.ToString().c_str(),
+            rec.message.c_str(),
+            rec.detail.empty() ? "" : " | ",
+            rec.detail.c_str());
+        if (n <= 0) return;
+        std::lock_guard<std::mutex> lk(m_mu);
+        // write(2) directo: linha a linha, sem buffering — o que já
+        // foi escrito está no disco mesmo que o processo morra a
+        // seguir (era o requisito do "com flush")
+        VYGO_WRITE_FD(m_fd, line,
+                      static_cast<usize>(n) < sizeof(line)
+                          ? static_cast<usize>(n)
+                          : sizeof(line) - 1);
+    }
+    const char* Name() const override { return "TerminalFileSink"; }
+
+    /// Abre o ficheiro da sessão (chamado no Initialize; falha =
+    /// sink desligado, NUNCA impede a engine de arrancar).
+    void Open(const std::string& dir)
+    {
+        std::lock_guard<std::mutex> lk(m_mu);
+        CloseLocked();
+        char stamp[24] = {};
+        char date[40] = {};
+        UtcFromTime(NowSeconds(), date, sizeof(date), stamp, sizeof(stamp));
+        m_path = dir + "/terminal_" + std::string(stamp) + ".log";
+        m_fd = VYGO_OPEN_APPEND(m_path.c_str());
+    }
+    /// Fecha (encerramento limpo).
+    void Close()
+    {
+        std::lock_guard<std::mutex> lk(m_mu);
+        CloseLocked();
+    }
+    /// Caminho do ficheiro da sessão ("" se desligado).
+    [[nodiscard]] const std::string& Path() const { return m_path; }
+    /// true se o sink está activo (fd aberto).
+    [[nodiscard]] bool Active() const { return m_fd >= 0; }
+
+private:
+    void CloseLocked()
+    {
+        if (m_fd >= 0) { VYGO_CLOSE_FD(m_fd); m_fd = -1; }
+    }
+    static constexpr usize kTermLineLen = 512;
+    std::mutex m_mu;
+    int        m_fd = -1;
+    std::string m_path;
+};
+
 /// Mantém as últimas linhas do log (para o relatório) — TODOS os níveis.
 class CrashTailSink final : public IDiagSink
 {
@@ -413,6 +516,45 @@ public:
 
 std::shared_ptr<CrashTailSink>     g_tailSink;
 std::shared_ptr<CrashIncidentSink> g_incidentSink;
+std::shared_ptr<TerminalFileSink>  g_terminalFileSink; // P2: registo persistente
+
+/// P2: definição (declaração no topo, antes do WriteReportRaw) — copia
+/// o ficheiro da sessão para junto do relatório. Async-safe: só open/
+/// read/write/close (sem std::filesystem, sem alocação pesada).
+void WriteReportArchiveTerminal(const char* reportPath)
+{
+    if (reportPath == nullptr || reportPath[0] == '\0') return;
+    if (g_terminalFileSink == nullptr || !g_terminalFileSink->Active())
+        return;
+    const std::string& src = g_terminalFileSink->Path();
+    if (src.empty()) return;
+    // destino: troca "crash_" por "terminal_" no nome (mesma pasta)
+    const char* base = std::strrchr(reportPath, '/');
+    const char* sep2 = std::strrchr(reportPath, '\\');
+    if (sep2 != nullptr && (base == nullptr || sep2 > base)) base = sep2;
+    if (base == nullptr) return;
+    std::string dst(reportPath, static_cast<usize>(base - reportPath) + 1);
+    dst += "terminal_";
+    dst += (std::strncmp(base + 1, "crash_", 6) == 0)
+        ? std::string(base + 7) : std::string(base + 1);
+
+    const int in = VYGO_OPEN_READ(src.c_str()); // leitura do registo
+    if (in < 0) return;
+    char buf[4096];
+    usize total = 0;
+    const int out = VYGO_OPEN_WRITE(dst.c_str());
+    if (out < 0) { VYGO_CLOSE_FD(in); return; }
+    for (;;)
+    {
+        const isize rd = VYGO_READ_FD(in, buf, sizeof(buf));
+        if (rd <= 0) break;
+        VYGO_WRITE_FD(out, buf, static_cast<usize>(rd));
+        total += static_cast<usize>(rd);
+    }
+    VYGO_CLOSE_FD(in);
+    VYGO_CLOSE_FD(out);
+    (void)total;
+}
 
 bool ReadSmallText(const std::string& path, std::string* out)
 {
@@ -490,6 +632,16 @@ bool CrashCapture::Initialize(const std::string& filesDir,
             main.AddSink(g_tailSink);
         if (!main.HasSink(g_incidentSink->Name()))
             main.AddSink(g_incidentSink);
+        // P2: registo persistente do terminal — mesma via do ring (o
+        // que aparece no Terminal do editor vai para o ficheiro com
+        // flush por linha). Falha na abertura = sink desligado (a
+        // engine segue; só não há ficheiro).
+        if (g_terminalFileSink == nullptr)
+            g_terminalFileSink = std::make_shared<TerminalFileSink>();
+        g_terminalFileSink->Open(g_filesDir);
+        if (g_terminalFileSink->Active() &&
+            !main.HasSink(g_terminalFileSink->Name()))
+            main.AddSink(g_terminalFileSink);
     }
 
     g_active = true;
@@ -505,6 +657,9 @@ void CrashCapture::Shutdown()
     g_shuttingDown = true;
     if (!g_filesDir.empty())
         std::remove((g_filesDir + "/" + kSessionMarker).c_str());
+    // P2: fechar o registo persistente do terminal (flush final; o
+    // ficheiro da sessão FICA em disco — é o histórico completo)
+    if (g_terminalFileSink != nullptr) g_terminalFileSink->Close();
     // a captura durante o encerramento continua (g_active mantém-se)
 }
 
@@ -530,7 +685,17 @@ std::vector<CrashReportEntry> CrashCapture::ListReports()
              std::filesystem::path(g_filesDir), ec))
     {
         const std::string name = entry.path().filename().string();
-        if (name.rfind("crash_", 0) != 0) continue;
+        // P2: além dos relatórios (crash_*), a lista mostra também os
+        // ARQUIVOS de terminal das sessões que crashearam
+        // (terminal_<stamp>.txt — cópia do registo persistente feita
+        // pelo handler). O terminal_<stamp>.log da sessão CORRENTE
+        // (histórico vivo) não entra: só se torna captura quando um
+        // crash o arquiva como .txt.
+        const bool isReport = name.rfind("crash_", 0) == 0;
+        const bool isArchivedTerminal =
+            name.rfind("terminal_", 0) == 0 &&
+            name.size() > 4 && name.substr(name.size() - 4) == ".txt";
+        if (!isReport && !isArchivedTerminal) continue;
         if (name.size() < 4 || name.substr(name.size() - 4) != ".txt") continue;
         if (!entry.is_regular_file(ec)) continue;
         CrashReportEntry e;
@@ -545,7 +710,16 @@ std::vector<CrashReportEntry> CrashCapture::ListReports()
     }
     std::sort(out.begin(), out.end(),
               [](const CrashReportEntry& a, const CrashReportEntry& b)
-              { return a.mtime > b.mtime; });
+              {
+                  // mtime desc; desempate: o RELATÓRIO (crash_*) vem
+                  // antes do arquivo de sessão (terminal_*) do mesmo
+                  // segundo — o par nasce do MESMO crash (P2)
+                  if (a.mtime != b.mtime) return a.mtime > b.mtime;
+                  const bool aCrash = a.name.rfind("crash_", 0) == 0;
+                  const bool bCrash = b.name.rfind("crash_", 0) == 0;
+                  if (aCrash != bCrash) return aCrash;
+                  return a.name < b.name;
+              });
     return out;
 }
 
@@ -602,13 +776,22 @@ std::vector<std::string> CrashCapture::StartupWarnings()
     if (!g_active || g_prevSessionStart == 0) return out; // 1.ª execução
     for (const CrashReportEntry& e : ListReports())
     {
-        if (e.mtime >= g_prevSessionStart)
-            out.push_back("crash detectado: " + e.name);
-        else break; // ordenado por mtime desc
+        if (e.mtime < g_prevSessionStart) break; // ordenado por mtime desc
+        // P2: um crash gera 2 ficheiros (crash_*.txt + terminal_*.txt
+        // arquivado) — o AVISO aponta para o RELATÓRIO (o arquivo de
+        // sessão é material de apoio, não um 2.º crash)
+        if (e.name.rfind("crash_", 0) != 0) continue;
+        out.push_back("crash detectado: " + e.name);
     }
     return out;
 }
 
 std::string CrashCapture::ReportsDir() { return g_filesDir; }
+
+std::string CrashCapture::TerminalLogPath()
+{
+    return (g_terminalFileSink != nullptr) ? g_terminalFileSink->Path()
+                                           : std::string();
+}
 
 } // namespace vygo::vd

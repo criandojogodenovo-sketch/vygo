@@ -107,9 +107,11 @@ VTEST(crash_signal_report)
     VTEST_CHECK(WIFSIGNALED(status));
     VTEST_CHECK_EQ(WTERMSIG(status), SIGSEGV);
 
-    // 2) relatório gravado com as 4 secções pedidas
+    // 2) relatório gravado com as 4 secções pedidas.
+    // P2: um crash gera 2 ficheiros (crash_*.txt + terminal_*.txt
+    // arquivado da sessão) — o relatório é o 1.º (mtime desc)
     const auto reports = vd::CrashCapture::ListReports();
-    VTEST_CHECK(reports.size() == 1);
+    VTEST_CHECK(reports.size() == 2);
     if (!reports.empty())
     {
         VTEST_CHECK(FileContains(reports[0].path, "VYGO CRASH REPORT"));
@@ -118,8 +120,12 @@ VTEST(crash_signal_report)
         VTEST_CHECK(FileContains(reports[0].path, "Stack:"));
         VTEST_CHECK(FileContains(reports[0].path, "Log ("));
     }
+    // P2: o arquivo da sessão (terminal_*.txt) está lá também
+    if (reports.size() >= 2)
+        VTEST_CHECK(reports[1].name.rfind("terminal_", 0) == 0);
 
-    // 3) aviso de arranque: o crash do filho é reportado
+    // 3) aviso de arranque: o crash do filho é reportado (só o
+    // RELATÓRIO conta como crash — o arquivo não é 2.º aviso)
     const auto warns = vd::CrashCapture::StartupWarnings();
     VTEST_CHECK(warns.size() == 1);
     VTEST_CHECK(!warns.empty() &&
@@ -151,13 +157,16 @@ VTEST(crash_write_and_list)
     // o tail do log vai no relatório (a última linha reportada acima)
     VTEST_CHECK(FileContains(path, "import falhou"));
 
-    // lista: relatórios (não conta o incidentos.log)
+    // lista: relatórios (não conta o incidentos.log). P2: o crash
+    // arquiva a sessão => 2 entradas (crash_*.txt + terminal_*.txt)
     const auto list = vd::CrashCapture::ListReports();
-    VTEST_CHECK(list.size() == 1);
+    VTEST_CHECK(list.size() == 2);
     VTEST_CHECK(!list.empty() && list[0].path == path);
 
     // apagar um a um
     VTEST_CHECK(vd::CrashCapture::DeleteReport(path));
+    VTEST_CHECK(vd::CrashCapture::ListReports().size() == 1);
+    VTEST_CHECK(vd::CrashCapture::DeleteAll() == 1);
     VTEST_CHECK(vd::CrashCapture::ListReports().empty());
 }
 
@@ -186,9 +195,9 @@ VTEST(crash_incidents_no_crash)
     VTEST_CHECK(vd::CrashCapture::ListReports().empty());
     VTEST_CHECK(!vd::CrashCapture::DeleteReport(inc));
 
-    // DeleteAll limpa tudo (relatórios + incidentes)
+    // DeleteAll limpa tudo (relatórios + arquivos de sessão + incidentes)
     vd::CrashCapture::WriteReport("x", "y");
-    VTEST_CHECK(vd::CrashCapture::DeleteAll() == 1);
+    VTEST_CHECK(vd::CrashCapture::DeleteAll() == 2); // crash + terminal arquivado
     VTEST_CHECK(vd::CrashCapture::ListReports().empty());
     VTEST_CHECK(vd::CrashCapture::ReadReport(inc).empty());
 }
@@ -213,6 +222,68 @@ VTEST(crash_shutdown_clears_warning)
     VTEST_CHECK(vd::CrashCapture::Initialize(TestDir(), hub.get()));
     const auto warns = vd::CrashCapture::StartupWarnings();
     VTEST_CHECK(warns.size() >= 1);
+    vd::CrashCapture::DeleteAll();
+}
+
+VTEST(crash_terminal_persistente_flush_por_linha)
+{
+    // P2 (registo persistente do terminal): cada linha do terminal
+    // (hub) vai TAMBÉM para ficheiro com flush imediato — depois de um
+    // fecho abrupto a sessão anterior vê-se nas Capturas de crash.
+    ResetDir();
+    auto hub = vd::DiagnosticsHub::CreateDefault(false);
+    VTEST_CHECK(vd::CrashCapture::Initialize(TestDir(), hub.get()));
+
+    // 1) o caminho do registo da sessão existe e é na pasta Crashes
+    const std::string term = vd::CrashCapture::TerminalLogPath();
+    VTEST_CHECK(!term.empty());
+    VTEST_CHECK(term.find("Crashes") != std::string::npos);
+    VTEST_CHECK(term.find("terminal_") != std::string::npos);
+
+    // 2) linhas reportadas ao hub aparecem NO FICHEIRO (flush imediato:
+    // sem Shutdown, sem fclose — o write(2) já pôs os bytes no disco)
+    hub->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 21),
+                "sessão de teste P2 linha 1");
+    hub->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Renderer, 41),
+                "SURFACE_LOST simulada", {}, "frame saltado");
+    VTEST_CHECK(FileContains(term, "sessão de teste P2 linha 1"));
+    VTEST_CHECK(FileContains(term, "SURFACE_LOST simulada"));
+    VTEST_CHECK(FileContains(term, "frame saltado"));
+    // com timestamp por linha (o ficheiro sobrevive entre sessões)
+    VTEST_CHECK(FileContains(term, "[20"));
+
+    // 3) o crash ARQUIVA a cópia da sessão junto do relatório:
+    // crash_<stamp>.txt => terminal_<stamp>.txt (mesmo stamp)
+    const std::string report = vd::CrashCapture::WriteReport(
+        "teste P2", "arquivo da sessão");
+    VTEST_CHECK(!report.empty());
+    const std::string base = report.substr(
+        report.find_last_of("/\\") + 1);
+    const std::string stamp = base.substr(6, // "crash_".len
+        base.size() - 6 - 4);                 // ".txt".len
+    const std::string archived = vd::CrashCapture::ReportsDir() +
+                                 "/terminal_" + stamp + ".txt";
+    VTEST_CHECK(std::filesystem::exists(archived));
+    // o arquivo TEM as linhas da sessão (era o requisito: "após um
+    // fecho, a sessão anterior vê-se nas Capturas de crash")
+    VTEST_CHECK(FileContains(archived, "sessão de teste P2 linha 1"));
+    VTEST_CHECK(FileContains(archived, "SURFACE_LOST simulada"));
+
+    // 4) o arquivo aparece na LISTA de capturas (a UI mostra-o)
+    bool listed = false;
+    for (const auto& e : vd::CrashCapture::ListReports())
+        if (e.path == archived) listed = true;
+    VTEST_CHECK(listed);
+
+    // 5) o ficheiro da SESSÃO (não-arquivado) NÃO entra na lista (só
+    // capturas de crash/reports; o terminal_<stamp>.log da sessão
+    // corrente é histórico, não captura)
+    bool sessionListed = false;
+    for (const auto& e : vd::CrashCapture::ListReports())
+        if (e.path == term) sessionListed = true;
+    VTEST_CHECK(!sessionListed);
+
+    vd::CrashCapture::Shutdown();
     vd::CrashCapture::DeleteAll();
 }
 
