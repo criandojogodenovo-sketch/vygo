@@ -961,6 +961,8 @@ public class MainActivity extends SDLActivity {
             if (resultCode != RESULT_OK || data == null) {
                 android.widget.Toast.makeText(this,
                         "Importação cancelada", android.widget.Toast.LENGTH_SHORT).show();
+                EditorJni.javaLog(2, "IMPORT",
+                        "passo 1/5 escolha: CANCELADO pelo utilizador");
                 return; // cancelar NÃO fecha a app
             }
             // junta o ficheiro principal + extras (clipData multi-select)
@@ -974,81 +976,158 @@ public class MainActivity extends SDLActivity {
             if (docs.isEmpty()) {
                 android.widget.Toast.makeText(this,
                         "Nenhum ficheiro escolhido", android.widget.Toast.LENGTH_SHORT).show();
+                EditorJni.javaLog(2, "IMPORT",
+                        "passo 1/5 escolha: nenhum ficheiro no resultado");
                 return;
             }
 
-            String copied = null;
-            String err = null;
-            try {
-                // C2: valida o PRINCIPAL pelo nome; extras copiam-se tal
-                // quais (.bin/.png/.jpg do .gltf)
-                String mainName = queryDisplayName(docs.get(0));
-                if (mainName == null || mainName.isEmpty()) mainName = "modelo.glb";
-                String ml = mainName.toLowerCase();
-                final boolean mlModel = ml.endsWith(".glb") || ml.endsWith(".gltf");
-                final boolean mlImage = ml.endsWith(".png") || ml.endsWith(".jpg") || ml.endsWith(".jpeg");
-                final boolean mlAudio = ml.endsWith(".ogg") || ml.endsWith(".wav");
-                if (!mlModel && !mlImage && !mlAudio) {
-                    err = "escolhe primeiro um .glb/.gltf, imagem (.png/.jpg) "
-                          + "ou áudio (.ogg/.wav): " + mainName;
-                } else {
-                    final String dstFolder = mlModel ? "Assets/Imported"
-                            : mlImage ? "Assets/Textures" : "Assets/Audio";
-                    // B2: copiar para a raiz do PROJECTO ABERTO (nunca uma
-                    // raiz fixa): o AssetManager resolve os caminhos
-                    // relativos a BindProject(rootDir) — copiar para
-                    // MeuProjeto quando está outro projecto aberto fazia o
-                    // asset "desaparecer".
-                    String root = EditorJni.getCurrentProjectRoot();
-                    if (root == null || root.trim().isEmpty())
-                        root = nativeGetFilesRoot(); // sem projecto: default
-                    java.io.File dir = new java.io.File(root, dstFolder);
-                    if (!dir.exists() && !dir.mkdirs())
-                        err = "sem acesso a " + dir;
-                    if (err == null) {
-                        for (android.net.Uri doc : docs) {
-                            String name = queryDisplayName(doc);
-                            if (name == null || name.isEmpty())
-                                name = "extra_" + doc.getLastPathSegment();
-                            java.io.File dst = new java.io.File(dir, name);
-                            try (java.io.InputStream is = getContentResolver().openInputStream(doc);
-                                 java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
-                                byte[] buf = new byte[8192];
-                                int n;
-                                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-                            }
-                            if (dst.length() == 0) {
-                                err = "cópia vazia: " + name;
-                                dst.delete();
-                                break;
-                            }
-                            if (doc == docs.get(0))
-                                copied = dstFolder + "/" + name;
+            // P3 (import passo-a-passo no terminal): o que foi escolhido
+            EditorJni.javaLog(1, "IMPORT",
+                    "passo 1/5 escolha: " + docs.size() + " ficheiro(s) — "
+                    + queryDisplayName(docs.get(0)));
+
+            // P4: a cópia (ContentResolver+IO) sai da thread da UI — a UI
+            // continuava responsiva mas o onActivityResult bloqueava a
+            // thread que o Android usa para entregar resultados; ficheiros
+            // grandes (centenas de MB) podiam ANR. A validação de tipo/
+            // tamanho e a cópia correm num executor; o import ao núcleo
+            // continua pelo MESMO caminho (importGlb/importAsset -> fila
+            // -> thread SDL).
+            final java.util.List<android.net.Uri> finalDocs = docs;
+            java.util.concurrent.ExecutorService ex = importExecutor();
+            ex.execute(() -> runImport(finalDocs));
+        }
+    }
+
+    /** P4: executor único para a cópia do import (seriável: 2 imports
+     *  seguidos não escrevem o mesmo destino ao mesmo tempo). */
+    private java.util.concurrent.ExecutorService importEx = null;
+
+    private java.util.concurrent.ExecutorService importExecutor() {
+        if (importEx == null || importEx.isShutdown())
+            importEx = java.util.concurrent.Executors.newSingleThreadExecutor();
+        return importEx;
+    }
+
+    /** P3+P4: cópia SAF fora da thread da UI, com passos registados um a
+     *  um (escolha → cópia com nome e tamanho → o núcleo regista leitura,
+     *  instanciação e GPU). Ficheiros grandes/inválidos mostram ERRO no
+     *  terminal+toast — a app NUNCA fecha por um ficheiro mau. */
+    private void runImport(java.util.List<android.net.Uri> docs) {
+        String copied = null;
+        String err = null;
+        // limite de segurança: 512 MB por ficheiro (o GLTF parseia em
+        // RAM; acima disto o telemóvel morre noutras frentes primeiro)
+        final long MAX_BYTES = 512L * 1024L * 1024L;
+        try {
+            // C2: valida o PRINCIPAL pelo nome; extras copiam-se tal
+            // quais (.bin/.png/.jpg do .gltf)
+            String mainName = queryDisplayName(docs.get(0));
+            if (mainName == null || mainName.isEmpty()) mainName = "modelo.glb";
+            String ml = mainName.toLowerCase();
+            final boolean mlModel = ml.endsWith(".glb") || ml.endsWith(".gltf");
+            final boolean mlImage = ml.endsWith(".png") || ml.endsWith(".jpg") || ml.endsWith(".jpeg");
+            final boolean mlAudio = ml.endsWith(".ogg") || ml.endsWith(".wav");
+            if (!mlModel && !mlImage && !mlAudio) {
+                err = "escolhe primeiro um .glb/.gltf, imagem (.png/.jpg) "
+                      + "ou áudio (.ogg/.wav): " + mainName;
+            } else {
+                final String dstFolder = mlModel ? "Assets/Imported"
+                        : mlImage ? "Assets/Textures" : "Assets/Audio";
+                // B2: copiar para a raiz do PROJECTO ABERTO (nunca uma
+                // raiz fixa): o AssetManager resolve os caminhos
+                // relativos a BindProject(rootDir) — copiar para
+                // MeuProjeto quando está outro projecto aberto fazia o
+                // asset "desaparecer".
+                String root = EditorJni.getCurrentProjectRoot();
+                if (root == null || root.trim().isEmpty())
+                    root = nativeGetFilesRoot(); // sem projecto: default
+                java.io.File dir = new java.io.File(root, dstFolder);
+                if (!dir.exists() && !dir.mkdirs())
+                    err = "sem acesso a " + dir;
+                if (err == null) {
+                    for (android.net.Uri doc : docs) {
+                        String name = queryDisplayName(doc);
+                        if (name == null || name.isEmpty())
+                            name = "extra_" + doc.getLastPathSegment();
+                        // P4: tamanho CONHECIDO antes de copiar (cursor
+                        // SIZE) — rejeitar >512MB sem despejar 512MB no
+                        // disco primeiro
+                        long srcSize = querySize(doc);
+                        if (srcSize > MAX_BYTES) {
+                            err = "ficheiro demasiado grande (" + srcSize
+                                  + " bytes > 512 MB): " + name;
+                            EditorJni.javaLog(3, "IMPORT",
+                                    "passo 2/5 cópia: REJEITADO — " + name
+                                    + " tem " + srcSize + " bytes (limite 512 MB)");
+                            break;
                         }
+                        java.io.File dst = new java.io.File(dir, name);
+                        long t0 = android.os.SystemClock.elapsedRealtime();
+                        try (java.io.InputStream is = getContentResolver().openInputStream(doc);
+                             java.io.OutputStream os = new java.io.FileOutputStream(dst)) {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                        }
+                        if (dst.length() == 0) {
+                            err = "cópia vazia: " + name;
+                            dst.delete();
+                            EditorJni.javaLog(3, "IMPORT",
+                                    "passo 2/5 cópia: VAZIO — " + name);
+                            break;
+                        }
+                        // P3: cópia registada com NOME e TAMANHO (e tempo
+                        // da cópia — ficheiros grandes tornam-se visíveis)
+                        EditorJni.javaLog(1, "IMPORT",
+                                "passo 2/5 cópia: " + name + " — "
+                                + dst.length() + " bytes em "
+                                + (android.os.SystemClock.elapsedRealtime() - t0)
+                                + " ms");
+                        if (doc == docs.get(0))
+                            copied = dstFolder + "/" + name;
                     }
                 }
-            } catch (Exception e) {
-                android.util.Log.w("VYGO", "import SAF falhou: " + e);
-                err = "excepção: " + e;
-                copied = null;
             }
-            if (copied != null) {
+        } catch (Exception e) {
+            android.util.Log.w("VYGO", "import SAF falhou: " + e);
+            err = "excepção: " + e;
+            copied = null;
+        }
+        final String copiedF = copied, errF = err;
+        runOnUiThread(() -> {
+            if (copiedF != null) {
                 // ETAPA 2: import pela bridge da UI nativa (thread SDL).
                 // O RESULTADO real (ok/erro com o MOTIVO do importador)
                 // chega pelo poll do importResult() no EditorUi.refresh().
-                final boolean bModel = copied.startsWith("Assets/Imported/");
-                if (bModel) EditorJni.importGlb(copied);
-                else EditorJni.importAsset(copied);
+                final boolean bModel = copiedF.startsWith("Assets/Imported/");
+                if (bModel) EditorJni.importGlb(copiedF);
+                else EditorJni.importAsset(copiedF);
                 android.widget.Toast.makeText(this,
-                        "A importar: " + copied,
+                        "A importar: " + copiedF,
                         android.widget.Toast.LENGTH_SHORT).show();
             } else {
-                android.util.Log.e("VYGO", "import SAF rejeitado: " + err);
+                android.util.Log.e("VYGO", "import SAF rejeitado: " + errF);
+                EditorJni.javaLog(3, "IMPORT",
+                        "FALHOU antes do núcleo: "
+                        + (errF != null ? errF : "desconhecido"));
                 android.widget.Toast.makeText(this,
-                        "Importação falhou: " + (err != null ? err : "desconhecido"),
+                        "Importação falhou: " + (errF != null ? errF : "desconhecido"),
                         android.widget.Toast.LENGTH_LONG).show();
             }
-        }
+        });
+    }
+
+    /** P4: tamanho do documento (SAF) em bytes, -1 se desconhecido. */
+    private long querySize(Uri doc) {
+        try (android.database.Cursor c = getContentResolver().query(
+                doc, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ci = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                if (ci >= 0 && !c.isNull(ci)) return c.getLong(ci);
+            }
+        } catch (Exception e) { /* best effort */ }
+        return -1;
     }
 
     /** Nome de exibição do documento (SAF) — best effort. */

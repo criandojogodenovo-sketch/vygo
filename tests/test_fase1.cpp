@@ -16,6 +16,7 @@
 #include "VEditor/EditorUI.hpp"
 #include "VRenderer/Geometry.hpp"
 #include "VAssets/GltfImporter.hpp"
+#include "VAssets/AssetManager.hpp"
 #include "VRenderer/RenderSystem.hpp"
 #include "VRenderer/Swapchain.hpp"
 #include "VObjects/CameraController.hpp"
@@ -1332,6 +1333,104 @@ VTEST(saf_superficie_morta_nunca_crasha)
         VTEST_CHECK(fn.find("m_lifecycle != AppLifecycle::Running") !=
                     std::string::npos);
     }
+}
+
+VTEST(import_passos_registados_um_a_um)
+{
+    // P3 (import passo-a-passo no terminal): os 5 passos têm de estar
+    // registados — 1/2 no Java (escolha, cópia com nome e tamanho),
+    // 3/4/5 no núcleo (leitura+parse, instanciação, GPU). Gates:
+    //  Java: passo 1 (escolha), passo 2 (cópia com NOME e TAMANHO);
+    //  núcleo (vygo-editor.cpp): passo 3 (leitura), passo 4
+    //   (instanciação), passo 5 (GPU — SceneRenderer, upload lazy);
+    //  e os passos chegam ao TERMINAL (javaLog -> hub -> ring + registo
+    //   persistente do P2).
+    const std::string srcDir(VYGO_TEST_SRC_DIR);
+
+    // Java: escolha + cópia com nome e tamanho
+    const std::string java = ReadSourceFile(
+        srcDir + "/../../../android/app/src/main/java/com/vygo/engine/MainActivity.java");
+    VTEST_CHECK(!java.empty());
+    if (!java.empty())
+    {
+        VTEST_CHECK(java.find("passo 1/5 escolha") != std::string::npos);
+        VTEST_CHECK(java.find("passo 2/5 cópia") != std::string::npos);
+        // o passo 2 tem o NOME e o TAMANHO (bytes) na linha registada
+        const usize p2 = java.find("passo 2/5 cópia");
+        VTEST_CHECK(java.substr(p2, 400).find("bytes") != std::string::npos);
+        // via javaLog (B10) — chega ao terminal do editor
+        VTEST_CHECK(java.find("EditorJni.javaLog") != std::string::npos);
+    }
+
+    // núcleo: leitura+parse e instanciação (vygo-editor.cpp — caminho
+    // partilhado do import no thread SDL)
+    const std::string ed = ReadSourceFile(
+        srcDir + "/../../../runtime/vygo-editor.cpp");
+    VTEST_CHECK(!ed.empty());
+    if (!ed.empty())
+    {
+        VTEST_CHECK(ed.find("passo 3/5 leitura") != std::string::npos);
+        VTEST_CHECK(ed.find("passo 4/5 instanciação") != std::string::npos);
+    }
+
+    // GPU: upload lazy no SceneRenderer (camada partilhada — desktop
+    // e Android usam o MESMO caminho)
+    const std::string sr = ReadSourceFile(srcDir + "/SceneRenderer.cpp");
+    VTEST_CHECK(!sr.empty());
+    if (!sr.empty())
+    {
+        VTEST_CHECK(sr.find("passo 5/5 GPU") != std::string::npos);
+    }
+}
+
+VTEST(import_ficheiro_invalido_erro_controlado)
+{
+    // P4: ficheiro inválido (GLB truncado/malformado) => ERRO visível
+    // (Result::Fail com motivo), NUNCA crash. O ImportModel devolve
+    // falha controlada e a entrada fica Failed com o erro gravado.
+    const std::string tmpDir = std::filesystem::temp_directory_path().string()
+                             + "/vygo_test_import_fase1";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir + "/Assets/Imported", ec);
+
+    // GLB inválido: magic errado (não é "glTF")
+    const std::string badPath = tmpDir + "/Assets/Imported/mau.glb";
+    {
+        std::FILE* f = std::fopen(badPath.c_str(), "wb");
+        VTEST_CHECK(f != nullptr);
+        if (f != nullptr)
+        {
+            std::fputs("ISTO NAO E UM GLB VALIDO 0123456789", f);
+            std::fclose(f);
+        }
+    }
+    // GLB válido em estrutura mas vazio de meshes (header mínimo com
+    // magic certo, versão 2, length 12 — sem chunks)
+    const std::string emptyPath = tmpDir + "/Assets/Imported/vazio.glb";
+    {
+        std::FILE* f = std::fopen(emptyPath.c_str(), "wb");
+        if (f != nullptr)
+        {
+            std::fputs("glTF", f);                       // magic
+            const unsigned ver = 2, len = 12;            // versão/length
+            std::fwrite(&ver, 4, 1, f);
+            std::fwrite(&len, 4, 1, f);
+            std::fclose(f);
+        }
+    }
+
+    va::AssetManager am;
+    am.BindProject(tmpDir, nullptr);
+    const va::AssetResult rBad = am.ImportModel("Assets/Imported/mau.glb");
+    VTEST_CHECK(!rBad.ok);
+    VTEST_CHECK(!rBad.message.empty()); // o MOTIVO chega ao utilizador
+
+    const va::AssetResult rEmpty = am.ImportModel("Assets/Imported/vazio.glb");
+    VTEST_CHECK(!rEmpty.ok); // header sem chunks => falha controlada
+    VTEST_CHECK(!rEmpty.message.empty());
+
+    std::filesystem::remove_all(tmpDir, ec);
 }
 
 int main()

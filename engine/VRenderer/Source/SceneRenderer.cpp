@@ -476,6 +476,14 @@ int SceneRenderer::EnsureAssetUploaded(const std::string& assetPath)
         (h.IsValid()) ? m_assets->Get(h) : nullptr;
     if (model == nullptr) return -1;
 
+    // P3 (import passo-a-passo): 5/5 — envio à GPU. O upload é lazy
+    // (primeira frame que desenha o objecto); o registo diz QUANDO e
+    // QUANTO foi para a GPU — o último passo visível antes do modelo
+    // aparecer.
+    std::printf("[VYGO] IMPORT passo 5/5 GPU: %s (upload %zu verts)\n",
+                assetPath.c_str(),
+                static_cast<usize>(model->data.mesh.VertexCount()));
+
     const va::MeshData& md = model->data.mesh;
 
     // MeshData (SoA) → MeshPNUT (AoS p/ upload; tangentes quando há)

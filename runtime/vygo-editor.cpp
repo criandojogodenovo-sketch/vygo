@@ -373,15 +373,25 @@ void EditorFrameHook(void*)
         if (const std::string pend = vandroid::TakePendingImport();
             !pend.empty())
         {
-            std::printf("[VYGO] ETAPA2: import SAF: %s\n", pend.c_str());
+            // P3 (import passo-a-passo): 1-2 vieram do Java (escolha,
+            // cópia com nome+tamanho). 3-5 correm AQUI no núcleo:
+            // leitura, instanciação na cena e upload à GPU (o upload
+            // é lazy — regista-se quando o render o pedir).
+            std::printf("[VYGO] IMPORT passo 3/5 leitura+parse: %s\n",
+                        pend.c_str());
             va::AssetResult r = g_app.assets.ImportModel(pend);
             if (!r.ok)
-                std::fprintf(stderr,
-                             "[VYGO] import SAF falhou (controlado): %s\n",
-                             r.message.c_str());
-            else if (std::shared_ptr<va::ImportedModel> model =
-                     g_app.assets.Get(g_app.assets.Find(pend)))
             {
+                std::fprintf(stderr,
+                             "[VYGO] IMPORT passo 3/5 leitura FALHOU: %s\n",
+                             r.message.c_str());
+            }
+            else
+            {
+                std::printf("[VYGO] IMPORT passo 4/5 instanciação na cena\n");
+                if (std::shared_ptr<va::ImportedModel> model =
+                     g_app.assets.Get(g_app.assets.Find(pend)))
+                {
                 // C2: instanciar o modelo NA CENA pela camada partilhada
                 // (mesma via do drop de asset no desktop — hierarquia do
                 // modelo preservada, VMeshRenderer por node com malha)
@@ -408,8 +418,10 @@ void EditorFrameHook(void*)
                 const vc::ObjectId rootId =
                     g_app.commands.InstantiateImportedModel(
                         pend, pos, rot, scl, names, children, roots, hasMesh);
-                std::printf("[VYGO] C2: modelo instanciado na cena (raiz %u)\n",
-                            rootId.Packed());
+                std::printf("[VYGO] IMPORT passo 4/5 instanciação OK "
+                            "(raiz %u, %zu nodes)\n",
+                            rootId.Packed(), nn);
+                }
             }
             // P4: o MOTIVO chega ao ecrã (toast/terminal) via poll Java
             vandroid::ReportImportResult(r.ok, r.message);
