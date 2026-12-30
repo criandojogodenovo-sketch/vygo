@@ -20,6 +20,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <unordered_map>
 
 using namespace vygo;
@@ -900,6 +902,130 @@ VTEST(play_malha_forca_estatica)
                 static_cast<double>(y));
     VTEST_CHECK(std::abs(y - 5.0f) < 0.01f); // estático => não cai
     t.cmds.StopPlay();
+}
+
+
+// ------------------------------------------------- bloco 5: gravar/reabrir
+
+VTEST(fase4_gravar_e_reabrir_disco)
+{
+    // BLOCO 5/ACEITE: corpos e colisores gravam em DISCO e reabrem —
+    // com hierarquia (pai/filho) e câmara activa.
+    vs::SceneManager scene("GravarReabrir");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+
+    const vc::ObjectId pai = scene.CreateObject("Pai");
+    const vc::ObjectId filho = scene.CreateChild(pai, "Filho");
+    VTEST_CHECK(ed.AddComponent(pai, "body"));
+    VTEST_CHECK(ed.AddComponent(pai, "collider_box"));
+    if (auto* o = scene.Find(pai))
+    {
+        auto* b = o->FindComponent<vygo::vo::VBody>();
+        b->type = 2; // cinemático
+        b->mass = 7.0f;
+        auto* c = o->FindComponent<vygo::vo::VCollider>();
+        c->size = {2.0f, 1.0f, 0.5f};
+        c->offset = {0.5f, 0.5f, 0.5f};
+        c->trigger = true;
+        o->GetTransform()->position = {1.0f, 2.0f, 3.0f};
+    }
+    VTEST_CHECK(ed.AddComponent(filho, "collider_sphere"));
+    const vc::ObjectId camId = scene.CreateObject("MainCamera");
+    if (auto* o = scene.Find(camId))
+    {
+        o->AddComponent<vygo::vo::VCamera>();
+        scene.SetActiveCamera(camId);
+    }
+
+    // caminho TEMPORÁRIO da plataforma (nunca fixo no código — regra
+    // do projecto: os caminhos passam pela camada certa; em testes usa-
+    // se temp_directory_path(), que é por definição da plataforma)
+    const std::string path =
+        (std::filesystem::temp_directory_path()
+         / "vygo_fase4_roundtrip.vscene").string();
+    ved::SerializeStats stats;
+    VTEST_CHECK(ved::SceneSerializer::Save(scene, path, &stats));
+
+    vs::SceneManager reaberta("Reaberta");
+    ved::SerializeStats stats2;
+    VTEST_CHECK(ved::SceneSerializer::Load(reaberta, path, &stats2));
+    VTEST_CHECK(reaberta.ObjectCount() == 3);
+
+    vo::VObject* pai2 = reaberta.FindByName("Pai");
+    VTEST_CHECK(pai2 != nullptr);
+    if (pai2 != nullptr)
+    {
+        const auto* b = pai2->FindComponent<vygo::vo::VBody>();
+        VTEST_CHECK(b != nullptr);
+        if (b != nullptr)
+        {
+            VTEST_CHECK(b->type == 2);
+            VTEST_CHECK(std::abs(b->mass - 7.0f) < 0.001f);
+        }
+        const auto* c = pai2->FindComponent<vygo::vo::VCollider>();
+        VTEST_CHECK(c != nullptr);
+        if (c != nullptr)
+        {
+            VTEST_CHECK(std::abs(c->size.x - 2.0f) < 0.001f);
+            VTEST_CHECK(std::abs(c->offset.y - 0.5f) < 0.001f);
+            VTEST_CHECK(c->trigger);
+        }
+        // hierarquia preservada
+        VTEST_CHECK(pai2->Children().size() == 1);
+        VTEST_CHECK(std::string(pai2->Children()[0]->Name()) == "Filho");
+        // transform preservado
+        VTEST_CHECK(std::abs(pai2->GetTransform()->position.x - 1.0f)
+                    < 0.001f);
+    }
+    // câmara activa reaberta
+    VTEST_CHECK(reaberta.ActiveCamera() != vc::kInvalidObjectId);
+    if (vo::VObject* cam2 = reaberta.Find(reaberta.ActiveCamera()))
+        VTEST_CHECK(cam2->FindComponent<vygo::vo::VCamera>() != nullptr);
+
+    std::filesystem::remove(path);
+}
+
+VTEST(fase4_cena_antiga_com_hierarquia_abre)
+{
+    // cenas ANTIGAS (v1, sem física, com hierarquia) continuam a abrir
+    const std::string antiga = R"JSON({
+      "vygo_scene": true, "version": 1, "name": "AntigaComFilhos",
+      "objects": [
+        { "id": 1, "name": "Raiz", "parent": null,
+          "components": [
+            { "type": "VTransform", "position": [0,0,0],
+              "rotationQuat": [0,0,0,1], "scale": [2,2,2] } ] },
+        { "id": 2, "name": "Filho", "parent": 1,
+          "components": [
+            { "type": "VTransform", "position": [1,1,0],
+              "rotationQuat": [0,0,0,1], "scale": [1,1,1] },
+            { "type": "VMeshRenderer", "mesh": "sphere", "material": "" } ] },
+        { "id": 9, "name": "Lampada", "parent": null,
+          "components": [
+            { "type": "VTransform", "position": [0,5,0],
+              "rotationQuat": [0,0,0,1], "scale": [1,1,1] },
+            { "type": "VLight", "lightType": 1, "color": [1,1,1],
+              "intensity": 2.0, "range": 8, "direction": [0,-1,0],
+              "enabled": true } ] }
+      ],
+      "activeCamera": null
+    })JSON";
+    vs::SceneManager scene("Antiga");
+    VTEST_CHECK(ved::SceneSerializer::LoadFromString(scene, antiga));
+    VTEST_CHECK(scene.ObjectCount() == 3);
+    vo::VObject* raiz = scene.FindByName("Raiz");
+    VTEST_CHECK(raiz != nullptr);
+    if (raiz != nullptr)
+    {
+        VTEST_CHECK(raiz->Children().size() == 1);
+        VTEST_CHECK(raiz->GetTransform()->scale.x == 2.0f);
+        // sem física recriada
+        VTEST_CHECK(raiz->FindComponent<vygo::vo::VBody>() == nullptr);
+        VTEST_CHECK(raiz->FindComponent<vygo::vo::VCollider>() == nullptr);
+    }
+    if (vo::VObject* l = scene.FindByName("Lampada"))
+        VTEST_CHECK(l->FindComponent<vygo::vo::VLight>() != nullptr);
 }
 
 int main()
