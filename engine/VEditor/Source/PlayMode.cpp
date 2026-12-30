@@ -445,10 +445,17 @@ void PlayMode::ReportTriggersToTerminal()
     for (const vph::TriggerEvent& e : events)
     {
         if (m_scene == nullptr) continue;
-        const vc::ObjectId sensorId{e.sensorUserData & 0xFFFF'FFFFu,
-                                    e.sensorUserData >> 32};
-        const vc::ObjectId otherId{e.otherUserData & 0xFFFF'FFFFu,
-                                    e.otherUserData >> 32};
+        // FASE5/P3: casts EXPLICITOS u64 -> u32 — o braced-init com
+        // expressões u64 era NARROWING (erro no clang/NDK; o gcc local
+        // só avisava e passava)
+        const u32 sensorIdx = static_cast<u32>(e.sensorUserData
+                                               & 0xFFFF'FFFFu);
+        const u32 sensorGen = static_cast<u32>(e.sensorUserData >> 32);
+        const u32 otherIdx  = static_cast<u32>(e.otherUserData
+                                               & 0xFFFF'FFFFu);
+        const u32 otherGen  = static_cast<u32>(e.otherUserData >> 32);
+        const vc::ObjectId sensorId{sensorIdx, sensorGen};
+        const vc::ObjectId otherId{otherIdx, otherGen};
         const vo::VObject* s = m_scene->Find(sensorId);
         const vo::VObject* o = m_scene->Find(otherId);
         const std::string sn = (s != nullptr) ? s->Name() : "?";
