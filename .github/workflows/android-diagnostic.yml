@@ -104,6 +104,29 @@ jobs:
           if [ "$code" -ne 10 ]; then exit "$code"; fi
           echo "::warning::Relatório STATIC_ONLY gerado; validação de runtime pendente (KVM ou device físico)."
 
+      # FIX 10: testar o LAYOUT a 800x360dp no emulador (1600x720 @2x =
+      # resolução do Realme RMX3624 do teste manual) e publicar capturas.
+      # Sem KVM o passo salta (NOT TESTED declarado no relatório).
+      - name: Capturas de layout 800x360dp (emulador 1600x720)
+        if: steps.kvm.outputs.ready == 'true'
+        run: |
+          # o diagnóstico deixa o emulador ligado; pará-lo antes de
+          # arrancar OUTRO com o mesmo AVD (resolução diferente)
+          ./tools/diagnostic/vygo-android-diagnostic emulator-stop || true
+          adb emu kill || true
+          sleep 5
+          set +e
+          ./tools/diagnostic/vygo-android-diagnostic layout-capture \
+            --apk android/app/build/outputs/apk/debug/app-debug.apk \
+            --resolution 1600x720
+          code=$?
+          # 10 = bloqueio de infraestrutura; 21 = verificação de layout FALHOU
+          if [ "$code" -eq 10 ]; then
+            echo "::warning::Sem KVM para as capturas de layout — NOT TESTED."
+            exit 0
+          fi
+          exit "$code"
+
       - name: Confirmar gate do APK (GATE_PASS obrigatório)
         if: always()
         run: |
@@ -131,6 +154,15 @@ jobs:
         with:
           name: vygo-editor-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: warn
+
+      # FIX 10: capturas do layout 800x360dp (PNG + dump XML + check)
+      - name: Publicar capturas de layout 800x360dp
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vygo-layout-800x360
+          path: tools/diagnostic/reports/
           if-no-files-found: warn
 
 # Nota (device físico): runners de CI não têm acesso a USB. Para validar num

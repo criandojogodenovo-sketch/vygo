@@ -184,8 +184,9 @@ VTEST(android9_picking_hierarquia_filho_escalado)
 // ================================================== 3) gizmos (A4)
 VTEST(android9_gizmo_planos_sem_diagonais)
 {
-    // BuildLines (Move): 3 eixos + 3 setas x2 + 3 quadros x4 lados = 24
-    // linhas. COM a diagonal eram 27 (os triângulos reportados).
+    // BuildLines (Move): 3 eixos + 3 setas x4 (chevron DUPLO, P2) +
+    // 3 quadros x 4 lados = 27 linhas. COM a diagonal eram 30 (os
+    // triângulos reportados).
     vs::SceneManager scene;
     ved::Editor editor;
     editor.BindScene(&scene);
@@ -198,8 +199,8 @@ VTEST(android9_gizmo_planos_sem_diagonais)
 
     const std::vector<ved::Gizmo::Line> lines =
         editor.BuildGizmoLines(vc::math::Vec3{4, 4, 8});
-    // 3 eixos + 6 setas (2 por eixo) + 12 lados de quadros
-    VTEST_CHECK(lines.size() == 3 + 6 + 12);
+    // 3 eixos + 12 setas (4 por eixo: chevron duplo P2) + 12 lados
+    VTEST_CHECK(lines.size() == 3 + 12 + 12);
 
     // nenhuma linha diagonal: nos quadros, cada lado liga pontos que
     // diferem em exatamente 1 eixo (para UM d1 e UM d2 dominantes)
@@ -213,7 +214,8 @@ VTEST(android9_gizmo_planos_sem_diagonais)
 
 VTEST(android9_gizmo_scale_sem_diagonal_central)
 {
-    // Scale: 3 eixos + 3 caixas x3 linhas + quadrado central 4 lados
+    // Scale: 3 eixos + 3 caixas x3 linhas + 3 setas x2 (chevron P2)
+    // + quadrado central 4 lados
     vs::SceneManager scene;
     ved::Editor editor;
     editor.BindScene(&scene);
@@ -224,8 +226,9 @@ VTEST(android9_gizmo_scale_sem_diagonal_central)
     editor.SetTool(ved::Tool::Scale);
     const std::vector<ved::Gizmo::Line> lines =
         editor.BuildGizmoLines(vc::math::Vec3{4, 4, 8});
-    // 3 eixos + 9 (caixas: 3 por eixo) + 4 (quadrado central SEM diagonal)
-    VTEST_CHECK(lines.size() == 3 + 9 + 4);
+    // 3 eixos + 9 (caixas: 3/eixo) + 6 (setas P2: 2/eixo)
+    // + 4 (quadrado central SEM diagonal)
+    VTEST_CHECK(lines.size() == 3 + 9 + 6 + 4);
 }
 
 // ================================================== 4) câmara (A5)

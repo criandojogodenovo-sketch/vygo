@@ -96,7 +96,12 @@ public:
 
     /// Adquire próxima imagem; devolve false se for preciso recriar.
     /// outRecreate=true => chamar Recreate e tentar de novo.
-    bool AcquireNext(VkSemaphore imageAvailable, u32* outIndex, bool* outRecreate);
+    /// P5: outSurfaceLost (opcional) — true quando o VkResult foi
+    /// SURFACE_LOST/EXCLUSIVE_LOST: a VkSurfaceKHR morreu e recriar SÓ a
+    /// swapchain não chega (o RenderFrame recria a superfície pela
+    /// plataforma UMA vez e espera por uma janela válida).
+    bool AcquireNext(VkSemaphore imageAvailable, u32* outIndex,
+                     bool* outRecreate, bool* outSurfaceLost = nullptr);
 
     /// Apresenta; devolve false se for preciso recriar.
     bool Present(VkQueue queue, u32 imageIndex, VkSemaphore renderFinished,

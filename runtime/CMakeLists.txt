@@ -47,7 +47,8 @@ if(VYGO_BUILD_EDITOR)
         # no Android o main entra por SDL_main (SDLActivity); biblioteca
         # partilhada com o runtime do editor + backend touch
         target_sources(vygo-editor PRIVATE
-            android/vygo_android_jni.cpp)
+            android/vygo_android_jni.cpp
+            android/vygo_android_editor_jni.cpp) # ETAPA 2: UI nativa
         target_compile_definitions(vygo-editor PRIVATE
             VYGO_ANDROID=1
             VYGO_EDITOR_FIXTURES="assets_fixtures")

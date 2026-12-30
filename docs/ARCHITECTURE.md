@@ -107,6 +107,21 @@ Inicialização Vulkan progressiva e honesta (estados explícitos):
 - Componentes: `VTransform` (TRS), `VCamera` (FOV/near/far/ativa),
   `VMeshRenderer` (referência lógica a mesh/material por nome).
 
+### VPhysics (`vygo::vph`) — FASE 4
+Núcleo de física partilhado (Android/Windows/Linux) sobre o **Jolt
+Physics 5.3** (MIT, vendored em `third_party/jolt`; ver
+[FASE4_FISICA_PLAY.md](FASE4_FISICA_PLAY.md)):
+- `PhysicsWorld`: wrapper com pimpl (um único TU inclui Jolt), passo
+  FIXO 1/60 + acumulador com clamp, gravidade global e por corpo,
+  corpos estático/rígido/cinemático, formas caixa/esfera/cápsula/
+  plano/malha (estática), triggers com eventos entrar/sair, dormentes.
+- Componentes de cena: `VBody` (tipo/massa/atrito/ressalto/gravidade) e
+  `VCollider` (forma/tamanho/offset/rotação/trigger) — serializados em
+  `.vscene`.
+- `ved::PlayMode` (VEditor): Modo Play partilhado — fotografia da cena,
+  simulação, Pausa, e Parar que **repõe a cena exacta sem marcar
+  alterações**; câmara da cena no render; triggers no terminal.
+
 ### VScript (`vygo::vscript`)
 Runtime Lua 5.4 com API própria (ADR-0003 — integração via Lua C API direta):
 - Ciclo de vida: `VYGO_Start` → `VYGO_Update(dt)` → `VYGO_OnDestroy`
@@ -158,7 +173,8 @@ vida → tempo → scripts → render → input), encerra na ordem inversa.
 ## O que NÃO existe ainda (honestidade da documentação)
 
 - Materiais UBOs/descriptor sets, texturas, meshes externas/GLTF (Marco 3).
-- Física, animação, áudio, partículas, editor, VUI.
+- Animação, partículas, VUI. (Física e Modo Play existem desde a FASE 4
+  — ver VPhysics acima; áudio tem pré-audição via VAssets.)
 - Sandboxing por script (ambientes Lua isolados) — planeado no Marco 3.
 - Build Android (NDK + ANativeActivity) — Marco 4; não declarado funcional.
 - Interação de gizmos (picking/drag) — a camada de desenho existe; a

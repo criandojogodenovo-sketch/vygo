@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <filesystem>
 
 namespace vygo::ved
 {
@@ -48,8 +49,12 @@ bool WriteFileAtomic(const std::string& path, const std::string& content)
         f.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!f.good()) { f.close(); std::remove(tmp.c_str()); return false; }
     }
-    // rename atómico (POSIX) — substitui o destino se existir
-    return std::rename(tmp.c_str(), path.c_str()) == 0;
+    // ETAPA 4 (MSVC CI): std::rename do UCRT falha com EEXIST quando o
+    // destino existe (o SaveScene do editor/testes regrava por cima);
+    // filesystem::rename faz REPLACE_EXISTING também no Windows
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
 }
 
 bool ReadFile(const std::string& path, std::string* out)
@@ -153,6 +158,38 @@ SerializeError SaveInternal(vs::SceneManager& scene, json* out,
                                l->localDirection.z};
             lj["enabled"] = l->enabled;
             comps.push_back(std::move(lj));
+            ++compCount;
+        }
+        // FASE 4 (bloco 2): corpo físico — tipo de movimento, massa,
+        // atrito, ressalto e gravidade por corpo
+        if (auto* b = obj->FindComponent<vygo::vo::VBody>())
+        {
+            json bj;
+            bj["type"] = "VBody";
+            bj["bodyType"] = b->type; // 0 estático / 1 rígido / 2 cinemático
+            bj["mass"] = b->mass;
+            bj["friction"] = b->friction;
+            bj["restitution"] = b->restitution;
+            bj["gravityOn"] = b->gravityOn;
+            bj["enabled"] = b->Enabled();
+            comps.push_back(std::move(bj));
+            ++compCount;
+        }
+        // FASE 4 (bloco 3): colisor — forma, tamanho, offset/rotação
+        // LOCAL e trigger
+        if (auto* c = obj->FindComponent<vygo::vo::VCollider>())
+        {
+            json cj;
+            cj["type"] = "VCollider";
+            cj["shape"] = c->shape; // 0 caixa/1 esfera/2 cápsula/3 plano/4 malha
+            cj["size"] = {c->size.x, c->size.y, c->size.z};
+            cj["offset"] = {c->offset.x, c->offset.y, c->offset.z};
+            cj["offsetEuler"] = {c->offsetEulerDeg.x, c->offsetEulerDeg.y,
+                                 c->offsetEulerDeg.z};
+            cj["trigger"] = c->trigger;
+            cj["mesh"] = c->meshName;
+            cj["enabled"] = c->Enabled();
+            comps.push_back(std::move(cj));
             ++compCount;
         }
         o["components"] = comps;
@@ -326,6 +363,59 @@ SerializeError LoadInternal(vs::SceneManager& scene, const json& j,
                         ++compCount;
                     }
                 }
+                else if (type == "VBody")
+                {
+                    // FASE 4 (bloco 2): corpo físico (campos antigos em
+                    // falta => defeitos da struct, cenas antigas sobem)
+                    auto* b = obj->AddComponent<vygo::vo::VBody>();
+                    if (b != nullptr)
+                    {
+                        if (c.contains("bodyType"))
+                            b->type = c["bodyType"].get<u8>();
+                        b->mass = c.value("mass", 1.0f);
+                        b->friction = c.value("friction", 0.2f);
+                        b->restitution = c.value("restitution", 0.0f);
+                        b->gravityOn = c.value("gravityOn", true);
+                        if (c.contains("enabled"))
+                            b->SetEnabled(c["enabled"].get<bool>());
+                        ++compCount;
+                    }
+                }
+                else if (type == "VCollider")
+                {
+                    // FASE 4 (bloco 3): colisor (campos em falta =>
+                    // defeitos; cenas antigas sobem)
+                    auto* cl = obj->AddComponent<vygo::vo::VCollider>();
+                    if (cl != nullptr)
+                    {
+                        if (c.contains("shape"))
+                            cl->shape = c["shape"].get<u8>();
+                        if (c.contains("size") && c["size"].is_array()
+                            && c["size"].size() == 3)
+                            cl->size = {c["size"][0].get<f32>(),
+                                        c["size"][1].get<f32>(),
+                                        c["size"][2].get<f32>()};
+                        if (c.contains("offset") && c["offset"].is_array()
+                            && c["offset"].size() == 3)
+                            cl->offset = {c["offset"][0].get<f32>(),
+                                          c["offset"][1].get<f32>(),
+                                          c["offset"][2].get<f32>()};
+                        if (c.contains("offsetEuler") &&
+                            c["offsetEuler"].is_array()
+                            && c["offsetEuler"].size() == 3)
+                            cl->offsetEulerDeg = {
+                                c["offsetEuler"][0].get<f32>(),
+                                c["offsetEuler"][1].get<f32>(),
+                                c["offsetEuler"][2].get<f32>()};
+                        if (c.contains("trigger"))
+                            cl->trigger = c["trigger"].get<bool>();
+                        if (c.contains("mesh") && c["mesh"].is_string())
+                            cl->meshName = c["mesh"].get<std::string>();
+                        if (c.contains("enabled"))
+                            cl->SetEnabled(c["enabled"].get<bool>());
+                        ++compCount;
+                    }
+                }
                 // tipos desconhecidos: ignorados com aviso implícito
                 // (compatibilidade futura — ver PROJECT_FORMAT.md)
             }
@@ -375,6 +465,21 @@ SerializeError SceneSerializer::Save(const vs::SceneManager& scene,
     if (!e.ok) return e;
 
     const std::string content = j.dump(2); // indentado — legível
+    if (!WriteFileAtomic(path, content))
+        return SerializeError::Fail("falha ao escrever '" + path +
+                                    "' (permissoes? disco cheio?)");
+    return SerializeError::Fine();
+}
+
+SerializeError SceneSerializer::SaveRaw(const std::string& content,
+                                        const std::string& path)
+{
+    // FASE5/P5: o autosave durante o play grava o snapshot pré-play
+    // byte a byte (a MESMA string que o StopPlay repõe) — sem voltar a
+    // serializar a cena viva, que está em estado SIMULADO.
+    if (content.empty())
+        return SerializeError::Fail("conteudo vazio — nada gravado em '" +
+                                    path + "'");
     if (!WriteFileAtomic(path, content))
         return SerializeError::Fail("falha ao escrever '" + path +
                                     "' (permissoes? disco cheio?)");

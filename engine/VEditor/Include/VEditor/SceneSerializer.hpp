@@ -50,6 +50,13 @@ public:
                                              const std::string& path,
                                              SerializeStats* stats = nullptr);
 
+    /// FASE5/P5: grava conteúdo .vscene JÁ SERIALIZADO (ex.: o snapshot
+    /// pré-play do PlayMode) em path, com a MESMA escrita atómica de
+    /// Save. Não lê nem mexe na cena — o conteúdo é do caller. Recusa
+    /// conteúdo vazio (nunca regravar uma cena com "" acidental).
+    [[nodiscard]] static SerializeError SaveRaw(const std::string& content,
+                                                 const std::string& path);
+
     /// Carrega uma cena de path para DENTRO de scene (substitui conteúdo).
     /// Valida versão, estrutura, IDs e referências pai/filho.
     [[nodiscard]] static SerializeError Load(vs::SceneManager& scene,

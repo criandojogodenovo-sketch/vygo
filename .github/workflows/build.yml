@@ -71,12 +71,78 @@ jobs:
           xvfb-run -a ./build/runtime/vygo-editor --project CITestProj --frames 10 --no-color | tee editor2.log
           grep -q "cena carregada" editor2.log || { echo "ERRO: cena nao reaberta"; exit 1; }
 
+      - name: "B1: restauro de janela (EXPOSED + RecreateSurface) — regressão do fecho ao importar"
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf B1Proj
+          # --expose: injecta o MESMO evento que o Android entrega ao voltar
+          # do selector SAF (EXPOSED) — o Runtime recria a swapchain e o
+          # editor TEM de sobreviver e sair limpo (era o crash ao importar)
+          xvfb-run -a ./build/runtime/vygo-editor --project B1Proj --frames 30 --expose 10 --no-color | tee b1a.log
+          grep -q "janela restaurada" b1a.log || { echo "ERRO: restauro nao processado"; exit 1; }
+          grep -q "cena gravada" b1a.log || { echo "ERRO: editor nao sobreviveu ao restauro EXPOSED"; exit 1; }
+          # --recreate: chama o código do ramo Android (RecreateSurface:
+          # nova superfície ANTES de destruir a antiga) directamente
+          xvfb-run -a ./build/runtime/vygo-editor --project B1Proj --frames 30 --recreate 12 --no-color | tee b1b.log
+          grep -q "RecreateSurface directo (frame 12): OK" b1b.log || { echo "ERRO: RecreateSurface falhou"; exit 1; }
+          grep -q "cena gravada" b1b.log || { echo "ERRO: editor nao sobreviveu a RecreateSurface"; exit 1; }
+
+      - name: "FASE4 (bloco 4): playtest E2E — cubo assenta, trigger, play/stop exacto"
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf CIPlayProj
+          # --playtest: entra em play, 5 s determinísticos a 60 Hz + 40
+          # frames REAIS pela câmara da cena (screenshot), parar e
+          # verificar: cena idêntica (ids normalizados) e dirty igual.
+          xvfb-run -a ./build/runtime/vygo-editor --project CIPlayProj --frames 40 --playtest --no-color | tee playtest.log
+          grep -q "PLAYTEST PASS" playtest.log || { echo "ERRO: playtest falhou"; cat playtest.log; exit 1; }
+          grep -q "assentou" playtest.log || { echo "ERRO: o cubo nao assentou"; exit 1; }
+          grep -q "TRIGGER TESTE: .* disparou" playtest.log || { echo "ERRO: trigger nao disparou"; exit 1; }
+          grep -q "PLAY/STOP: cena IDENTICA" playtest.log || { echo "ERRO: play/stop alterou a cena"; exit 1; }
+          grep -q "DIRTY: inalterado" playtest.log || { echo "ERRO: play/stop mexeu no dirty"; exit 1; }
+          # FASE5/P5: autosave em background DURANTE o play — grava a
+          # cena PRÉ-PLAY (nunca o estado simulado) e preserva o dirty
+          grep -q "AUTOSAVE PLAY: .*PRE-PLAY (ok)" playtest.log || { echo "ERRO: autosave durante o play gravou estado simulado"; cat playtest.log; exit 1; }
+          grep -q "dirty preservado" playtest.log || { echo "ERRO: autosave durante o play mexeu no dirty"; exit 1; }
+          mkdir -p light_shots
+          cp playtest_jogo.ppm light_shots/ 2>/dev/null || true
+
+      - name: "FASE5 (gizmos): gizmopick E2E — alças projectadas com a matriz do renderer, painéis abertos/fechados, anular/largar"
+        run: |
+          cd ${{ github.workspace }}
+          rm -rf CIGizmoProj
+          # --gizmopick: para CADA alça de Move/Rotate/Scale, projecta a
+          # âncora com a MESMA viewProj do render (ComputeViewProj), toca
+          # nesse pixel pela via real (CursorRay+dp+BeginGizmoDrag) e
+          # confirma que a alça agarrada é a projectada — 2x: com os rects
+          # dos painéis ABERTOS e FECHADOS. Inclui tolerância dp (+12px),
+          # ANULAR (Esc repõe o TRS) e LARGAR (commit mantém).
+          xvfb-run -a ./build/runtime/vygo-editor --project CIGizmoProj --gizmopick --no-color | tee gizmopick.log
+          grep -q "GIZMOPICK PASS" gizmopick.log || { echo "ERRO: gizmopick falhou"; cat gizmopick.log; exit 1; }
+
+      - name: "A4: capturas de iluminação (direccional, pontual, foco)"
+        run: |
+          cd ${{ github.workspace }}
+          bash scripts/gen_light_shots.sh light_shots ./build/runtime/vygo-editor
+          # valida as 3 capturas (ficheiro presente e não vazio)
+          for l in dir point spot; do
+            test -s light_shots/luz_$l.ppm || { echo "ERRO: captura luz_$l em falta"; exit 1; }
+          done
+
+      - name: "A4: publicar capturas de iluminação"
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vygo-capturas-iluminacao
+          path: light_shots/
+          if-no-files-found: warn
+
       - name: "Relatorio LINUX (por plataforma — nunca usar como prova de Android/Windows)"
         if: always()
         run: |
           echo "==================== PLATAFORMA: LINUX ===================="
           echo "LINUX: ${{ job.status == 'success' && 'PASS' || 'FAIL' }}"
-          echo "(gcc + CTest completo [m10+fase1] + Vulkan lavapipe + E2E janela real)"
+          echo "(gcc + CTest completo [m10+fase1] + Vulkan lavapipe + E2E janela real + capturas A4)"
           echo "ANDROID: NOT TESTED neste workflow (ver workflow 'android')"
           echo "WINDOWS: NOT TESTED neste workflow (ver job 'Windows (MSVC)')"
           echo "==========================================================="

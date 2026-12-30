@@ -3,6 +3,13 @@
 #include "VRuntime/Runtime.hpp"
 
 #include "VObjects/Object.hpp"
+#include "VDiagnostics/CrashCapture.hpp"
+#include "VDiagnostics/StdioCapture.hpp"
+#include "VDiagnostics/Diagnostics.hpp"
+
+#if defined(VYGO_PLATFORM_SDL3)
+#include <SDL3/SDL.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +69,41 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 1),
                    "diagnostico pronto");
 
+    // ---- 1a. bloco 10 (terminal): printf/stderr -> ring (tee ao logcat/
+    // consola); logs da SDL via callback — nada se perde fora do editor.
+    vd::StdioCapture::Initialize(m_diag.get());
+#if defined(VYGO_PLATFORM_SDL3)
+    SDL_SetLogOutputFunction(
+        [](void* userdata, int category, SDL_LogPriority priority,
+           const char* message)
+        {
+            auto* hub = static_cast<vd::DiagnosticsHub*>(userdata);
+            if (hub == nullptr || message == nullptr) return;
+            vd::Severity sev = vd::Severity::Info;
+            if (priority >= SDL_LOG_PRIORITY_ERROR) sev = vd::Severity::Error;
+            else if (priority == SDL_LOG_PRIORITY_WARN)
+                sev = vd::Severity::Warning;
+            hub->Report(sev, VYGO_DIAG_CODE(Diagnostics, 61),
+                        std::string("[SDL] ") + message);
+        },
+        m_diag.get());
+    SDL_SetLogPriorities(SDL_LOG_PRIORITY_INFO); // tudo relevante
+#endif
+
+    // ---- 1b. captura de crash (bloco 8): handlers de sinais + terminate
+    // + incidentes (import/gravação/shaders) + relatórios em ficheiro.
+    // A pasta é PRIVADA da app (vp::AppFilesDir — única camada de
+    // plataforma): sobrevive a trocas de projecto. Falha silenciosa =
+    // captura desligada (nunca impede a engine de arrancar).
+    if (vd::CrashCapture::Initialize(vp::AppFilesDir(), m_diag.get()))
+    {
+        for (const std::string& w : vd::CrashCapture::StartupWarnings())
+            m_diag->Report(vd::Severity::Warning,
+                           VYGO_DIAG_CODE(Runtime, kDiagCodeBase + 50),
+                           "fecho inesperado na sessao anterior — " + w,
+                           {}, vd::CrashCapture::ReportsDir());
+    }
+
     // ---- 2. plataforma ----------------------------------------------------
     RT_LOGI("RT-02 plataforma: inicializando SDL3 (janela=%d, %ux%u)",
             (int)desc.platform.wantWindow,
@@ -89,14 +131,18 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
                    {}, desc.platform.appName);
 
     // ---- 3. renderer Vulkan ------------------------------------------------
+    // ETAPA 4 (CI): wantRenderer=false salta o Vulkan por completo
+    // (testes de plataforma VRT-002 — ver comentário no RuntimeDesc).
+    // superfície (se o backend a disponibilizar) — necessária ANTES da
+    // instância para pedir as extensões certas (usada também no passo 6)
+    vp::ISDL3Surface* sdlSurface = vp::AsSDL3Surface(m_platform.get());
+
+    if (desc.wantRenderer)
+    {
     RT_LOGI("RT-04 renderer Vulkan: minimo VK_API_VERSION_1_1; 1.2/1.3 nao sao exigidos");
     vr::SetDiagnostics(m_diag.get());
     vr::SetSwapchainDiagnostics(m_diag.get());
     vr::SetRenderSystemDiagnostics(m_diag.get());
-
-    // superfície (se o backend a disponibilizar) — necessária ANTES da instância
-    // para pedir as extensões certas
-    vp::ISDL3Surface* sdlSurface = vp::AsSDL3Surface(m_platform.get());
 
     const vr::RendererState rs = [&]()
     {
@@ -114,7 +160,7 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         return m_renderer->Initialize(rdesc);
     }();
 
-    auto rendererNotes = [&]()
+    [[maybe_unused]] auto rendererNotes = [&]()
     {
         std::string out;
         for (const std::string& note : m_renderer->Trace().notes)
@@ -154,6 +200,13 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
                 m_renderer->DescribeState().c_str(), rendererNotes().c_str());
         m_diag->Report(vd::Severity::Warning, VYGO_DIAG_CODE(Runtime, 7),
                        "Vulkan indisponivel neste ambiente — engine continua sem renderizacao");
+    }
+    } // wantRenderer — ETAPA 4: sem Vulkan (testes de plataforma VRT-002)
+    else
+    {
+        RT_LOGI("RT-04 wantRenderer=false: sem Vulkan (contrato de plataforma)");
+        m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 6),
+                       "wantRenderer=false — runtime sem renderizacao (teste de plataforma)");
     }
 
     // ---- 4. cena ------------------------------------------------------------
@@ -218,12 +271,23 @@ bool Runtime::Initialize(const RuntimeDesc& desc)
         const u32 w = (native.valid && native.width > 0) ? native.width : desc.platform.windowWidth;
         const u32 h = (native.valid && native.height > 0) ? native.height : desc.platform.windowHeight;
 
-        auto adapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
-        if (m_renderSystem->Initialize(m_renderer.get(), adapter.get(), w, h, rsDesc))
+        // Bloco 1: o adapter tem de viver tanto como o RenderSystem —
+        // ele guarda o ponteiro CRU para RecreateSurface (voltar do
+        // selector SAF). unique_ptr local = use-after-free no primeiro
+        // restauro de janela (ASAN: heap-use-after-free em
+        // RenderSystem::RecreateSurface <- EditorFrameHook).
+        m_surfaceAdapter = std::make_unique<SDL3SurfaceAdapter>(sdlSurface);
+        if (m_renderSystem->Initialize(m_renderer.get(), m_surfaceAdapter.get(),
+                                       w, h, rsDesc))
         {
             RT_LOGI("RT-07a render system pronto (%ux%u)", w, h);
             m_sceneRenderer = std::make_unique<vr::SceneRenderer>();
             m_sceneRenderer->Initialize(m_renderSystem.get());
+            // ETAPA 4 (raiz do SEGV na CI): pool de texturas com dummy —
+            // sem isto o material default do PBR fica com descriptors
+            // NUNCA escritos => primeiro draw PNU => SEGV no driver
+            // (lavapipe; o editor já o fazia — faltava ao Runtime)
+            m_sceneRenderer->textures.Initialize(m_renderSystem.get());
             m_editorCamera.PresetEditor();
             m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 13),
                            "render system pronto (viewport ativo)",
@@ -293,6 +357,11 @@ int Runtime::Run()
 
         // 2. ciclo de vida (Android: pausa quando invisível)
         const vp::AppLifecycle lc = m_platform->Lifecycle();
+        // ETAPA 2 (autosave): WILL_ENTER_BACKGROUND => gravar AGORA,
+        // antes de o SO suspender o processo (pode ser o último CPU
+        // que a app recebe antes de ser morta pelo Android)
+        if (m_platform->ConsumeEnteringBackground())
+            NotifyGoingToBackground();
         if (lc == vp::AppLifecycle::Stopped || lc == vp::AppLifecycle::Terminated)
             running = false;
 
@@ -323,8 +392,17 @@ int Runtime::Run()
     }
 
     m_diag->Report(vd::Severity::Info, VYGO_DIAG_CODE(Runtime, 22),
-                   "ciclo principal terminado", {}, std::to_string(frame) + " frames");
-    return 0;
+                   "ciclo principal terminado", {}, std::to_string(frame) + " frames");    return 0;
+}
+
+// ETAPA 2 (autosave): o bridge Android (onPause da Activity) ou o
+// evento WILL_ENTER_BACKGROUND do SDL chamam isto — o hook do editor
+// grava a cena antes de o processo poder ser morto. Idempotente por
+// evento (chamar a mais só repete o save, que é atómico).
+void Runtime::NotifyGoingToBackground()
+{
+    if (m_backgroundHook != nullptr)
+        m_backgroundHook(m_backgroundHookUser);
 }
 
 void Runtime::Shutdown()
@@ -332,6 +410,11 @@ void Runtime::Shutdown()
     if (!m_initialized) return;
 
     m_events.Publish({vc::EventType::EngineShutdown});
+
+    // bloco 8: encerramento LIMPO — marca a sessão (a próxima execução só
+    // avisa de crashes se ESTA sessão morreu a crashe).
+    vd::CrashCapture::Shutdown();
+    vd::StdioCapture::Shutdown(); // bloco 10: devolve stdout/stderr
 
     // ordem inversa: texturas da cena (SceneRenderer) ANTES do device;
     // depois render → scripts → cena → renderer → plataforma → diagnóstico
@@ -368,6 +451,11 @@ void Runtime::Shutdown()
 
 void Runtime::PumpCameraInput()
 {
+    // FASE 4 (bloco 4): no MODO PLAY não se orbita — a vista é da
+    // câmara da cena e a orbital fica exactamente como estava (para o
+    // regresso à edição ser sem surpresas).
+    if (m_playCamera) return;
+
     const vp::InputState& in = m_platform->Input();
 
     // ---- M6: arbitragem — um input consumido pela UI do editor ou por um
@@ -446,8 +534,90 @@ void Runtime::PumpCameraInput()
     m_editorCamera.Update(ci, m_clock.Frame().delta);
 }
 
+// FASE5 (gizmos): projecção do frame — ÚNICA fonte para desenhar E para
+// o toque. RenderOneFrame chama isto; CursorRay/TouchRay também. Não
+// há "aspecto da área livre": o render desenha na janela inteira, logo
+// o raio tem de nascer da janela inteira (aspecto da janela).
+vc::math::Mat4 Runtime::ComputeViewProj() const
+{
+    if (m_renderSystem == nullptr || m_scene == nullptr)
+        return vc::math::Mat4::Identity();
+    const f32 aspect = m_renderSystem->Aspect();
+
+    // MODO PLAY: câmara da cena (VCamera activa). Fallback: orbital.
+    vo::VObject* sceneCamObj =
+        m_playCamera ? m_scene->Find(m_scene->ActiveCamera()) : nullptr;
+    if (sceneCamObj != nullptr)
+    {
+        const vc::math::Mat4 world = sceneCamObj->WorldMatrix();
+        const vc::math::Mat4 view = vc::math::Mat4::Inverse(world);
+        const vo::VCamera* cam = sceneCamObj->FindComponent<vo::VCamera>();
+        const vc::math::Mat4 proj = (cam != nullptr)
+            ? cam->Projection(aspect)
+            : m_editorCamera.ProjectionMatrix(aspect);
+        return proj * view;
+    }
+    return m_editorCamera.ProjectionMatrix(aspect) *
+           m_editorCamera.ViewMatrix();
+}
+
 void Runtime::RenderOneFrame()
 {
+    // P3+FIX 9 (ecrã escuro): janela restaurada. NO ANDROID o
+    // ANativeWindow foi RECONSTRUÍDO em background — a VkSurfaceKHR
+    // antiga aponta para uma janela morta (só recriar a swapchain
+    // deixava o ecrã preto): recria a SUPERFÍCIE pela plataforma (SDL,
+    // janela actual) e DEPOIS a swapchain. No DESKTOP o EXPOSED é
+    // benigno (a superfície X11/Wayland continua válida — destruí-la a
+    // meio da sessão crasheia o llvmpipe; reproduzido com
+    // xvfb+lavapipe): só recria a swapchain sobre a MESMA superfície.
+    // AUDITORIA A1: VYGO_ANDROID só existe no ALVO vygo-editor
+    // (runtime/CMakeLists.txt); o Runtime.cpp compila no vygo_engine e
+    // nunca via aquele ramo. VYGO_PLATFORM_ANDROID é definido pelo
+    // CMake raiz para TODOS os alvos Android — é ele que decide aqui.
+    // Log de PROVA (A1): o ramo entra vê-se no logcat por
+    //   adb logcat -s VYGO | grep FIX9
+    if (m_platform->ConsumeWindowRestored() && m_renderSystem != nullptr)
+    {
+        const vp::NativeWindowHandle rn = m_platform->NativeWindow();
+        const u32 rw = (rn.valid && rn.width > 0)
+            ? rn.width : m_renderSystem->Width();
+        const u32 rh = (rn.valid && rn.height > 0)
+            ? rn.height : m_renderSystem->Height();
+#if defined(VYGO_PLATFORM_ANDROID)
+        std::printf("[VYGO] FIX9: janela restaurada — RAMO ANDROID activo "
+                    "(VYGO_PLATFORM_ANDROID=%d)\n",
+                    VYGO_PLATFORM_ANDROID);
+        if (m_renderSystem->RecreateSurface(rw, rh))
+        {
+            m_diag->Report(vd::Severity::Info,
+                           VYGO_DIAG_CODE(Runtime, 23),
+                           "janela restaurada — superfície+swapchain recriadas",
+                           {}, std::to_string(rw) + "x" + std::to_string(rh));
+            std::printf("[VYGO] FIX9: superfície+swapchain recriadas "
+                        "(%ux%u) após restauro da janela\n", rw, rh);
+        }
+        else
+        {
+            // Bloco 1: a recriação falhou (janela ainda sem superfície
+            // ANative). SALTAR o frame — o RenderFrame nunca toca numa
+            // swapchain morta; o próximo EXPOSED/RESTORED volta a tentar.
+            m_diag->Report(vd::Severity::Warning,
+                           VYGO_DIAG_CODE(Runtime, 24),
+                           "janela restaurada — falha ao recriar superfície; "
+                           "frame saltado, nova tentativa no próximo restauro");
+            std::printf("[VYGO] FIX9: falha ao recriar superfície "
+                        "(frame saltado; tenta de novo no próximo restauro)\n");
+            m_platform->MutableInput().EndFrame();
+            return; // sem render nesta iteração
+        }
+#else
+        m_renderSystem->NotifyResize(rw, rh);
+        std::printf("[VYGO] P3: janela restaurada — swapchain a recriar "
+                    "(%ux%u)\n", rw, rh);
+#endif
+    }
+
     // resize pendente?
     const vp::NativeWindowHandle native = m_platform->NativeWindow();
     if (native.valid && (native.width != m_renderSystem->Width() ||
@@ -458,14 +628,30 @@ void Runtime::RenderOneFrame()
 
     // coleta itens da cena
     std::vector<vr::RenderItem> items;
-    m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
 
-    const vc::math::Mat4 viewProj =
-        m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
-        m_editorCamera.ViewMatrix();
+    // FASE5 (gizmos): projecção ÚNICA (helper partilhado com o toque —
+    // ComputeViewProj). MODO PLAY pela CÂMARA DA CENA; sem câmara na
+    // cena: fallback para a orbital do editor.
+    const vc::math::Mat4 viewProj = ComputeViewProj();
+    vo::VObject* sceneCamObj =
+        m_playCamera ? m_scene->Find(m_scene->ActiveCamera()) : nullptr;
+    if (sceneCamObj != nullptr)
+    {
+        const vc::math::Mat4 world = sceneCamObj->WorldMatrix();
+        const vc::math::Vec3 eye{world.m[3][0], world.m[3][1],
+                                world.m[3][2]};
+        m_sceneRenderer->CollectFramePlay(
+            *m_scene, {viewProj, eye}, items);
+    }
+    else
+    {
+        m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
+    }
 
     m_renderSystem->RenderFrame(items, viewProj, &m_sceneRenderer->textures);
     m_sceneRenderer->gizmos.Clear();
+    // FASE 4 (bloco 3): wireframes dos colisores (mesma vida por frame)
+    m_sceneRenderer->colliders.Clear();
 }
 
 void Runtime::StampDiagnostics()

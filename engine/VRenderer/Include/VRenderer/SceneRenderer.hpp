@@ -39,6 +39,17 @@ public:
                       vo::CameraController& camera,
                       std::vector<RenderItem>& outItems);
 
+    /// FASE 4 (bloco 4): vista do MODO JOGO — câmara VIVIDA da cena
+    /// (matriz já pronta), SEM grelha/eixos/gizmos/colisores (o jogo
+    /// não mostra ferramentas de edição).
+    struct FrameView
+    {
+        vc::math::Mat4 viewProj;
+        vc::math::Vec3 eye;
+    };
+    void CollectFramePlay(vs::SceneManager& scene, const FrameView& view,
+                          std::vector<RenderItem>& outItems);
+
     /// Mesh registry: nomes lógicos → meshes geradas.
     /// ("cube" built-in; assets entram por EnsureAssetUploaded)
     [[nodiscard]] int MeshIdFor(const std::string& name) const;
@@ -46,8 +57,21 @@ public:
     /// Gizmos do frame (adicionar antes de CollectFrame).
     GizmoLayer gizmos;
 
+    /// FASE 4 (bloco 3): wireframes dos colisores (linhas comuns, 2px
+    /// com depth test). O colisor SELECIONADO vai nos `gizmos`
+    /// (overlay 3px grosso, roxo claro, sempre por cima).
+    GizmoLayer colliders;
+
     /// Referência da cena para o futuro (.vscene com meshes externas).
     void SetFallbackMesh(const std::string& name) { m_fallbackMesh = name; }
+
+    // ------------------------------------------------ B4: grelha/eixos
+    /// Mostra/esconde a grelha do chão (definições do editor).
+    void SetGridVisible(bool on) { m_showGrid = on; }
+    [[nodiscard]] bool GridVisible() const { return m_showGrid; }
+    /// Mostra/esconde os eixos XYZ da origem.
+    void SetAxesVisible(bool on) { m_showAxes = on; }
+    [[nodiscard]] bool AxesVisible() const { return m_showAxes; }
 
     // ----------------------------------------------------- assets (M4)
     /// Liga o pipeline de assets: texturas + asset manager.
@@ -71,7 +95,16 @@ public:
     bool RebindAssetMaterials(const std::string& assetPath);
 
 private:
+    /// FASE 4: partes partilhadas edição/jogo (luzes UBO + sólidos)
+    void CollectLights(vs::SceneManager& scene, const vc::math::Vec3& eye);
+    void CollectSolids(vs::SceneManager& scene,
+                       std::vector<RenderItem>& outItems);
+
     RenderSystem* m_rs = nullptr;
+public:
+    /// bloco 3: acesso ao RenderSystem (prévia de imagens no ImGui)
+    [[nodiscard]] RenderSystem* RS() const { return m_rs; }
+private:
     std::string   m_fallbackMesh = "cube";
     bool          m_showGrid = true;
     bool          m_showAxes = true;

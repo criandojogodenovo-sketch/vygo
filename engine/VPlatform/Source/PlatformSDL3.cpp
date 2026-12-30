@@ -269,6 +269,27 @@ public:
                     break;
                 case SDL_EVENT_WINDOW_RESTORED:
                 case SDL_EVENT_WINDOW_EXPOSED:
+                    // P3 (ecrã escuro): ao voltar do selector SAF ou de
+                    // minimizado, o Android entrega uma superfície NOVA
+                    // (ANativeWindow recriado). A swapchain antiga fica
+                    // órfã e o próximo acquire falha em silêncio => ecrã
+                    // PRETO. Sinalizamos o Runtime (ConsumeWindowRestored)
+                    // para recriar a swapchain no próximo frame.
+                    m_lifecycle = AppLifecycle::Running;
+                    m_windowRestored = true;
+                    PLAT_LOGI("P3: janela restaurada/exposta — "
+                              "swapchain a recriar (sinal ao Runtime)");
+                    break;
+
+                // ETAPA 2 (autosave): o SO vai mandar a app para o
+                // background (Android: onPause pelo SDLActivity; iOS/
+                // desktop: minimizar). O editor grava ANTES de perder
+                // CPU — se o SO matar o processo, a cena está no disco.
+                case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                    m_lifecycle = AppLifecycle::Paused;
+                    m_enteringBackground = true; // consumido pelo Runtime
+                    break;
+                case SDL_EVENT_DID_ENTER_FOREGROUND:
                     m_lifecycle = AppLifecycle::Running;
                     break;
 
@@ -451,6 +472,25 @@ public:
         return r;
     }
 
+    /// ETAPA 2 (autosave): true quando a app vai para background
+    /// (WILL_ENTER_BACKGROUND) desde a última consulta. O editor usa-o
+    /// para gravar a cena ANTES de o SO suspender/matar o processo.
+    [[nodiscard]] bool ConsumeEnteringBackground() override
+    {
+        const bool r = m_enteringBackground;
+        m_enteringBackground = false;
+        return r;
+    }
+
+    /// P3 (ecrã escuro): a janela foi restaurada/exposta — o Runtime
+    /// recria a swapchain (superfície Android nova após selector/minimizar).
+    [[nodiscard]] bool ConsumeWindowRestored() override
+    {
+        const bool r = m_windowRestored;
+        m_windowRestored = false;
+        return r;
+    }
+
     // ---- ISDL3Surface (superfície Vulkan) ----
 
     [[nodiscard]] std::vector<const char*> VulkanInstanceExtensions() const override
@@ -465,6 +505,23 @@ public:
         if (m_window == nullptr || instance == VK_NULL_HANDLE)
         {
             PLAT_LOGE("surface: janela/instancia nula");
+            return false;
+        }
+        // VYGO FIX (crash ao escolher ficheiro no SAF): ao ABRIR o
+        // seletor, o Android destrói a superfície (onNativeSurface-
+        // Destroyed -> ANativeWindow_release + native_window=NULL).
+        // Um SURFACE_LOST do acquire levava o RecreateSurface a pedir
+        // uma VkSurfaceKHR sobre esse ANativeWindow MORTO => SIGSEGV
+        // dentro de libvulkan.so. Se o ciclo de vida diz que a app
+        // está em pausa/fundo, a janela nativa pode não existir: NÃO
+        // tentar (o guard do SDL devolveria erro; aqui evitamos logo
+        // a chamada). O próximo EXPOSED/RESTORED (superfície nova)
+        // volta a tentar com segurança.
+        if (m_lifecycle != AppLifecycle::Running)
+        {
+            PLAT_LOGI("surface: app em pausa/fundo (lifecycle=%d) — "
+                      "superfície não criada; espera do restauro",
+                      static_cast<int>(m_lifecycle));
             return false;
         }
         const bool ok = SDL_Vulkan_CreateSurface(m_window, instance, nullptr, outSurface);
@@ -650,6 +707,8 @@ private:
     InputState   m_input{};
     bool         m_quitRequested = false;
     bool         m_pendingResize = false;
+    bool         m_enteringBackground = false; // ETAPA 2: autosave hook
+    bool         m_windowRestored = false;     // P3: recriar swapchain
     void*        m_rawEventUser = nullptr;
     RawEventHook m_rawEventHook = nullptr;
 };

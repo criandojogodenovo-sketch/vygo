@@ -374,6 +374,18 @@ bool RenderSystem::CreatePipelines()
     dsLine.depthWriteEnable = VK_FALSE;
     dsLine.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
+    // P2 (gizmos tapados): pipeline OVERLAY de linhas — SEM depth test.
+    // Os gizmos do editor (alças de Move/Rotate/Scale) são a ferramenta
+    // de interação: ficarem ocultos atrás do próprio objeto seleccionado
+    // tornava impossível agarrar a alça. Desenhados DEPOIS de toda a
+    // geometria com este pipeline, ficam SEMPRE visíveis (a grelha e os
+    // eixos do mundo mantêm o dsLine com depth test).
+    VkPipelineDepthStencilStateCreateInfo dsLineOverlay{};
+    dsLineOverlay.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dsLineOverlay.depthTestEnable = VK_FALSE;
+    dsLineOverlay.depthWriteEnable = VK_FALSE;
+    dsLineOverlay.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+
     VkPipelineColorBlendAttachmentState blend{};
     blend.blendEnable = VK_FALSE;
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
@@ -451,12 +463,16 @@ bool RenderSystem::CreatePipelines()
     pci.pDepthStencilState = &dsLine;
     const bool ok2 = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_linePipeline) == VK_SUCCESS;
 
+    // P2: overlay de linhas (gizmos) — mesma IA/ shaders, SEM depth test
+    pci.pDepthStencilState = &dsLineOverlay;
+    const bool ok3 = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, nullptr, &m_lineOverlayPipeline) == VK_SUCCESS;
+
     vkDestroyShaderModule(dev, vertSolid, nullptr);
     vkDestroyShaderModule(dev, fragSolid, nullptr);
     vkDestroyShaderModule(dev, vertLine, nullptr);
     vkDestroyShaderModule(dev, fragLine, nullptr);
 
-    if (!ok1 || !ok2)
+    if (!ok1 || !ok2 || !ok3)
     {
         if (g_rsHub)
             g_rsHub->Report(vd::Severity::Error, VYGO_DIAG_CODE(Renderer, 36),
@@ -814,6 +830,11 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
 {
     if (!m_ready) return FrameResult::NoDevice;
 
+    // Bloco 1: swapchain inválida (RecreateSurface falhou no último
+    // restauro) — NUNCA se toca em handles mortos. O próximo restauro
+    // da janela volta a tentar recriar tudo.
+    if (!m_desc.offscreen && !m_swapchainValid) return FrameResult::Skip;
+
     // resize pendente
     if (m_resizePending && !m_desc.offscreen)
     {
@@ -823,6 +844,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
             m_width = m_swapchain.Width();
             m_height = m_swapchain.Height();
             m_stats.swapchainRecreations++;
+            m_swapchainValid = true;
         }
         m_resizePending = false;
     }
@@ -836,11 +858,49 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
     if (!m_desc.offscreen)
     {
         vkWaitForFences(m_ctx->Device(), 1, &f.inFlight, VK_TRUE, UINT64_MAX);
-        vkResetFences(m_ctx->Device(), 1, &f.inFlight);
 
+        // Bloco 1: o reset da fence só DEPOIS de um acquire com sucesso.
+        // Antes: reset + acquire falhava -> saída antecipada deixava a
+        // fence SEM sinal -> o próximo vkWaitForFences desta frame em voo
+        // bloqueava PARA SEMPRE (ANR = "a app fecha ao importar"). Agora,
+        // em qualquer saída antecipada a fence mantém-se sinalizada e o
+        // próximo frame passa direto.
         bool recreate = false;
-        if (!m_swapchain.AcquireNext(f.imageAvailable, &imageIndex, &recreate))
+        bool surfaceLost = false;
+        if (!m_swapchain.AcquireNext(f.imageAvailable, &imageIndex,
+                                     &recreate, &surfaceLost))
         {
+            if (surfaceLost)
+            {
+                // P5 (SURFACE_LOST / "superficie sem formatos"): a
+                // VkSurfaceKHR MORREU (Android recria o ANativeWindow).
+                // Recriar SÓ a swapchain chamava vkGetPhysicalDevice-
+                // SurfaceFormatsKHR na superfície morta => 0 formatos =>
+                // "superficie sem formatos" => swapchain destruída para
+                // sempre (ecrã preto). AGORA: recriar a SUPERFÍCIE pela
+                // plataforma UMA VEZ (cria nova ANTES de destruir a
+                // antiga); se a janela ainda não estiver pronta
+                // (CreateVulkanSurface falha), SALTA o frame e tenta de
+                // novo no próximo — nunca em loop apertado, nunca
+                // destrói a swapchain sobre a superfície morta.
+                if (m_surface != nullptr &&
+                    !RecreateSurface(m_width, m_height))
+                {
+                    // janela ainda sem superfície válida: esperar pelo
+                    // próximo restauro (EXPOSED/RESTORED do SO)
+                    if (g_rsHub)
+                        g_rsHub->Report(
+                            vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Renderer, 41),
+                            "SURFACE_LOST: à espera de superfície válida "
+                            "(frame saltado; nova tentativa no próximo "
+                            "restauro)");
+                    return FrameResult::Skip;
+                }
+                // superfície recriada com sucesso: o próximo acquire
+                // segue sobre a nova swapchain
+                return FrameResult::NeedRecreate;
+            }
             if (recreate)
             {
                 std::string err;
@@ -850,6 +910,7 @@ FrameResult RenderSystem::RenderFrame(const std::vector<RenderItem>& items,
             }
             return FrameResult::Skip;
         }
+        vkResetFences(m_ctx->Device(), 1, &f.inFlight);
         cmd = f.commandBuffer;
         vkResetCommandBuffer(cmd, 0);
     }
@@ -1066,31 +1127,56 @@ void RenderSystem::RecordCommandBuffer(VkCommandBuffer cmd, u32 imageIndex,
     // 3. linhas POR ÚLTIMO (grelha, eixos, gizmos) — overlay de tudo.
     //    M7 FIX B: vkCmdSetLineWidth com clamp do device (1px era
     //    subpíxel em DPI ~2.75: gizmo invisível).
+    //    P2: as linhas comuns (grelha/eixos: isLine && !isOverlay) mantêm
+    //    o pipeline COM depth test; os OVERLAY (gizmos do editor) vão
+    //    num 2.º passe com o pipeline SEM depth test e linhas MAIS
+    //    GROSSAS — o gizmo é a ferramenta de interação e tem de estar
+    //    sempre visível, por cima da geometria.
     bool boundLine = false;
-    for (const RenderItem& item : items)
+    bool boundOverlay = false;
+    for (int pass = 0; pass < 2; ++pass)
     {
-        if (!item.isLine) continue;
-        if (item.meshId < 0 || static_cast<usize>(item.meshId) >= m_meshes.size()) continue;
-        const GpuMesh& mesh = m_meshes[static_cast<usize>(item.meshId)];
-        if (mesh.vertexBuffer == VK_NULL_HANDLE) continue;
-
-        if (!boundLine)
+        const bool overlayPass = (pass == 1);
+        for (const RenderItem& item : items)
         {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_linePipeline);
-            vkCmdSetLineWidth(cmd, 2.0f < m_maxLineWidth ? 2.0f : m_maxLineWidth);
-            boundLine = true;
+            if (!item.isLine) continue;
+            if (item.isOverlay != overlayPass) continue;
+            if (item.meshId < 0 || static_cast<usize>(item.meshId) >= m_meshes.size()) continue;
+            const GpuMesh& mesh = m_meshes[static_cast<usize>(item.meshId)];
+            if (mesh.vertexBuffer == VK_NULL_HANDLE) continue;
+
+            if (overlayPass)
+            {
+                if (!boundOverlay)
+                {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                      m_lineOverlayPipeline);
+                    // P2: linhas do gizmo MAIS GROSSAS que a grelha
+                    // (clamp do device — wideLines quando disponível)
+                    const f32 w = 3.0f < m_maxLineWidth ? 3.0f : m_maxLineWidth;
+                    vkCmdSetLineWidth(cmd, w);
+                    boundOverlay = true;
+                }
+            }
+            else if (!boundLine)
+            {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  m_linePipeline);
+                vkCmdSetLineWidth(cmd, 2.0f < m_maxLineWidth ? 2.0f : m_maxLineWidth);
+                boundLine = true;
+            }
+
+            PushConstants push;
+            push.model = item.model;
+            push.viewProj = viewProj;
+            vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
+                               0, sizeof(PushConstants), &push);
+
+            const VkDeviceSize offset = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer, &offset);
+            vkCmdDraw(cmd, mesh.vertexCount, 1, 0, 0);
+            m_stats.drawCalls++;
         }
-
-        PushConstants push;
-        push.model = item.model;
-        push.viewProj = viewProj;
-        vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT,
-                           0, sizeof(PushConstants), &push);
-
-        const VkDeviceSize offset = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &mesh.vertexBuffer, &offset);
-        vkCmdDraw(cmd, mesh.vertexCount, 1, 0, 0);
-        m_stats.drawCalls++;
     }
 
     // overlay do editor (ImGui): dentro do render pass, após a cena.
@@ -1218,6 +1304,72 @@ std::vector<u8> RenderSystem::ReadbackPixels()
 
 // ----------------------------------------------------------------- shutdown
 
+bool RenderSystem::RecreateSurface(u32 width, u32 height)
+{
+    // FIX 9 (ecrã escuro ao voltar do background): no Android o
+    // ANativeWindow é DESTRUÍDO em background e RECONSTRUÍDO ao voltar
+    // — a VkSurfaceKHR antiga aponta para uma janela morta (a swapchain
+    // recriada sobre ela continuava preta).
+    //
+    // Bloco 1 (crash ao voltar do selector SAF): a ordem ANTES era
+    // "destruir swapchain -> destruir superfície -> criar nova -> criar
+    // swapchain". Se a criação da NOVA superfície falhava (janela ainda
+    // sem ANativeWindow), ficávamos SEM superfície E SEM swapchain — e o
+    // RenderFrame seguinte chamava vkAcquireNextImageKHR com handles
+    // mortos (crash no driver). Ordem segura: criar a nova superfície
+    // PRIMEIRO; só depois de ela existir destruir a antiga; se a nova
+    // swapchain falhar, marcar inválida (RenderFrame salta os frames até
+    // ao próximo restauro, sem tocar em handles mortos).
+    if (!m_ready || m_desc.offscreen) return false;
+    if (m_ctx == nullptr || m_surface == nullptr) return false;
+
+    // 1) nova VkSurfaceKHR pela plataforma (SDL usa a janela ACTUAL).
+    //    Se falhar, a antiga continua viva: o render prossegue nela
+    //    (return false = o Runtime tenta de novo no próximo restauro).
+    VkSurfaceKHR newSurface = VK_NULL_HANDLE;
+    if (!m_surface->CreateVulkanSurface(m_ctx->Instance(), &newSurface))
+    {
+        RS_LOGE("FIX9: falha ao criar VkSurfaceKHR (SDL erro acima)");
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Error,
+                            VYGO_DIAG_CODE(Renderer, 38),
+                            "RecreateSurface: falha ao criar VkSurfaceKHR — "
+                            "mantida a superfície anterior");
+        return false;
+    }
+
+    // 2) com a nova superfície criada, libertar a antiga em segurança
+    vkDeviceWaitIdle(m_ctx->Device());
+    m_swapchain.Destroy(); // liberta as VkImage da swapchain antiga
+    if (m_surfaceKHR != VK_NULL_HANDLE)
+    {
+        vkDestroySurfaceKHR(m_ctx->Instance(), m_surfaceKHR, nullptr);
+    }
+    m_surfaceKHR = newSurface;
+
+    // 3) nova swapchain sobre a nova superfície
+    std::string err;
+    if (!m_swapchain.Create(m_ctx->PhysicalDevice().handle, m_ctx->Device(),
+                            m_surfaceKHR, m_ctx->GraphicsQueueFamily(),
+                            m_presentFamily, width, height, m_desc.vsync,
+                            m_renderPass, &err))
+    {
+        RS_LOGE("FIX9: swapchain falhou ao recriar: %s", err.c_str());
+        if (g_rsHub)
+            g_rsHub->Report(vd::Severity::Error,
+                            VYGO_DIAG_CODE(Renderer, 39),
+                            "RecreateSurface: swapchain: " + err);
+        m_swapchainValid = false;
+        return false;
+    }
+    m_swapchainValid = true;
+    m_width = m_swapchain.Width();
+    m_height = m_swapchain.Height();
+    m_stats.swapchainRecreations++;
+    RS_LOGI("FIX9: superfície+swapchain recriadas (%ux%u)", m_width, m_height);
+    return true;
+}
+
 void RenderSystem::Shutdown()
 {
     ShutdownPbr();
@@ -1261,6 +1413,7 @@ void RenderSystem::Shutdown()
     m_swapchain.Destroy();
 
     if (m_linePipeline)   vkDestroyPipeline(dev, m_linePipeline, nullptr);
+    if (m_lineOverlayPipeline) vkDestroyPipeline(dev, m_lineOverlayPipeline, nullptr); // P2
     if (m_solidPipeline)  vkDestroyPipeline(dev, m_solidPipeline, nullptr);
     if (m_pipelineLayout) vkDestroyPipelineLayout(dev, m_pipelineLayout, nullptr);
     if (m_renderPass)     vkDestroyRenderPass(dev, m_renderPass, nullptr);
@@ -1268,6 +1421,7 @@ void RenderSystem::Shutdown()
 
     // anular tudo: Shutdown() é idempotente e o destrutor pode chamar de novo
     m_linePipeline = VK_NULL_HANDLE;
+    m_lineOverlayPipeline = VK_NULL_HANDLE; // P2
     m_solidPipeline = VK_NULL_HANDLE;
     m_pipelineLayout = VK_NULL_HANDLE;
     m_renderPass = VK_NULL_HANDLE;
@@ -1578,6 +1732,73 @@ int RenderSystem::UploadMeshPNUT(const MeshPNUT& mesh, const std::string& name)
     return UploadMeshPNUTInternal(mesh, name);
 }
 
+// ETAPA 3: primitivas builtin (esfera/plano/cilindro/cone/torus/...)
+// chegam SEM tangentes; o pipeline PBR espera VertexPNUT. Derivamos a
+// tangente por triângulo a partir dos UVs (delta UV vs delta pos) —
+// igual ao cálculo do GltfImporter para modelos — com acumulação por
+// vértice partilhado (normais suaves da esfera/torus mantêm-se).
+int RenderSystem::UploadMeshPNU(const MeshPNU& mesh, const std::string& name)
+{
+    if (!m_ready) return -1;
+
+    MeshPNUT out;
+    out.vertices.resize(mesh.vertices.size());
+    for (usize i = 0; i < mesh.vertices.size(); ++i)
+    {
+        const VertexPNU& v = mesh.vertices[i];
+        out.vertices[i] = VertexPNUT(v.x, v.y, v.z, v.nx, v.ny, v.nz,
+                                     v.u, v.v, 1.0f, 0.0f, 0.0f, 1.0f);
+    }
+    // tangentes por triângulo (posição + uv), acumuladas no vértice
+    if (mesh.indices.size() >= 3)
+    {
+        for (usize t = 0; t + 2 < mesh.indices.size(); t += 3)
+        {
+            const u32 i0 = mesh.indices[t];
+            const u32 i1 = mesh.indices[t + 1];
+            const u32 i2 = mesh.indices[t + 2];
+            const VertexPNU& a = mesh.vertices[i0];
+            const VertexPNU& b = mesh.vertices[i1];
+            const VertexPNU& c = mesh.vertices[i2];
+            const vc::math::Vec3 e1{b.x - a.x, b.y - a.y, b.z - a.z};
+            const vc::math::Vec3 e2{c.x - a.x, c.y - a.y, c.z - a.z};
+            const f32 du1 = b.u - a.u, dv1 = b.v - a.v;
+            const f32 du2 = c.u - a.u, dv2 = c.v - a.v;
+            const f32 det = du1 * dv2 - du2 * dv1;
+            if (std::abs(det) < 1e-8f) continue; // UV degenerado
+            const f32 inv = 1.0f / det;
+            const vc::math::Vec3 tangent =
+                (e1 * dv2 - e2 * dv1) * inv;
+            for (const u32 idx : {i0, i1, i2})
+            {
+                VertexPNUT& outV = out.vertices[idx];
+                outV.tx += tangent.x;
+                outV.ty += tangent.y;
+                outV.tz += tangent.z;
+            }
+        }
+    }
+    // normalizar tangentes acumuladas (ortonormalização de Gram-
+    // Schmidt contra a normal, como no importador)
+    for (VertexPNUT& v : out.vertices)
+    {
+        const vc::math::Vec3 t{v.tx, v.ty, v.tz};
+        const vc::math::Vec3 n{v.nx, v.ny, v.nz};
+        const vc::math::Vec3 g =
+            (t - n * vc::math::Vec3::Dot(n, t));
+        if (g.LengthSq() > 1e-10f)
+        {
+            const vc::math::Vec3 gn = g.Normalized();
+            v.tx = gn.x; v.ty = gn.y; v.tz = gn.z;
+        }
+        // w = sinal do bitangent (padrão GLTF; UVs geradas por nós são
+        // consistentes => +1)
+        v.tw = 1.0f;
+    }
+    out.indices = mesh.indices;
+    return UploadMeshPNUTInternal(out, name);
+}
+
 // ------------------------------------------------------------- materiais
 
 void RenderSystem::WriteMaterialUbo(GpuMaterial& m)
@@ -1696,7 +1917,17 @@ int RenderSystem::CreateMaterial(const GpuMaterial& desc, const TexturePool* tex
 
     m.valid = true;
     WriteMaterialUbo(m);
-    WriteMaterialDescriptors(m, textures);
+    // ETAPA 4 (raiz do SEGV na CI): descriptors não escritos (pool sem
+    // dummy) deixavam o material "válido" com um set NUNCA inicializado
+    // => primeiro draw PNU ligava descriptors lixo => SEGV no driver.
+    // Falhar controlado (o chamador decide o fallback).
+    if (!WriteMaterialDescriptors(m, textures))
+    {
+        vkDestroyBuffer(dev, m.ubo, nullptr);
+        vkFreeMemory(dev, m.uboMemory, nullptr);
+        m.valid = false;
+        return -1;
+    }
 
     if (!m_materialFree.empty())
     {
@@ -1782,7 +2013,12 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
         if (matId < 0 || matId >= static_cast<int>(m_materials.size()) ||
             !m_materials[matId].valid)
             matId = fallbackMat; // T1: fallback default
-        if (matId < 0) continue; // nem default: não desenhar (não lixo)
+        // ETAPA 4 (raiz do SEGV na CI): fallback inválido (set nunca
+        // escrito) também não se desenha — descriptors lixo matam o
+        // driver; não desenhar é honesto, desenhar lixo não é
+        if (matId < 0 || matId >= static_cast<int>(m_materials.size()) ||
+            !m_materials[matId].valid)
+            continue;
         const GpuMaterial& mat = m_materials[matId];
         const GpuMesh& mesh = m_meshes[it.meshId];
 
@@ -1808,12 +2044,63 @@ void RenderSystem::DrawPbrItems(VkCommandBuffer cmd,
     }
 }
 
+// ------------------------------------------- bloco 3: prévia de imagem (ImGui)
+
+VkDescriptorSet RenderSystem::PreviewDescriptor(const std::string& key,
+                                                i32 textureId,
+                                                const TexturePool* pool)
+{
+    if (m_ctx == nullptr || m_pbrSetLayout == VK_NULL_HANDLE ||
+        m_pbrDescriptorPool == VK_NULL_HANDLE || pool == nullptr)
+        return VK_NULL_HANDLE;
+
+    // cache por chave (uma prévia por ficheiro — sem explodir o pool)
+    for (const auto& [k, set] : m_previewSets)
+        if (k == key) return set;
+
+    if (textureId < 0 ||
+        textureId >= static_cast<i32>(pool->Count()))
+        return VK_NULL_HANDLE;
+    const GpuTexture& tex = pool->Get(static_cast<usize>(textureId));
+    if (!tex.valid || tex.view == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkDescriptorSetAllocateInfo dsi{};
+    dsi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    dsi.descriptorPool = m_pbrDescriptorPool;
+    dsi.descriptorSetCount = 1;
+    dsi.pSetLayouts = &m_pbrSetLayout;
+    if (vkAllocateDescriptorSets(m_ctx->Device(), &dsi, &set) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+
+    // binding 1 do layout do PBR = sampler2D (compatível com o backend
+    // ImGui Vulkan: ImTextureID = VkDescriptorSet)
+    const VkDescriptorImageInfo info{m_pbrSampler, tex.view,
+                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet w{};
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = set;
+    w.dstBinding = 1;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    w.pImageInfo = &info;
+    vkUpdateDescriptorSets(m_ctx->Device(), 1, &w, 0, nullptr);
+
+    m_previewSets.emplace_back(key, set);
+    return set;
+}
+
 void RenderSystem::ShutdownPbr()
 {
     // luzes ANTES: o set vive no pool de descriptors destruído abaixo
     ShutdownLights();
     VkDevice dev = (m_ctx != nullptr) ? m_ctx->Device() : VK_NULL_HANDLE;
     if (dev == VK_NULL_HANDLE) return;
+    // bloco 3: sets de pré-visualização (mesmo pool)
+    for (auto& [key, set] : m_previewSets)
+        if (set != VK_NULL_HANDLE)
+            vkFreeDescriptorSets(dev, m_pbrDescriptorPool, 1, &set);
+    m_previewSets.clear();
     for (GpuMaterial& m : m_materials)
     {
         if (!m.valid) continue;
@@ -1863,8 +2150,9 @@ bool RenderSystem::UpdateMaterialFactors(int id, vc::math::Vec4 baseColor,
 bool RenderSystem::CreateLightsResources()
 {
     VkDevice dev = m_ctx->Device();
-    // UBO: ambient vec4 + 8 luzes * 48B + extra vec4 = 16 + 384 + 16 = 416B
-    if (!CreateBuffer(416, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+    // UBO: ambient vec4 + 8 luzes * 64B (bloco 7: +coneInner) + extra
+    // vec4 = 16 + 512 + 16 = 544B
+    if (!CreateBuffer(544, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                       &m_lightsUbo, &m_lightsUboMemory))
@@ -1891,7 +2179,8 @@ bool RenderSystem::CreateLightsResources()
 }
 
 void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
-                             const vc::math::Vec3& ambient)
+                             const vc::math::Vec3& ambient,
+                             const vc::math::Vec3& cameraPos)
 {
     if (m_lightsUbo == VK_NULL_HANDLE) return;
     if (count > kMaxShaderLights) count = kMaxShaderLights;
@@ -1900,13 +2189,18 @@ void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
     struct UboLayout
     {
         f32 ambient[4];
-        f32 lightData[kMaxShaderLights][12];
+        f32 lightData[kMaxShaderLights][16]; // bloco 7: 4x vec4
         f32 extra[4];
     } data{};
     data.ambient[0] = ambient.x;
     data.ambient[1] = ambient.y;
     data.ambient[2] = ambient.z;
     data.ambient[3] = static_cast<f32>(count);
+    // A4: extra.xyz = posição da câmara (V do PBR — ver pbr.frag)
+    data.extra[0] = cameraPos.x;
+    data.extra[1] = cameraPos.y;
+    data.extra[2] = cameraPos.z;
+    data.extra[3] = 0.0f;
     for (u32 i = 0; i < count; ++i)
     {
         f32* l = data.lightData[i];
@@ -1917,6 +2211,8 @@ void RenderSystem::SetLights(const ShaderLight* lights, u32 count,
         l[6] = src.colorRange.z;  l[7] = src.colorRange.w;
         l[8] = src.dirCutoff.x;   l[9] = src.dirCutoff.y;
         l[10] = src.dirCutoff.z;  l[11] = src.dirCutoff.w;
+        l[12] = src.coneInner.x;  l[13] = src.coneInner.y;
+        l[14] = src.coneInner.z;  l[15] = src.coneInner.w;
     }
     void* mapped = nullptr;
     if (vkMapMemory(m_ctx->Device(), m_lightsUboMemory, 0, sizeof(UboLayout),

@@ -4,16 +4,20 @@
 // API do Editor (core), que valida tudo.
 
 #include "VEditor/EditorUI.hpp"
+#include "VEditor/EditorCommands.hpp" // ETAPA 1: ações via camada de comandos
 #include "VPlatform/PlatformAndroid.hpp"
 
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp" // M6: Foco/ResetView (uso por valor)
 #include "VAssets/AssetManager.hpp"
+#include "VAssets/AudioPreview.hpp"
 #include "VAssets/AssetPath.hpp"
 #include "VDiagnostics/Diagnostics.hpp"
 
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <filesystem>
 #include <system_error>
 #include <cstdlib>
@@ -173,6 +177,15 @@ void EditorUI::Draw()
 {
     if (m_editor == nullptr || m_scene == nullptr) return;
     ResetNumericField(); // P1.7: widgets marcam durante o Draw
+
+    // FASE 4 (bloco 4): MODO JOGO — o separador Jogo esconde TODOS os
+    // painéis; a viewport ocupa o ecrã inteiro pela CÂMARA DA CENA e
+    // só fica o overlay de controlos (Pausar/Parar + estatísticas).
+    if (m_commands != nullptr && m_commands->IsPlaying())
+    {
+        DrawPlayOverlay();
+        return;
+    }
 
     DrawToolbar(); // atualiza ToolbarHeight() (M7 FIX D)
 
@@ -601,6 +614,53 @@ void EditorUI::SameLineWrap(f32 nextW)
     // else: sem SameLine => próximo item desce para a linha seguinte
 }
 
+// ------------------------------------------------- FASE 4 (bloco 4)
+// Overlay do MODO JOGO (desktop): substitui toolbar + painéis — a
+// viewport ocupa o ecrã inteiro pela câmara da cena. Play/Pausa/Parar
+// + estatísticas. O Stop (botão ou Esc) repõe a cena exacta e volta ao
+// separador Edição.
+void EditorUI::DrawPlayOverlay()
+{
+    const ImVec2 org = SafeOrigin();
+    ImGui::SetNextWindowPos(ImVec2(org.x + 8.0f, org.y + 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::Begin("##vygo-jogo", nullptr, flags))
+    {
+        const bool paused = (m_commands->PlayStateNow()
+                             == ved::PlayState::Paused);
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::TextUnformatted("JOGO");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextDisabled(paused ? "(pausado)" : "(a jogar)");
+        ImGui::Separator();
+
+        if (ImGui::Button(paused ? "Continuar (F6)" : "Pausar (F6)"))
+        {
+            if (paused) m_commands->ResumePlay();
+            else m_commands->PausePlay();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Parar (Esc)"))
+            m_commands->StopPlay();
+
+        const ved::PlayStats& ps = m_commands->CorePlayMode().Stats();
+        ImGui::TextDisabled("passos %u | %.1f s | triggers %u",
+                            static_cast<unsigned>(ps.physicsSteps),
+                            static_cast<double>(ps.simSeconds),
+                            static_cast<unsigned>(ps.triggerEvents));
+        ImGui::TextDisabled("camera da cena | Esc volta a Edicao");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
 void EditorUI::DrawToolbar()
 {
     const EditorState& st = m_editor->State();
@@ -626,6 +686,25 @@ void EditorUI::DrawToolbar()
         return;
     }
     (void)mobile; // M7: mesmas linhas em ambas; wrap decide a quebra
+
+    // ---- FASE 4 (bloco 4): separador Edição | Jogo -------------------
+    // Edição está activa aqui (a jogar a toolbar não se desenha; o Jogo
+    // desenha o overlay). Jogo => EnterPlay (câmara da cena, física on).
+    {
+        // separadores com estilo de "tab" activa/inactiva
+        ImGui::PushStyleColor(ImGuiCol_Button,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        if (ImGui::Button("Edicao")) {} // já estamos na Edição
+        ImGui::PopStyleColor(2);
+        SameLineWrap(ButtonWidth("Jogo"));
+        if (ImGui::Button("Jogo"))
+        {
+            if (m_commands != nullptr) m_commands->EnterPlay();
+        }
+        SameLineWrap(8.0f);
+        ImGui::Separator();
+    }
 
     // ---- linha(s) 1: ferramentas de edição (Q/W/E/R intactos)
     struct ToolBtn { Tool tool; const char* label; };
@@ -659,14 +738,23 @@ void EditorUI::DrawToolbar()
         ImGui::OpenPopup("+objeto");
     if (ImGui::BeginPopup("+objeto"))
     {
-        // T5: tipos de objeto — Vazio (só transform), Cubo (builtin
-        // "cube") e Cápsula (builtin "capsule", geometria MakeCapsule).
-        if (ImGui::MenuItem("Vazio"))
-            m_editor->CreateObjectWithMesh("Vazio", "");
-        if (ImGui::MenuItem("Cubo"))
-            m_editor->CreateObjectWithMesh("Cubo", "cube");
-        if (ImGui::MenuItem("Cápsula"))
-            m_editor->CreateObjectWithMesh("Cápsula", "capsule");
+        // ETAPA 3: catálogo por categorias (Vazio / 3D / Câmara / Luzes)
+        // partilhado com o Android — ObjectTypeCatalog() é a única fonte.
+        const char* lastCategory = nullptr;
+        for (const ObjectTypeDesc& t : ObjectTypeCatalog())
+        {
+            if (lastCategory != nullptr && std::strcmp(t.category,
+                                                       lastCategory) != 0)
+                ImGui::Separator();
+            lastCategory = t.category;
+            if (ImGui::MenuItem(t.name))
+            {
+                if (m_commands != nullptr)
+                    m_commands->CreateObjectByType(t.id);
+                else
+                    m_editor->CreateObjectWithMesh(t.name, t.mesh);
+            }
+        }
         ImGui::EndPopup();
     }
     SameLineWrap(ButtonWidth("+ Filho"));
@@ -680,10 +768,28 @@ void EditorUI::DrawToolbar()
         m_editor->DeleteSelected();
     SameLineWrap(ButtonWidth("Desfazer"));
     if (ImGui::Button("Desfazer"))
-        m_editor->Undo();
+    {
+        // ETAPA 1: undo via camada de comandos (mesma política Android);
+        // fallback: núcleo direto (compatibilidade de testes sem bind)
+        if (m_commands != nullptr) m_commands->Undo();
+        else if (m_editor->UndoStruct() == 0) m_editor->Undo();
+    }
     SameLineWrap(ButtonWidth("Refazer"));
     if (ImGui::Button("Refazer"))
-        m_editor->Redo();
+    {
+        if (m_commands != nullptr) m_commands->Redo();
+        else if (m_editor->RedoStruct() == 0) m_editor->Redo();
+    }
+    // ETAPA 1: estado "por guardar" (mesma marca do Android) quando a
+    // camada de comandos está ligada
+    if (m_commands != nullptr && m_commands->Dirty())
+    {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::TextUnformatted("*");
+        ImGui::PopStyleColor();
+    }
 
     // ---- navegação da câmara (M6): mesmas linhas com wrap
     SameLineWrap(ButtonWidth("Orbitar") + 8.0f); // separador visual extra
@@ -725,6 +831,11 @@ void EditorUI::DrawToolbar()
     SameLineWrap(ButtonWidth("Terminal [x]"));
     if (ImGui::Button(m_ui.showConsole ? "Terminal [x]" : "Terminal [ ]"))
         m_ui.showConsole = !m_ui.showConsole;
+    // FASE 4 (bloco 3): mostrar/esconder os wireframes dos colisores
+    SameLineWrap(ButtonWidth("Colisores [x]"));
+    if (ImGui::Button(m_editor->CollidersVisible() ? "Colisores [x]"
+                                                   : "Colisores [ ]"))
+        m_editor->SetCollidersVisible(!m_editor->CollidersVisible());
     // M9/A5: Foco e vista inicial por TOQUE (sem teclado F/Home; A5).
     // Também em desktop (atalhos F/Home mantêm-se).
     SameLineWrap(ButtonWidth("Foco"));
@@ -785,6 +896,29 @@ void EditorUI::DrawObjectNode(VObject* obj, int depth)
         if (ImGui::Button("OK")) { m_editor->RenameSelected(m_ui.renameBuffer); m_ui.renameActive = false; }
         return;
     }
+
+    // ETAPA 3: ícone por tipo na hierarquia. A fonte embutida cobre os
+    // glifos latinos + símbolos básicos; usamos marcas textuais curtas
+    // coloridas (mesma semântica dos ícones vectoriais do Android).
+    const char* typeMark = "[ ]";
+    ImVec4 markColor(0.55f, 0.57f, 0.62f, 1.0f);
+    if (obj->FindComponent<vygo::vo::VCamera>() != nullptr)
+    {
+        typeMark = "[C]"; markColor = ImVec4(0.35f, 0.62f, 0.95f, 1.0f);
+    }
+    else if (const auto* l = obj->FindComponent<vygo::vo::VLight>())
+    {
+        typeMark = "[L]"; markColor = ImVec4(0.96f, 0.78f, 0.30f, 1.0f);
+        if (!l->enabled) markColor.w = 0.5f;
+    }
+    else if (obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr)
+    {
+        typeMark = "[M]"; markColor = ImVec4(0.62f, 0.78f, 0.62f, 1.0f);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, markColor);
+    ImGui::TextUnformatted(typeMark);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
 
     const bool opened = ImGui::TreeNodeEx(
         reinterpret_cast<void*>(static_cast<uintptr_t>(obj->Id().Packed())),
@@ -976,7 +1110,9 @@ void EditorUI::DrawTransformEditor(VObject* obj)
 
     bool changed = false;
 
-    changed |= DragVec3("Posicao", &t->position, 0.05f, -10000.0f, 10000.0f);
+    // B9: SEM limites artificiais de posição (antes ±10000)
+    changed |= DragVec3("Posicao", &t->position, 0.05f,
+                        -3.0e38f, 3.0e38f);
 
     // rotação: edita em graus Euler, converte para quaternion
     Vec3 euler = t->rotation.ToEulerDegrees();
@@ -1035,6 +1171,138 @@ void EditorUI::DrawComponentList(VObject* obj)
                 m_scene->SetActiveCamera(obj->Id());
             if (ImGui::Button("Remover VCamera"))
                 obj->RemoveComponent<vygo::vo::VCamera>();
+            ImGui::TreePop();
+        }
+    }
+    // ETAPA 3: inspector da luz — cor, intensidade, alcance, ângulo
+    // (spot) e activa. Os 3 tipos (dir/point/spot) já eram suportados
+    // pelo renderer (auditoria: shader PBR + SceneRenderer OK).
+    if (auto* light = obj->FindComponent<vygo::vo::VLight>())
+    {
+        if (ImGui::TreeNode("VLight"))
+        {
+            const char* typeNames[3] = {"Direccional", "Pontual", "Foco (spot)"};
+            ImGui::Text("Tipo: %s", typeNames[std::min<int>(light->type, 2)]);
+            f32 col[3] = {light->color.x, light->color.y, light->color.z};
+            if (ImGui::ColorEdit3("Cor", col))
+                light->color = {col[0], col[1], col[2]};
+            ImGui::DragFloat("Intensidade", &light->intensity, 0.05f,
+                             0.0f, 100.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (light->type != 0) // alcance: point/spot
+            {
+                ImGui::DragFloat("Alcance", &light->range, 0.1f, 0.1f,
+                                 200.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            }
+            if (light->type == 2) // ângulos: spot
+            {
+                ImGui::DragFloat("Angulo interno", &light->innerCutoffDeg,
+                                 0.5f, 1.0f, 89.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                ImGui::DragFloat("Angulo externo", &light->outerCutoffDeg,
+                                 0.5f, 2.0f, 90.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                if (light->outerCutoffDeg < light->innerCutoffDeg + 0.5f)
+                    light->outerCutoffDeg = light->innerCutoffDeg + 0.5f;
+            }
+            ImGui::Checkbox("Ativa", &light->enabled);
+            if (ImGui::Button("Remover VLight"))
+                obj->RemoveComponent<vygo::vo::VLight>();
+            ImGui::TreePop();
+        }
+    }
+
+    // FASE 4 (bloco 3): colisor — forma, tamanho, offset/rotação LOCAL
+    // e trigger. Roxo no viewport (amarelo em trigger; seleccionado
+    // roxo claro e grosso). A escala do objecto mexe o colisor: caixa/
+    // plano/malha por eixo; esfera/cápsula uniforme (maior eixo).
+    if (auto* col = obj->FindComponent<vygo::vo::VCollider>())
+    {
+        if (ImGui::TreeNode("VCollider (colisor)"))
+        {
+            const char* shapes[5] = {"Caixa", "Esfera", "Capsula",
+                                     "Plano", "Malha (so estatica)"};
+            int sh = std::min<int>(col->shape, 4);
+            if (ImGui::Combo("Forma", &sh, shapes, 5))
+                col->shape = static_cast<vygo::u8>(sh);
+            switch (col->shape)
+            {
+            case 1: // esfera
+                ImGui::DragFloat("Raio", &col->size.x, 0.02f, 0.01f,
+                                 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 2: // cápsula
+                ImGui::DragFloat("Raio", &col->size.x, 0.02f, 0.01f,
+                                 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                ImGui::DragFloat("Meia-altura cilindro", &col->size.y,
+                                 0.02f, 0.0f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 3: // plano
+                ImGui::DragFloat("Meio-lado", &col->size.x, 0.05f, 0.1f,
+                                 10000.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 4: // malha
+            {
+                char buf[160];
+                std::snprintf(buf, sizeof(buf), "%s",
+                              col->meshName.c_str());
+                if (ImGui::InputText("Malha", buf, sizeof(buf)))
+                    col->meshName = buf;
+                ImGui::TextDisabled("(estatica apenas no Play)");
+                break;
+            }
+            default: // caixa
+                ImGui::DragFloat3("Meia-largura (x,y,z)", &col->size.x,
+                                  0.02f, 0.01f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            }
+            ImGui::DragFloat3("Offset local", &col->offset.x, 0.02f,
+                              -1000.0f, 1000.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::DragFloat3("Rotacao local (graus)", &col->offsetEulerDeg.x,
+                              1.0f, -360.0f, 360.0f, "%.0f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::Checkbox("Trigger (nao bloqueia)", &col->trigger);
+            if (ImGui::Button("Remover VCollider"))
+                obj->RemoveComponent<vygo::vo::VCollider>();
+            ImGui::TreePop();
+        }
+    }
+
+    // FASE 4 (bloco 2): corpo físico — tipo de movimento, massa, atrito,
+    // ressalto e gravidade por corpo (os campos fazem efeito no Play)
+    if (auto* body = obj->FindComponent<vygo::vo::VBody>())
+    {
+        if (ImGui::TreeNode("VBody (corpo fisico)"))
+        {
+            const char* typeNames[3] = {"Estatico", "Rigido",
+                                       "Cinematico"};
+            int bt = std::min<int>(body->type, 2);
+            if (ImGui::Combo("Tipo", &bt, typeNames, 3))
+                body->type = static_cast<vygo::u8>(bt);
+            const bool rigid = (body->type == 1);
+            if (!rigid) ImGui::BeginDisabled();
+            ImGui::DragFloat("Massa", &body->mass, 0.05f, 0.01f,
+                             10000.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (!rigid) ImGui::EndDisabled();
+            ImGui::DragFloat("Atrito", &body->friction, 0.02f, 0.0f,
+                             1.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::DragFloat("Ressalto", &body->restitution, 0.02f, 0.0f,
+                             1.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (!rigid) ImGui::BeginDisabled();
+            ImGui::Checkbox("Gravidade", &body->gravityOn);
+            if (!rigid) ImGui::EndDisabled();
+            if (ImGui::Button("Remover VBody"))
+                obj->RemoveComponent<vygo::vo::VBody>();
             ImGui::TreePop();
         }
     }
@@ -1134,11 +1402,17 @@ void EditorUI::DrawAddComponentPopup()
 
     auto* mesh = sel->FindComponent<vygo::vo::VMeshRenderer>();
     auto* cam  = sel->FindComponent<vygo::vo::VCamera>();
+    auto* body = sel->FindComponent<vygo::vo::VBody>();
+    auto* col  = sel->FindComponent<vygo::vo::VCollider>();
     std::vector<CatalogEntry> catalog = {
         {"VMeshRenderer", "Renderizacao", "Desenha uma mesh no viewport",
          mesh == nullptr},
         {"VCamera", "Renderizacao", "Camara perspetiva (uma ativa por cena)",
          cam == nullptr},
+        {"VBody", "Fisica", "Corpo fisico: estatico, rigido ou cinematico",
+         body == nullptr},
+        {"VCollider", "Fisica", "Colisor: caixa/esfera/capsula/plano/malha",
+         col == nullptr},
     };
 
     const std::string filter(m_ui.addComponentFilter);
@@ -1179,12 +1453,24 @@ void EditorUI::DrawAddComponentPopup()
             {
                 sel->AddComponent<vygo::vo::VCamera>();
             }
+            else if (std::strcmp(e.name, "VBody") == 0)
+            {
+                // FASE 4 (bloco 2): corpo físico — camada partilhada
+                // (o Android usa a MESMA via Editor::AddComponent)
+                m_editor->AddComponent(sel->Id(), "body");
+            }
+            else if (std::strcmp(e.name, "VCollider") == 0)
+            {
+                // FASE 4 (bloco 3): colisor caixa (a forma muda-se no
+                // inspector) — mesma via partilhada do Android
+                m_editor->AddComponent(sel->Id(), "collider_box");
+            }
         }
         ImGui::PopID();
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("Categorias futuras: Fisica, Audio, Iluminacao, Animacao, Gameplay");
+    ImGui::TextDisabled("Categorias futuras: Audio, Iluminacao, Animacao, Gameplay");
     ImGui::End();
 }
 
@@ -1293,11 +1579,123 @@ void EditorUI::DrawAssetBrowser()
 
     ImGui::Separator();
 
-    // listagem das entradas do gestor
+    // ------------------------------------------------ bloco 3: lista do projecto
+    // (varrimento Assets/ com cache ~1.5 s — modelos, imagens e áudio;
+    // imagem mostra PRÉVIA real (descriptor do ImGui), áudio reproduz no
+    // NÚCLEO (AudioPreview, SDL audio nas 3 plataformas))
+    if (ImGui::GetTime() - m_assetListTime > 1.5)
+    {
+        m_assetListTime = ImGui::GetTime();
+        m_assetList.clear();
+        if (m_assets != nullptr)
+            for (const va::AssetInfo& a : m_assets->ProjectAssets())
+                m_assetList.push_back({a.path, a.kind, a.meta, a.cached});
+    }
+    if (m_assetList.empty())
+        ImGui::TextDisabled("(sem assets — importa modelos/imagens/áudio)");
+    for (const auto& a : m_assetList)
+    {
+        ImGui::PushID(a.path.c_str());
+        const char* kindMark = a.kind == va::AssetKind::Model ? "[M]"
+                             : a.kind == va::AssetKind::Texture ? "[I]"
+                             : "[A]";
+        const bool isModel = a.kind == va::AssetKind::Model;
+        ImGui::Bullet();
+        ImGui::TextUnformatted(kindMark);
+        ImGui::SameLine();
+        ImGui::Text("%s", va::AssetPath::FileName(a.path).c_str());
+        if (!a.meta.empty())
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%s)", a.meta.c_str());
+        }
+
+        if (isModel)
+        {
+            // drag source: caminho do asset (instanciar na hierarquia)
+            if (ImGui::BeginDragDropSource())
+            {
+                ImGui::SetDragDropPayload("VYGO_ASSET", a.path.data(),
+                                          a.path.size() + 1);
+                ImGui::TextUnformatted(a.path.c_str());
+                ImGui::EndDragDropSource();
+            }
+            // duplo clique: instanciar
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))
+            {
+                if (std::shared_ptr<va::ImportedModel> mdl =
+                        m_assets->Get(m_assets->Find(a.path)))
+                    InstantiateModelToScene(m_scene, m_editor, mdl, a.path);
+            }
+        }
+        else if (a.kind == va::AssetKind::Texture && m_sceneRenderer != nullptr)
+        {
+            ImGui::SameLine();
+            const bool open = (m_previewKey == a.path);
+            if (ImGui::Button(open ? "Fechar prévia" : "Prévia"))
+                m_previewKey = open ? std::string() : a.path;
+            if (open)
+            {
+                // upload para o pool (cache por nome) + descriptor ImGui
+                const std::string poolName = "preview:" + a.path;
+                int texId = m_sceneRenderer->textures.Find(poolName);
+                if (texId < 0)
+                {
+                    std::string err;
+                    u32 w = 0, h = 0;
+                    std::vector<u8> rgba;
+                    std::ifstream f(m_assets->Resolve(a.path),
+                                    std::ios::binary);
+                    if (f.is_open())
+                    {
+                        std::ostringstream ss;
+                        ss << f.rdbuf();
+                        const std::string bytes = ss.str();
+                        rgba = va::AssetManager::DecodeTexture(
+                            reinterpret_cast<const u8*>(bytes.data()),
+                            bytes.size(), &w, &h, &err);
+                    }
+                    if (!rgba.empty())
+                        texId = m_sceneRenderer->textures.Upload(
+                            poolName, rgba.data(), w, h);
+                    else
+                        ImGui::TextDisabled("prévia falhou: %s", err.c_str());
+                }
+                if (texId >= 0 && m_sceneRenderer->RS() != nullptr)
+                {
+                    const VkDescriptorSet set = m_sceneRenderer->RS()
+                        ->PreviewDescriptor(poolName, texId,
+                                           &m_sceneRenderer->textures);
+                    if (set != VK_NULL_HANDLE)
+                        ImGui::Image(reinterpret_cast<ImTextureID>(set),
+                                     ImVec2(160, 160 * 0.62f), ImVec2(0, 0),
+                                     ImVec2(1, 1));
+                }
+            }
+        }
+        else if (a.kind == va::AssetKind::Audio)
+        {
+            ImGui::SameLine();
+            va::AudioPreview& player = va::AudioPreview::Instance();
+            if (player.Playing() && player.Name() == a.path)
+            {
+                if (ImGui::Button("Parar")) player.Stop();
+            }
+            else if (ImGui::Button("Reproduzir"))
+            {
+                if (!player.Play(m_assets->Resolve(a.path)))
+                    ImGui::TextDisabled("%s", player.LastError().c_str());
+            }
+        }
+        ImGui::PopID();
+    }
+
+    // ---- cache RAM (estado das importações desta sessão)
+    ImGui::Separator();
     const auto& entries = m_assets->Entries();
     if (entries.empty())
     {
-        ImGui::TextDisabled("(nenhum asset importado)");
+        ImGui::TextDisabled("(nenhum asset importado nesta sessão)");
     }
     for (const va::AssetEntry& e : entries)
     {
@@ -1307,24 +1705,6 @@ void EditorUI::DrawAssetBrowser()
             : (e.state == va::AssetState::Failed) ? "x" : "~";
         ImGui::Bullet();
         ImGui::Text("%s %s", stateIcon, va::AssetPath::FileName(e.path).c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%u verts)",
-            e.model ? static_cast<unsigned>(e.model->data.mesh.VertexCount()) : 0u);
-
-        // drag source: caminho do asset
-        if (ImGui::BeginDragDropSource())
-        {
-            ImGui::SetDragDropPayload("VYGO_ASSET", e.path.data(),
-                                      e.path.size() + 1);
-            ImGui::TextUnformatted(e.path.c_str());
-            ImGui::EndDragDropSource();
-        }
-        // duplo clique: instanciar diretamente
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0) &&
-            e.state == va::AssetState::Ready)
-        {
-            InstantiateModelToScene(m_scene, m_editor, e.model, e.path);
-        }
         if (e.state == va::AssetState::Failed && !e.error.empty())
         {
             ImGui::Indent();
@@ -1410,6 +1790,33 @@ void EditorUI::DrawConsole()
                              m_consoleFilter, sizeof(m_consoleFilter));
     ImGui::SameLine();
     ImGui::Checkbox("Auto", &m_consoleAutoScroll);
+    ImGui::SameLine();
+    if (ImGui::Button("Copiar")) // B10: terminal (filtro aplicado)
+    {
+        if (m_diag != nullptr && m_diag->Ring() != nullptr)
+        {
+            const vd::Severity cpMin = (m_consoleMinSeverity == 0)
+                ? vd::Severity::Info
+                : (m_consoleMinSeverity == 1) ? vd::Severity::Warning
+                                              : vd::Severity::Error;
+            const char* cpFil = m_consoleFilter;
+            const bool cpHas = m_consoleFilter[0] != '\0';
+            ImGui::LogToClipboard();
+            for (const vd::Record& r : m_diag->Ring()->Records())
+            {
+                if (r.severity < cpMin) continue;
+                if (cpHas && r.message.find(cpFil) == std::string::npos &&
+                    r.detail.find(cpFil) == std::string::npos) continue;
+                ImGui::LogText("[%8.3f] %s %s: %s%s%s", r.timestamp,
+                               vd::ToString(r.severity),
+                               r.code.ToString().c_str(),
+                               r.message.c_str(),
+                               r.detail.empty() ? "" : " | ",
+                               r.detail.c_str());
+            }
+            ImGui::LogFinish();
+        }
+    }
     ImGui::SameLine();
     if (ImGui::Button("Limpar"))
     {

@@ -65,6 +65,8 @@ public:
     [[nodiscard]] f32 MaxAnisotropy() const { return m_maxAnisotropy; }
     /// Maior dimensão 2D que a GPU aceita (verificado).
     [[nodiscard]] u32 MaxImageDimension() const { return m_maxImageDimension; }
+    /// Número de texturas no pool (validação de índices — bloco 3).
+    [[nodiscard]] usize Count() const { return m_textures.size(); }
 
 private:
     RenderSystem* m_rs = nullptr;

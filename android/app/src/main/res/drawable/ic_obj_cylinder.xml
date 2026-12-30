@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VYGO: obj_cylinder -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2C8.13,2 5,3.34 5,5v14c0,1.66 3.13,3 7,3s7,-1.34 7,-3V5C19,3.34 15.87,2 12,2z M12,4c3.87,0 5,1.34 5,1.5S15.87,7 12,7S7,5.66 7,5.5S8.13,4 12,4z M12,20c-3.87,0 -5,-1.34 -5,-1.5V8.5C8.32,9.4 10.04,10 12,10s3.68,-0.6 5,-1.5v10C17,18.66 15.87,20 12,20z"/>
+</vector>

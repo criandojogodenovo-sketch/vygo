@@ -28,6 +28,8 @@ enum class ComponentKind : u8
     MeshRenderer,
     Light,
     Script,
+    Body, // FASE 4: corpo físico (VBody)
+    Collider, // FASE 4: colisor de física (VCollider)
     Custom = 32
 };
 
@@ -123,6 +125,66 @@ struct VLight : public VComponent
     const char* KindName() const override { return "VLight"; }
 };
 
+/// Corpo físico (FASE 4, bloco 2). O tipo de movimento define como o
+/// corpo participa na simulação (VPhysics/Jolt no Modo Play):
+///   0 = Estático — imóvel; chãos/paredes/colisores.
+///   1 = Rígido   — massa, gravidade, ressalto; é empurrado e cai.
+///   2 = Cinemático — empurra sem ser empurrado; ignora gravidade.
+/// Sem VCollider, o corpo usa a caixa da mesh no Play (bloco 4).
+struct VBody : public VComponent
+{
+    u8  type = 1;           // 0 estático / 1 rígido / 2 cinemático
+    f32 mass = 1.0f;         // rígido: massa em kg (unidades da cena)
+    f32 friction = 0.2f;     // 0 = gelo, 1 = cola (combinação geométrica)
+    f32 restitution = 0.0f;  // ressalto: 0 = morto, 1 = elástico
+    bool gravityOn = true;  // rígido: afectado pela gravidade?
+
+    ComponentKind Kind() const override { return ComponentKind::Body; }
+    const char* KindName() const override { return "VBody"; }
+};
+
+/// Colisor de física (FASE 4, bloco 3): a forma de colisão de um
+/// objecto. Um por objecto (arquitectura um-por-tipo) — o corpo usa
+/// esta forma no Play; sem VCollider o corpo usa a caixa da mesh.
+/// No viewport desenha-se em ROXO (trigger = amarelo; seleccionado =
+/// roxo claro e grosso); no jogo é INVISÍVEL.
+struct VCollider : public VComponent
+{
+    /// 0 caixa / 1 esfera / 2 cápsula / 3 plano / 4 malha (só estática)
+    u8 shape = 0;
+    /// Caixa: meia-largura por eixo. Plano: size.x = meio-lado do
+    /// quadrado (y/z ignorados). Esfera/cápsula: size.x = raio;
+    /// cápsula: size.y = meia-altura da parte cilíndrica.
+    vc::math::Vec3 size{0.5f, 0.5f, 0.5f};
+    /// Posição LOCAL do colisor em relação ao objecto.
+    vc::math::Vec3 offset{};
+    /// Rotação LOCAL do colisor (graus, ordem YXZ do Quat).
+    vc::math::Vec3 offsetEulerDeg{};
+    /// Trigger (sensor): detecta sobreposição, NÃO bloqueia.
+    bool trigger = false;
+    /// Malha (shape=4): nome do asset builtin/importado ("cube" ou
+    /// "Assets/Imported/xx.glb"). SÓ ESTÁTICA (o Jolt não simula malhas
+    /// dinâmicas — o Play força corpo estático).
+    std::string meshName = "cube";
+
+    ComponentKind Kind() const override { return ComponentKind::Collider; }
+    const char* KindName() const override { return "VCollider"; }
+
+    /// Extensões LOCAIS (para picking/AABB — independentes da forma).
+    [[nodiscard]] vc::math::Vec3 LocalExtents() const
+    {
+        using vc::math::Vec3;
+        switch (shape)
+        {
+        case 1: return Vec3{size.x, size.x, size.x};            // esfera
+        case 2: return Vec3{size.x, size.y + size.x, size.x};  // cápsula
+        case 3: return Vec3{size.x, 0.05f, size.x};            // plano
+        case 4: return Vec3{0.5f, 0.5f, 0.5f};                  // malha (provider)
+        default: return size;                                   // caixa
+        }
+    }
+};
+
 // ------------------------------------------------------------------- VObject
 
 /// Entidade de cena. Agrega componentes; possui identidade estável.
@@ -184,11 +246,21 @@ public:
 
     [[nodiscard]] usize ComponentCount() const { return m_components.size(); }
 
+    /// B2: componentes do objeto (leitura — Inspector/activo).
+    [[nodiscard]] const std::vector<std::unique_ptr<VComponent>>&
+    Components() const { return m_components; }
+
     /// Transform garantido (criado on-demand).
+    /// ETAPA 4 (bug de raiz): ligar o cache ao CRIAR — qualquer
+    /// GetTransform() tardio (após AddComponent noutro sítio que não o
+    /// SceneManager) deixava m_transformCache nulo => WorldMatrix()
+    /// identidade => objectos câmara/luz "presos" à origem.
     [[nodiscard]] VTransform* GetTransform()
     {
         if (auto* t = FindComponent<VTransform>()) return t;
-        return AddComponent<VTransform>();
+        VTransform* t = AddComponent<VTransform>();
+        m_transformCache = t; // cache válido desde a criação
+        return t;
     }
 
     // hierarquia (gerida pelo SceneManager; não mexer diretamente)

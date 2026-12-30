@@ -18,9 +18,15 @@ namespace AssetPath
 {
 
 /// Normaliza separadores ('\'=>'/'), remove './' e duplicações.
+/// P2: caminhos ABSOLUTOS são preservados (POSIX '/x', Windows 'C:/x'
+/// e UNC '//srv/x') — a '/' inicial deixou de ser removida.
 [[nodiscard]] std::string Normalize(std::string_view path);
 
-/// Junção com separador correto; normaliza o resultado.
+/// True se o caminho é absolto (POSIX '/', Windows 'X:/' ou UNC '//').
+[[nodiscard]] bool IsAbsolute(std::string_view path);
+
+/// Junção com separador correto; normaliza o resultado. P2: se b for
+/// absoluto, devolve b normalizado (sem prefixar a raiz).
 [[nodiscard]] std::string Join(std::string_view a, std::string_view b);
 
 /// Diretório pai ("a/b/c.v3d" => "a/b"; sem barra => ".").

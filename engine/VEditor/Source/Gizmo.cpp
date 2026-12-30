@@ -157,20 +157,184 @@ f32 Gizmo::SizeScaleForDistance(f32 cameraDistance, f32 referenceDistance)
     return std::clamp(cameraDistance / referenceDistance, 0.30f, 4.0f);
 }
 
+// --------------------------------------------------- FASE5: mundo -> ecrã
+
+Vec2 ProjectWorldToScreen(const Vec3& world, const Mat4& viewProj,
+                          f32 viewW, f32 viewH)
+{
+    // inversa de ScreenPointToRay: clip -> NDC -> px (Y-baixo, Vulkan;
+    // py==0 é o TOPO — o mesmo espaço do input do rato/toque)
+    const Vec4 clip = viewProj * Vec4(world, 1.0f);
+    if (std::abs(clip.w) < 1e-6f) return {-1e9f, -1e9f};
+    const f32 ndcX = clip.x / clip.w;
+    const f32 ndcY = clip.y / clip.w;
+    return {(ndcX + 1.0f) * 0.5f * viewW,
+            (ndcY + 1.0f) * 0.5f * viewH};
+}
+
 // ------------------------------------------------------------------ picking
 
 GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
-                      bool touchMode, GizmoSpace space) const
+                      bool touchMode, GizmoSpace space,
+                      const ScreenPick* touch) const
 {
     GizmoPick pick;
     if (tool == Tool::Select) return pick;
 
     const Vec3 origin = WorldOrigin(objectWorld);
-    const f32 touch = touchMode ? m_style.touchScale : 1.0f;
+    const f32 touchMul = touchMode ? m_style.touchScale : 1.0f;
     // distância aproximada câmara->objeto (raio nasce no near plane)
     const f32 camDist = (ray.origin - origin).Length();
     const f32 ss = SizeScaleForDistance(camDist, m_style.referenceDistance);
 
+    // ============================================ FASE5: toque em ECRÃ (dp)
+    // Com contexto de ecrã: cada alça é avaliada pela distância NO
+    // ECRÃ entre o dedo e a alça projectada — tolerância dp constante a
+    // QUALQUER distância (o mundo já não entra na decisão) — e ganha a
+    // alça MAIS PRÓXIMA do dedo.
+    if (touch != nullptr)
+    {
+        const f32 tol = std::max(touch->tolPx, 1.0f);
+        auto distPxTo = [&](const Vec3& world) -> f32
+        {
+            const Vec2 s = ProjectWorldToScreen(world, touch->viewProj,
+                                                 touch->viewW, touch->viewH);
+            const f32 dx = s.x - touch->px;
+            const f32 dy = s.y - touch->py;
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        // px por unidade de mundo num ponto+direção (converte raios
+        // locais de mundo para px no ecrã — tolerância constante)
+        auto pxPerUnit = [&](const Vec3& at, const Vec3& dirUnit) -> f32
+        {
+            const Vec2 a = ProjectWorldToScreen(at, touch->viewProj,
+                                                 touch->viewW, touch->viewH);
+            const Vec2 b = ProjectWorldToScreen(at + dirUnit, touch->viewProj,
+                                                 touch->viewW, touch->viewH);
+            const f32 dx = b.x - a.x, dy = b.y - a.y;
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        // candidato: código da alça + distância px do dedo
+        struct Cand { int axis; f32 distPx; };
+        Cand cands[10];
+        int nCands = 0;
+        const f32 tolEff = tol; // dp->px (o caller já converteu)
+
+        const f32 axisLen = m_style.axisLength * ss *
+                            (tool == Tool::Scale ? 0.8f : 1.0f);
+
+        if (tool == Tool::Move || tool == Tool::Scale)
+        {
+            // ---- escala uniforme (centro): círculo no plano da vista
+            if (tool == Tool::Scale)
+            {
+                Vec3 viewN = (ray.origin - origin);
+                const f32 vLen = viewN.Length();
+                viewN = vLen > 1e-6f ? viewN * (1.0f / vLen) : Vec3::Up();
+                // eixo "direita do ecrã" no plano da vista p/ medir o raio
+                Vec3 right = Vec3::Cross(viewN, Vec3::Up());
+                if (right.LengthSq() < 1e-6f)
+                    right = Vec3::Cross(viewN, Vec3::Right());
+                right = right.Normalized();
+                const f32 r = m_style.uniformRadius * ss * touchMul;
+                const f32 rPx = r * pxPerUnit(origin, right);
+                const f32 dPx = distPxTo(origin);
+                if (dPx <= rPx + tolEff)
+                    cands[nCands++] = {6, std::max(dPx - rPx, 0.0f)};
+            }
+
+            // ---- eixos: distância px do dedo ao PONTO DO SEGMENTO
+            // mais próximo do raio (onde o dedo "mira" na alça)
+            const f32 startFrac = 0.16f;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                const Vec3 dir = AxisDir(axis, objectWorld, space);
+                const Vec3 end = origin + dir * axisLen;
+                const Vec3 segStart = origin + dir * (axisLen * startFrac);
+                f32 along = 0.0f;
+                (void)RayAxisDistance(ray, segStart, dir, end, &along);
+                const Vec3 pSeg = segStart + dir * ((end - segStart).Length()
+                                                    * along);
+                const f32 dPx = distPxTo(pSeg);
+                if (dPx <= tolEff)
+                    cands[nCands++] = {axis, dPx};
+            }
+
+            // ---- planos de movimento (só Move): quadrado entre eixos
+            // (dentro => distância 0; fora => px até à borda)
+            if (tool == Tool::Move)
+            {
+                for (int code = 3; code <= 5; ++code)
+                {
+                    int a1, a2;
+                    PlaneAxes(code, a1, a2);
+                    const Vec3 d1 = AxisDir(a1, objectWorld, space);
+                    const Vec3 d2 = AxisDir(a2, objectWorld, space);
+                    const Vec3 n = Vec3::Cross(d1, d2);
+                    const f32 nLen = n.Length();
+                    if (nLen < 1e-6f) continue;
+                    Vec3 hit;
+                    if (!RayPlaneHit(ray, origin, n * (1.0f / nLen), hit))
+                        continue;
+                    const f32 u = Vec3::Dot(hit - origin, d1);
+                    const f32 v = Vec3::Dot(hit - origin, d2);
+                    const f32 lo = m_style.planeHandleMin * axisLen;
+                    const f32 hi = m_style.planeHandleMax * axisLen;
+                    f32 distPx = 0.0f;
+                    if (u < lo || u > hi || v < lo || v > hi)
+                    {
+                        // fora do quadrado: distância mundo à borda
+                        // convertida em px localmente no hit
+                        const f32 du = std::max(std::max(lo - u, u - hi), 0.0f);
+                        const f32 dv = std::max(std::max(lo - v, v - hi), 0.0f);
+                        const f32 distW = std::sqrt(du * du + dv * dv);
+                        distPx = distW * pxPerUnit(hit, d1);
+                    }
+                    if (distPx <= tolEff)
+                        cands[nCands++] = {code, distPx};
+                }
+            }
+        }
+        else if (tool == Tool::Rotate)
+        {
+            // anéis: distância px do dedo ao ponto do ANEL mais próximo
+            // do hit do raio no plano do anel
+            const f32 rr = m_style.rotateRadius * ss;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                const Vec3 normal = AxisDir(axis, objectWorld, space);
+                const f32 denom = Vec3::Dot(ray.dir, normal);
+                if (std::abs(denom) < 1e-6f) continue;
+                const f32 t = Vec3::Dot(origin - ray.origin, normal) / denom;
+                if (t < 0.0f) continue;
+                const Vec3 hit = ray.origin + ray.dir * t;
+                Vec3 radial = hit - origin;
+                const f32 rl = radial.Length();
+                radial = rl > 1e-6f ? radial * (1.0f / rl)
+                                    : AxisDir((axis + 1) % 3, objectWorld,
+                                              space);
+                const Vec3 ringPt = origin + radial * rr;
+                const f32 dPx = distPxTo(ringPt);
+                if (dPx <= tolEff)
+                    cands[nCands++] = {axis, dPx};
+            }
+        }
+
+        // alça MAIS PRÓXIMA do dedo (empate: a primeira listada — a
+        // ordem acima favorece uniforme < eixos < planos, como no rato)
+        if (nCands > 0)
+        {
+            int best = 0;
+            for (int i = 1; i < nCands; ++i)
+                if (cands[i].distPx < cands[best].distPx) best = i;
+            pick.hovered = true;
+            pick.axis = cands[best].axis;
+            pick.distance = cands[best].distPx;
+        }
+        return pick;
+    }
+
+    // ===================================== rato (unidades do mundo, M6/A3)
     if (tool == Tool::Move || tool == Tool::Scale)
     {
         const f32 axisLen = m_style.axisLength * ss *
@@ -186,7 +350,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
             Vec3 hit;
             if (RayPlaneHit(ray, origin, viewN, hit))
             {
-                const f32 r = m_style.uniformRadius * ss * touch;
+                const f32 r = m_style.uniformRadius * ss * touchMul;
                 if ((hit - origin).Length() < r)
                 {
                     pick.hovered = true;
@@ -199,6 +363,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
         // ---- eixos (segmento ignora a zona central: 0.16..1 do eixo)
         const f32 startFrac = 0.16f;
         f32 bestDist = 1e9f;
+        const f32 axisRadius = m_style.pickRadius * ss * touchMul;
         for (int axis = 0; axis < 3; ++axis)
         {
             const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -206,8 +371,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
             const Vec3 segStart = origin + dir * (axisLen * startFrac);
             f32 along = 0.0f;
             const f32 d = RayAxisDistance(ray, segStart, dir, end, &along);
-            const f32 radius = m_style.pickRadius * ss * touch;
-            if (d < radius && d < bestDist)
+            if (d < axisRadius && d < bestDist)
             {
                 bestDist = d;
                 pick.hovered = true;
@@ -248,7 +412,7 @@ GizmoPick Gizmo::Pick(Tool tool, const Ray& ray, const Mat4& objectWorld,
     else if (tool == Tool::Rotate)
     {
         // círculos nos 3 planos: interseção raio-plano, distância ao anel
-        const f32 arc = m_style.rotatePickArc * ss * touch;
+        const f32 arc = m_style.rotatePickArc * ss * touchMul;
         const f32 rr = m_style.rotateRadius * ss;
         f32 best = 1e9f;
         for (int axis = 0; axis < 3; ++axis)
@@ -559,7 +723,9 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
 
         if (tool == Tool::Move)
         {
-            // 2) setas (chevrons) nas pontas
+            // 2) setas (chevrons DUPLAS) nas pontas — P2: pontas mais
+            //    visíveis (o alvo do dedo; uma única linha em ângulo
+            //    rasante era difícil de ver/tocar)
             for (int axis = 0; axis < 3; ++axis)
             {
                 const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -574,6 +740,11 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const Vec3 c = axisColor(axis, kAxisColors[axis]);
                 lines.push_back({end - dir * back + perp * head, end, c});
                 lines.push_back({end - dir * back - perp * head, end, c});
+                // P2: 2.º chevron (dobrado) — ponta inequívoca
+                const f32 head2 = 0.26f * ss;
+                const f32 back2 = 0.36f * ss;
+                lines.push_back({end - dir * back2 + perp * head2, end, c});
+                lines.push_back({end - dir * back2 - perp * head2, end, c});
             }
             // 3) quadros dos planos de movimento (entre eixos)
             for (int code = 3; code <= 5; ++code)
@@ -602,7 +773,9 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
         }
         else // Scale
         {
-            // caixas nas pontas (3 linhas cruzadas por eixo)
+            // caixas nas pontas (3 linhas cruzadas por eixo) + P2: CHEVRON
+            // de seta na ponta (o 'cubo' de 3 cruzes era pequeno/rasante —
+            // a ponta do eixo de escala agora tem forma de seta inequívoca)
             for (int axis = 0; axis < 3; ++axis)
             {
                 const Vec3 dir = AxisDir(axis, objectWorld, space);
@@ -616,6 +789,18 @@ std::vector<Gizmo::Line> Gizmo::BuildLines(Tool tool, const Mat4& objectWorld,
                 const Vec3 perp2 = Vec3::Cross(dir, perp1).Normalized()
                                         * (m_style.scaleBoxSize * ss);
                 lines.push_back({end - perp2, end + perp2, c});
+                // P2: seta (chevron) na direção do eixo, no plano da vista
+                const Vec3 toCamS = (camPos - origin).Normalized();
+                Vec3 perpV = Vec3::Cross(dir, toCamS);
+                const f32 pvLen = perpV.Length();
+                if (pvLen > 1e-4f)
+                {
+                    perpV = perpV * (1.0f / pvLen);
+                    const f32 head = 0.14f * ss;
+                    const f32 back = 0.20f * ss;
+                    lines.push_back({end - dir * back + perpV * head, end, c});
+                    lines.push_back({end - dir * back - perpV * head, end, c});
+                }
             }
             // quadrado central: escala uniforme
             {

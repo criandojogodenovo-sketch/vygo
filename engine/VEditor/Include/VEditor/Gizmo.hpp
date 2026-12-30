@@ -55,21 +55,52 @@ struct GizmoPick
     f32   distance = 0.0f;   // distância ao ponto de interseção (ordenação)
 };
 
+/// FASE5 (gizmos): contexto de ecrã do TOQUE. O picking em toque deixa
+/// de medir em unidades do MUNDO (raios fixos que variavam com o zoom)
+/// e passa a medir a distância NO ECRÃ entre o dedo e a alça projectada
+/// — tolerância dp constante a qualquer distância da câmara.
+/// viewProj tem de ser a MESMA matriz usada para DESENHAR o frame
+/// (Runtime::ComputeViewProj); px/py e viewW/viewH vivem no MESMO
+/// espaço do input (pontos lógicos da janela; o aspecto é igual ao
+/// físico, logo a normalização coincide com o render).
+struct ScreenPick
+{
+    vc::math::Mat4 viewProj;          // projecção do DESENHO (não da área livre)
+    f32 viewW = 1.0f, viewH = 1.0f;  // janela, no espaço do toque
+    f32 px = 0.0f, py = 0.0f;        // pixel do toque (mesmo espaço)
+    f32 tolPx = 24.0f;               // tolerância dp->px (dedo)
+};
+
+/// FASE5 (gizmos): ponto de mundo -> ecrã (px no espaço do input).
+/// Inversa de ScreenPointToRay: py==0 é o TOPO (Y-baixo, Vulkan).
+/// Função PURA (testável): usa a MESMA convenção do ScreenPointToRay.
+[[nodiscard]] vc::math::Vec2 ProjectWorldToScreen(
+    const vc::math::Vec3& world, const vc::math::Mat4& viewProj,
+    f32 viewW, f32 viewH);
+
 /// Configuração de sensibilidade (ajustável por input rato/toque).
 struct GizmoStyle
 {
     f32 axisLength     = 1.2f;   // comprimento dos eixos à distância de referência
-    f32 pickRadius     = 0.14f;  // raio de picking do eixo (mundo; ~11px a 6u)
+    f32 pickRadius     = 0.18f;  // A3: raio de picking do eixo (rato, mundo)
     f32 rotateRadius   = 1.1f;   // raio dos círculos de rotação
-    f32 rotatePickArc  = 0.14f;  // espessura de picking do círculo
+    f32 rotatePickArc  = 0.18f;  // A3: espessura de picking do círculo (rato, mundo)
     f32 scaleBoxSize   = 0.12f;  // caixa na ponta do eixo de escala
-    f32 touchScale     = 1.8f;   // multiplicador de alvos em toque (dedo)
+    f32 touchScale     = 2.6f;   // A3: multiplicador de alvos em toque
+    // FASE5 (gizmos): tolerância de TOQUE em dp NO ECRÃ — substitui os
+    // antigos touchMinPickRadius (1.39u) / touchMinPickArc (1.0u), que
+    // eram unidades do MUNDO e variavam com o zoom (a 2u da câmara o
+    // raio comia meio ecrã e roubava cliques; a 30u ficava miúdo).
+    // 24dp = alvo de dedo (~48dp de diâmetro, regra Material); o caller
+    // converte para px lógicos com a densidade do dispositivo.
+    f32 touchPickDp    = 24.0f;
     // ---- MARCO 6 -----------------------------------------------------
     f32 referenceDistance = 6.0f; // distância onde os valores acima são 1:1
     f32 planeHandleMin    = 0.30f; // início do manipulador de plano (fração do eixo)
     f32 planeHandleMax    = 0.78f; // fim do manipulador de plano
     f32 uniformRadius     = 0.24f; // raio de picking da escala uniforme (centro)
 };
+
 
 /// Estado de interação do gizmo (um por editor).
 class Gizmo
@@ -84,10 +115,16 @@ public:
     /// O tamanho dos alvos escala com a distância da câmara ao objeto
     /// (aprox. pela origem do raio, no near plane) para manter o tamanho
     /// aparente no ecrã constante (M6).
+    /// FASE5 (gizmos): com touch != nullptr (contexto de ecrã do toque)
+    /// o picking mede a distância dp NO ECRÃ entre o dedo e cada alça
+    /// projectada — tolerância constante a qualquer distância — e
+    /// escolhe a ALÇA MAIS PRÓXIMA do dedo. Sem contexto: picking do
+    /// rato, em unidades do mundo (como sempre).
     [[nodiscard]] GizmoPick Pick(Tool tool, const Ray& ray,
                                  const vc::math::Mat4& objectWorld,
                                  bool touchMode,
-                                 GizmoSpace space = GizmoSpace::Global) const;
+                                 GizmoSpace space = GizmoSpace::Global,
+                                 const ScreenPick* touch = nullptr) const;
 
     /// Inicia um arrasto (após Pick com hovered). Guarda estado inicial.
     /// axis: 0..2 eixo; 3..5 plano (Move); 6 uniforme (Scale).

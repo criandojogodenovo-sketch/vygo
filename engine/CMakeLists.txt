@@ -11,6 +11,8 @@ set(VYGO_ENGINE_SOURCES
     VCore/Source/EventBus.cpp
     # VDiagnostics
     VDiagnostics/Source/Diagnostics.cpp
+    VDiagnostics/Source/CrashCapture.cpp
+    VDiagnostics/Source/StdioCapture.cpp
     # VPlatform
     VPlatform/Source/Platform.cpp
     VPlatform/Source/PlatformSDL3.cpp
@@ -37,13 +39,19 @@ set(VYGO_ENGINE_SOURCES
     VAssets/Source/AssetManager.cpp
     VAssets/Source/V3dFormat.cpp
     VAssets/Source/AsyncLoader.cpp
+    VAssets/Source/AudioPreview.cpp
     # VRenderer M4: pool de texturas
     VRenderer/Source/TexturePool.cpp
     # VEditor (Marco 3) — core independente de UI
     VEditor/Source/Gizmo.cpp
     VEditor/Source/Editor.cpp
+    VEditor/Source/EditorCommands.cpp
     VEditor/Source/SceneSerializer.cpp
     VEditor/Source/ProjectManager.cpp
+    VEditor/Source/ColliderDrawing.cpp
+    VEditor/Source/PlayMode.cpp
+    # VPhysics (FASE 4) — wrapper do Jolt, escondido num pimpl
+    VPhysics/Source/PhysicsWorld.cpp
 )
 
 if(VYGO_BUILD_EDITOR)
@@ -68,9 +76,10 @@ target_include_directories(vygo_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/VRuntime/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VEditor/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VAssets/Include
+    ${CMAKE_CURRENT_SOURCE_DIR}/VPhysics/Include
 )
 
-target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json cgltf stb)
+target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json cgltf stb Jolt)
 
 if(VYGO_BUILD_EDITOR)
     target_link_libraries(vygo_engine PUBLIC imgui)

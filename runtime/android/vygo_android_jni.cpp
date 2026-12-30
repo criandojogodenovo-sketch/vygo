@@ -484,3 +484,14 @@ Java_com_vygo_engine_MainActivity_nativeGetFilesRoot(
     const std::string root = vygo::vp::AndroidFilesDir() + "/MeuProjeto";
     return env->NewStringUTF(root.c_str());
 }
+
+/// Bloco 8 (captura de crash): pasta PRIVADA da app usada pelo núcleo
+/// (CrashCapture) para os relatórios — <AndroidFilesDir()>/Crashes.
+/// O Java usa-a para listar/mostrar/copiar/partilhar/apagar e para
+/// escrever os crashes de excepções Java no MESMO sítio.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vygo_engine_MainActivity_nativeGetAppFilesRoot(
+    JNIEnv* env, jobject /*thiz*/)
+{
+    return env->NewStringUTF(vygo::vp::AndroidFilesDir().c_str());
+}

@@ -38,6 +38,11 @@ struct RenderItem
     vc::math::Vec3 color;      // tint (aplicado à cor do vértice no futuro)
     u32            meshId;     // id do mesh registado
     bool           isLine;     // usa pipeline de linhas (grelha/eixos/gizmos)
+    // P2 (gizmos tapados): desenha DEPOIS de tudo num pipeline de linhas
+    // SEM teste de profundidade — os gizmos do editor ficam SEMPRE
+    // visíveis por cima da geometria. A grelha/eixos mantêm o depth
+    // test (isLine && !isOverlay).
+    bool           isOverlay = false;
     // ---- PBR (M4): se materialId >= 0, usa pipeline PBR + material
     i32            materialId = -1; // -1 = pipeline clássico
     u32            submeshBaseIndex = 0; // primeiro índice (offset no draw)
@@ -130,6 +135,12 @@ public:
     [[nodiscard]] int UploadMeshPNUT(const MeshPNUT& mesh,
                                       const std::string& name);
 
+    /// ETAPA 3: upload de mesh PBR SEM tangentes (VertexPNU —
+    /// primitivas builtin do menu "+"). As tangentes são derivadas dos
+    /// UVs (dTangent); o pipeline PBR recebe VertexPNUT completo.
+    [[nodiscard]] int UploadMeshPNU(const MeshPNU& mesh,
+                                    const std::string& name);
+
     /// Material PBR: fatores + texturas por índice num TexturePool externo.
     /// O RenderSystem não é dono das texturas — recebe as views no bind
     /// (GetMaterialDescriptor). O pool é passado em CreateMaterial.
@@ -170,6 +181,15 @@ public:
     /// Acesso a material (Inspector).
     [[nodiscard]] const GpuMaterial& GetMaterial(int id) const;
 
+    // --------------------------------------------- bloco 3: pré-visualização
+    /// Descriptor set de PREVIEW de imagem para o ImGui (ImTextureID) —
+    /// reutiliza o layout do PBR (binding 1 = sampler2D) com a view do
+    /// textureId no pool. Cacheado por nome (não cria sets em excesso);
+    /// VK_NULL_HANDLE sem PBR/dispositivo. Libertado no ShutdownPbr.
+    [[nodiscard]] VkDescriptorSet PreviewDescriptor(const std::string& key,
+                                                    i32 textureId,
+                                                    const TexturePool* pool);
+
     /// Invalida material (liberta UBO; set devolvido ao pool).
     void DestroyMaterial(int id);
 
@@ -180,12 +200,17 @@ public:
         vc::math::Vec4 posDirType;   // xyz pos/dir; w tipo (0 dir,1 point,2 spot)
         vc::math::Vec4 colorRange;   // rgb cor*intensidade; a alcance
         vc::math::Vec4 dirCutoff;    // xyz direção spot; w cos(cutoff ext.)
+        vc::math::Vec4 coneInner;    // bloco 7: w cos(cutoff INTERNO do spot)
     };
+    static_assert(sizeof(ShaderLight) == 64, "UBO de luz: 4x vec4 = 64B");
 
     /// Coleta luzes da cena e escreve o UBO global (set=1 do pipeline PBR).
     /// Máximo 8 luzes (kMaxShaderLights); extra são ignoradas com aviso.
+    /// A4: cameraPos = posição mundial da câmara (V do PBR — o
+    /// specular depende dela; a UNORM swapchain recebe gama no shader).
     void SetLights(const ShaderLight* lights, u32 count,
-                   const vc::math::Vec3& ambient);
+                   const vc::math::Vec3& ambient,
+                   const vc::math::Vec3& cameraPos = vc::math::Vec3(0, 0, 0));
 
     inline static constexpr u32 kMaxShaderLights = 8;
 
@@ -206,6 +231,14 @@ public:
         m_pendingHeight = height;
         m_resizePending = true;
     }
+
+    /// FIX 9 (ecrã escuro): a superfície Vulkan do Android é destruída
+    /// quando a app vai para background (ANativeWindow recriado ao
+    /// voltar). Recria a VkSurfaceKHR pela PLATAFORMA (SDL cria a nova
+    /// a partir da janela actual) e depois a swapchain. Devolve false
+    /// se não conseguiu (mantém o render suspenso; tenta no próximo
+    /// restore). Idempotente no desktop (superfície válida recriada).
+    bool RecreateSurface(u32 width, u32 height);
 
     void Shutdown();
 
@@ -308,6 +341,8 @@ private:
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
     VkPipeline       m_solidPipeline = VK_NULL_HANDLE;
     VkPipeline       m_linePipeline = VK_NULL_HANDLE;
+    // P2: pipeline de linhas SEM depth test (gizmos por cima de tudo)
+    VkPipeline       m_lineOverlayPipeline = VK_NULL_HANDLE;
 
     Swapchain      m_swapchain;
     bool           m_swapchainValid = false;
@@ -442,6 +477,9 @@ private:
     VkDeviceMemory m_lightsUboMemory = VK_NULL_HANDLE;
     VkDescriptorSet m_lightsSet = VK_NULL_HANDLE;
     bool m_lightsDirty = false;
+
+    // bloco 3: descriptors de pré-visualização (cache por nome)
+    std::vector<std::pair<std::string, VkDescriptorSet>> m_previewSets;
 
     friend class TexturePool;
 };
