@@ -418,13 +418,15 @@ void PlayMode::ReportTriggersToTerminal()
         const std::string on = (o != nullptr) ? o->Name() : "?";
         ++m_stats.triggerEvents;
         if (m_diag != nullptr)
+        {
+            const u16 trigCode = e.entered ? 210 : 211; // u16: sem narrowing
             m_diag->Report(vd::Severity::Info,
-                           VYGO_DIAG_CODE(Physics,
-                                          e.entered ? 210 : 211),
+                           VYGO_DIAG_CODE(Physics, trigCode),
                            std::string("TRIGGER: '") + sn + "' " +
                                (e.entered ? "disparou com '" : "saiu de '")
                                + on + "'",
                            {}, "bloco 4");
+        }
     }
 }
 

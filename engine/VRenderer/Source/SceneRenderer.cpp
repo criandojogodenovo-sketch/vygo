@@ -98,6 +98,9 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
     // ---- luzes UBO (partilhado edição/jogo)
     CollectLights(scene, camera.EyePosition());
 
+    // ---- sólidos da cena (VMeshRenderer: builtins + assets PBR)
+    CollectSolids(scene, outItems);
+
     // ---- ETAPA 3: helpers de câmara/luz na viewport (tocáveis).
     // Ícones vectoriais em linhas (sem depth) na posição do objecto:
     // câmara = trapezóide + eixo; luz direccional = sol (círculo +
