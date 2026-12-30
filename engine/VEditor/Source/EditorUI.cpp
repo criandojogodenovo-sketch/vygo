@@ -756,6 +756,11 @@ void EditorUI::DrawToolbar()
     SameLineWrap(ButtonWidth("Terminal [x]"));
     if (ImGui::Button(m_ui.showConsole ? "Terminal [x]" : "Terminal [ ]"))
         m_ui.showConsole = !m_ui.showConsole;
+    // FASE 4 (bloco 3): mostrar/esconder os wireframes dos colisores
+    SameLineWrap(ButtonWidth("Colisores [x]"));
+    if (ImGui::Button(m_editor->CollidersVisible() ? "Colisores [x]"
+                                                   : "Colisores [ ]"))
+        m_editor->SetCollidersVisible(!m_editor->CollidersVisible());
     // M9/A5: Foco e vista inicial por TOQUE (sem teclado F/Home; A5).
     // Também em desktop (atalhos F/Home mantêm-se).
     SameLineWrap(ButtonWidth("Foco"));
@@ -1133,6 +1138,68 @@ void EditorUI::DrawComponentList(VObject* obj)
         }
     }
 
+    // FASE 4 (bloco 3): colisor — forma, tamanho, offset/rotação LOCAL
+    // e trigger. Roxo no viewport (amarelo em trigger; seleccionado
+    // roxo claro e grosso). A escala do objecto mexe o colisor: caixa/
+    // plano/malha por eixo; esfera/cápsula uniforme (maior eixo).
+    if (auto* col = obj->FindComponent<vygo::vo::VCollider>())
+    {
+        if (ImGui::TreeNode("VCollider (colisor)"))
+        {
+            const char* shapes[5] = {"Caixa", "Esfera", "Capsula",
+                                     "Plano", "Malha (so estatica)"};
+            int sh = std::min<int>(col->shape, 4);
+            if (ImGui::Combo("Forma", &sh, shapes, 5))
+                col->shape = static_cast<vygo::u8>(sh);
+            switch (col->shape)
+            {
+            case 1: // esfera
+                ImGui::DragFloat("Raio", &col->size.x, 0.02f, 0.01f,
+                                 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 2: // cápsula
+                ImGui::DragFloat("Raio", &col->size.x, 0.02f, 0.01f,
+                                 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                ImGui::DragFloat("Meia-altura cilindro", &col->size.y,
+                                 0.02f, 0.0f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 3: // plano
+                ImGui::DragFloat("Meio-lado", &col->size.x, 0.05f, 0.1f,
+                                 10000.0f, "%.1f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            case 4: // malha
+            {
+                char buf[160];
+                std::snprintf(buf, sizeof(buf), "%s",
+                              col->meshName.c_str());
+                if (ImGui::InputText("Malha", buf, sizeof(buf)))
+                    col->meshName = buf;
+                ImGui::TextDisabled("(estatica apenas no Play)");
+                break;
+            }
+            default: // caixa
+                ImGui::DragFloat3("Meia-largura (x,y,z)", &col->size.x,
+                                  0.02f, 0.01f, 1000.0f, "%.2f");
+                if (ImGui::IsItemActive()) g_numericFieldActive = true;
+                break;
+            }
+            ImGui::DragFloat3("Offset local", &col->offset.x, 0.02f,
+                              -1000.0f, 1000.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::DragFloat3("Rotacao local (graus)", &col->offsetEulerDeg.x,
+                              1.0f, -360.0f, 360.0f, "%.0f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::Checkbox("Trigger (nao bloqueia)", &col->trigger);
+            if (ImGui::Button("Remover VCollider"))
+                obj->RemoveComponent<vygo::vo::VCollider>();
+            ImGui::TreePop();
+        }
+    }
+
     // FASE 4 (bloco 2): corpo físico — tipo de movimento, massa, atrito,
     // ressalto e gravidade por corpo (os campos fazem efeito no Play)
     if (auto* body = obj->FindComponent<vygo::vo::VBody>())
@@ -1261,6 +1328,7 @@ void EditorUI::DrawAddComponentPopup()
     auto* mesh = sel->FindComponent<vygo::vo::VMeshRenderer>();
     auto* cam  = sel->FindComponent<vygo::vo::VCamera>();
     auto* body = sel->FindComponent<vygo::vo::VBody>();
+    auto* col  = sel->FindComponent<vygo::vo::VCollider>();
     std::vector<CatalogEntry> catalog = {
         {"VMeshRenderer", "Renderizacao", "Desenha uma mesh no viewport",
          mesh == nullptr},
@@ -1268,6 +1336,8 @@ void EditorUI::DrawAddComponentPopup()
          cam == nullptr},
         {"VBody", "Fisica", "Corpo fisico: estatico, rigido ou cinematico",
          body == nullptr},
+        {"VCollider", "Fisica", "Colisor: caixa/esfera/capsula/plano/malha",
+         col == nullptr},
     };
 
     const std::string filter(m_ui.addComponentFilter);
@@ -1314,12 +1384,18 @@ void EditorUI::DrawAddComponentPopup()
                 // (o Android usa a MESMA via Editor::AddComponent)
                 m_editor->AddComponent(sel->Id(), "body");
             }
+            else if (std::strcmp(e.name, "VCollider") == 0)
+            {
+                // FASE 4 (bloco 3): colisor caixa (a forma muda-se no
+                // inspector) — mesma via partilhada do Android
+                m_editor->AddComponent(sel->Id(), "collider_box");
+            }
         }
         ImGui::PopID();
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("Categorias futuras: Fisica, Audio, Iluminacao, Animacao, Gameplay");
+    ImGui::TextDisabled("Categorias futuras: Audio, Iluminacao, Animacao, Gameplay");
     ImGui::End();
 }
 

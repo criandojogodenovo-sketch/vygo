@@ -131,6 +131,14 @@ enum UiCmd
     // FASE 4 (bloco 2): corpo físico no inspector Android
     CMD_SET_BODY = 34,       // a=id; f[0]=massa f[1]=atrito f[2]=ressalto f[3]=gravOn
     CMD_SET_BODY_TYPE = 35,  // a=id; f[0]=0 estático/1 rígido/2 cinemático
+    // FASE 4 (bloco 3): colisor (inspector Android)
+    CMD_SET_COLLIDER_SHAPE = 36,   // a=id; f[0]=0..4 (forma)
+    CMD_SET_COLLIDER_SIZE = 37,    // a=id; f[0..2]=size
+    CMD_SET_COLLIDER_OFFSET = 38,  // a=id; f[0..2]=offset
+    CMD_SET_COLLIDER_ROT = 39,     // a=id; f[0..2]=rotação (graus)
+    CMD_SET_COLLIDER_TRIGGER = 40,// a=id; f[0]=0/1
+    CMD_SET_COLLIDER_MESH = 41,    // a=id; text=nome da malha
+    CMD_SET_COLLIDERS_VISIBLE = 42,// a=0/1 (mostrar/esconder wireframes)
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -157,6 +165,7 @@ struct Snapshot
     int        tool = 0;
     int        nav = 0;      // B5: 0 orbitar 1 pan 2 zoom
     int        space = 0;    // 0 global 1 local
+    bool       collidersOn = true; // FASE 4 (bloco 3): wireframes visíveis
     bool       snapOn = false;
     f32        snapPos = 0, snapRot = 0, snapScale = 0;
 };
@@ -551,6 +560,73 @@ void ProcessCommand(const UiCommand& c)
         break;
     }
 
+    case CMD_SET_COLLIDER_SHAPE: // FASE 4 (bloco 3)
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+            {
+                const int s = static_cast<int>(c.f[0]);
+                if (s >= 0 && s <= 4) cl->shape = static_cast<u8>(s);
+            }
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDER_SIZE:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+                cl->size = {c.f[0], c.f[1], c.f[2]};
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDER_OFFSET:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+                cl->offset = {c.f[0], c.f[1], c.f[2]};
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDER_ROT:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+                cl->offsetEulerDeg = {c.f[0], c.f[1], c.f[2]};
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDER_TRIGGER:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+                cl->trigger = c.f[0] > 0.5f;
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDER_MESH:
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* cl = o->FindComponent<vo::VCollider>())
+                cl->meshName = c.text;
+        }
+        break;
+    }
+
+    case CMD_SET_COLLIDERS_VISIBLE: // botão mostrar/esconder (global)
+        ed->SetCollidersVisible(c.a != 0);
+        break;
+
     case CMD_ADD_COMPONENT: // B2: "+ Componente" funcional
         if (vo::VObject* o = objFromPacked(c.a))
             ed->AddComponent(o->Id(), c.text);
@@ -593,6 +669,7 @@ void BuildSnapshot()
     s.tool = static_cast<int>(st.tool);
     s.nav = static_cast<int>(g_rt->CameraNavMode());
     s.space = (st.space == ved::GizmoSpace::Local) ? 1 : 0;
+    s.collidersOn = ed->CollidersVisible(); // FASE 4 (bloco 3)
     s.snapOn = ed->Snap().enabled;
     s.snapPos = ed->Snap().positionStep;
     s.snapRot = ed->Snap().rotationStepDeg;
@@ -676,6 +753,26 @@ void BuildSnapshot()
                            ",\"gravOn\":" +
                            std::string(b->gravityOn ? "1" : "0") +
                            "}";
+            cf = false;
+        }
+        // FASE 4 (bloco 3): colisor (inspector Android)
+        if (const auto* c = sel->FindComponent<vo::VCollider>())
+        {
+            if (!cf) s.inspector += ",";
+            s.inspector += "{\"type\":\"collider\",\"shape\":" +
+                           std::to_string(c->shape) +
+                           ",\"size\":[" + std::to_string(c->size.x) + "," +
+                           std::to_string(c->size.y) + "," +
+                           std::to_string(c->size.z) + "]" +
+                           ",\"offset\":[" + std::to_string(c->offset.x) +
+                           "," + std::to_string(c->offset.y) + "," +
+                           std::to_string(c->offset.z) + "]" +
+                           ",\"rot\":[" + std::to_string(c->offsetEulerDeg.x) +
+                           "," + std::to_string(c->offsetEulerDeg.y) + "," +
+                           std::to_string(c->offsetEulerDeg.z) + "]" +
+                           ",\"trigger\":" +
+                           std::string(c->trigger ? "1" : "0") +
+                           ",\"mesh\":" + JsonStr(c->meshName) + "}";
         }
         s.inspector += "]}";
     }
@@ -843,6 +940,9 @@ Java_com_vygo_engine_EditorJni_state(JNIEnv* env, jclass)
     json += ",\"snapScale\":" + std::to_string(g_snap.snapScale);
     // FIX 5: nome real do projecto/cena (topbar Android)
     json += ",\"nav\":" + std::to_string(g_snap.nav);
+    // FASE 4 (bloco 3): colisores visíveis (botão mostrar/esconder)
+    json += ",\"colliders\":" +
+            std::string(g_snap.collidersOn ? "1" : "0");
     json += ",\"project\":" + JsonStr(g_snap.project);
     json += ",\"scene\":" + JsonStr(g_snap.scene);
     json += "}";
@@ -1228,7 +1328,10 @@ Java_com_vygo_engine_EditorJni_addComponent(JNIEnv* env, jclass,
                         t == "camera" || t == "light_dir" ||
                         t == "light_point" || t == "light_spot" ||
                         t == "light" ||
-                        t == "body"); // FASE 4 (bloco 2): corpo físico
+                        t == "body" || // FASE 4 (bloco 2)
+                        t == "collider_box" || t == "collider_sphere" ||
+                        t == "collider_capsule" || t == "collider_plane" ||
+                        t == "collider_mesh"); // FASE 4 (bloco 3)
     if (!known) return JNI_FALSE;
     UiCommand c; c.type = CMD_ADD_COMPONENT; c.a = packed;
     std::snprintf(c.text, sizeof(c.text), "%s", t.c_str());
@@ -1255,6 +1358,80 @@ Java_com_vygo_engine_EditorJni_setBodyType(JNIEnv*, jclass, jlong packed,
 {
     UiCommand c; c.type = CMD_SET_BODY_TYPE; c.a = packed;
     c.f[0] = static_cast<f32>(type);
+    PostCommand(c);
+}
+
+// ---- FASE 4 (bloco 3): colisor (inspector Android) -------------------------
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderShape(JNIEnv*, jclass,
+                                                jlong packed, jint shape)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_SHAPE; c.a = packed;
+    c.f[0] = static_cast<f32>(shape);
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderSize(JNIEnv*, jclass,
+                                               jlong packed, jfloat sx,
+                                               jfloat sy, jfloat sz)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_SIZE; c.a = packed;
+    c.f[0] = sx; c.f[1] = sy; c.f[2] = sz;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderOffset(JNIEnv*, jclass,
+                                                 jlong packed, jfloat ox,
+                                                 jfloat oy, jfloat oz)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_OFFSET; c.a = packed;
+    c.f[0] = ox; c.f[1] = oy; c.f[2] = oz;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderRotation(JNIEnv*, jclass,
+                                                   jlong packed, jfloat rx,
+                                                   jfloat ry, jfloat rz)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_ROT; c.a = packed;
+    c.f[0] = rx; c.f[1] = ry; c.f[2] = rz;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderTrigger(JNIEnv*, jclass,
+                                                  jlong packed,
+                                                  jboolean on)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_TRIGGER; c.a = packed;
+    c.f[0] = on ? 1.0f : 0.0f;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setColliderMesh(JNIEnv* env, jclass,
+                                               jlong packed, jstring mesh)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDER_MESH; c.a = packed;
+    const char* utf = env->GetStringUTFChars(mesh, nullptr);
+    if (utf != nullptr)
+    {
+        std::snprintf(c.text, sizeof(c.text), "%s", utf);
+        env->ReleaseStringUTFChars(mesh, utf);
+    }
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setCollidersVisible(JNIEnv*, jclass,
+                                                   jboolean on)
+{
+    UiCommand c; c.type = CMD_SET_COLLIDERS_VISIBLE;
+    c.a = on ? 1 : 0;
     PostCommand(c);
 }
 

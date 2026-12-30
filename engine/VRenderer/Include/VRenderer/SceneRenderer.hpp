@@ -46,6 +46,11 @@ public:
     /// Gizmos do frame (adicionar antes de CollectFrame).
     GizmoLayer gizmos;
 
+    /// FASE 4 (bloco 3): wireframes dos colisores (linhas comuns, 2px
+    /// com depth test). O colisor SELECIONADO vai nos `gizmos`
+    /// (overlay 3px grosso, roxo claro, sempre por cima).
+    GizmoLayer colliders;
+
     /// Referência da cena para o futuro (.vscene com meshes externas).
     void SetFallbackMesh(const std::string& name) { m_fallbackMesh = name; }
 

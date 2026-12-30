@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VYGO: colisores (V-Collisions) — cubo em wireframe com uma esfera
+     de colisão. Tint na UI; interior vazio (fillType evenOdd) para ler
+     como WIREFRAME e não como quadrado cheio (mesma regra do FIX 1). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- face frontal do cubo: contorno -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4,10h12v10H4z M5.5,11.5v7h9v-7z" />
+    <!-- arestas de profundidade (wireframe) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,10L8,6h12l-4,4z M16,10l4,-4v10l-4,4z" />
+    <!-- esfera de colisão: contorno (gama pequena) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M18.2,12.2m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0z M18.2,13.7m1.7,0a1.7,1.7 0,1 0,-3.4 0a1.7,1.7 0,1 0,3.4 0z" />
+</vector>

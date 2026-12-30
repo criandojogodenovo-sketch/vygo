@@ -175,6 +175,23 @@ SerializeError SaveInternal(vs::SceneManager& scene, json* out,
             comps.push_back(std::move(bj));
             ++compCount;
         }
+        // FASE 4 (bloco 3): colisor — forma, tamanho, offset/rotação
+        // LOCAL e trigger
+        if (auto* c = obj->FindComponent<vygo::vo::VCollider>())
+        {
+            json cj;
+            cj["type"] = "VCollider";
+            cj["shape"] = c->shape; // 0 caixa/1 esfera/2 cápsula/3 plano/4 malha
+            cj["size"] = {c->size.x, c->size.y, c->size.z};
+            cj["offset"] = {c->offset.x, c->offset.y, c->offset.z};
+            cj["offsetEuler"] = {c->offsetEulerDeg.x, c->offsetEulerDeg.y,
+                                 c->offsetEulerDeg.z};
+            cj["trigger"] = c->trigger;
+            cj["mesh"] = c->meshName;
+            cj["enabled"] = c->Enabled();
+            comps.push_back(std::move(cj));
+            ++compCount;
+        }
         o["components"] = comps;
         objects.push_back(o);
     });
@@ -361,6 +378,41 @@ SerializeError LoadInternal(vs::SceneManager& scene, const json& j,
                         b->gravityOn = c.value("gravityOn", true);
                         if (c.contains("enabled"))
                             b->SetEnabled(c["enabled"].get<bool>());
+                        ++compCount;
+                    }
+                }
+                else if (type == "VCollider")
+                {
+                    // FASE 4 (bloco 3): colisor (campos em falta =>
+                    // defeitos; cenas antigas sobem)
+                    auto* cl = obj->AddComponent<vygo::vo::VCollider>();
+                    if (cl != nullptr)
+                    {
+                        if (c.contains("shape"))
+                            cl->shape = c["shape"].get<u8>();
+                        if (c.contains("size") && c["size"].is_array()
+                            && c["size"].size() == 3)
+                            cl->size = {c["size"][0].get<f32>(),
+                                        c["size"][1].get<f32>(),
+                                        c["size"][2].get<f32>()};
+                        if (c.contains("offset") && c["offset"].is_array()
+                            && c["offset"].size() == 3)
+                            cl->offset = {c["offset"][0].get<f32>(),
+                                          c["offset"][1].get<f32>(),
+                                          c["offset"][2].get<f32>()};
+                        if (c.contains("offsetEuler") &&
+                            c["offsetEuler"].is_array()
+                            && c["offsetEuler"].size() == 3)
+                            cl->offsetEulerDeg = {
+                                c["offsetEuler"][0].get<f32>(),
+                                c["offsetEuler"][1].get<f32>(),
+                                c["offsetEuler"][2].get<f32>()};
+                        if (c.contains("trigger"))
+                            cl->trigger = c["trigger"].get<bool>();
+                        if (c.contains("mesh") && c["mesh"].is_string())
+                            cl->meshName = c["mesh"].get<std::string>();
+                        if (c.contains("enabled"))
+                            cl->SetEnabled(c["enabled"].get<bool>());
                         ++compCount;
                     }
                 }

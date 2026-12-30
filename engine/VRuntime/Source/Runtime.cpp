@@ -604,6 +604,8 @@ void Runtime::RenderOneFrame()
 
     m_renderSystem->RenderFrame(items, viewProj, &m_sceneRenderer->textures);
     m_sceneRenderer->gizmos.Clear();
+    // FASE 4 (bloco 3): wireframes dos colisores (mesma vida por frame)
+    m_sceneRenderer->colliders.Clear();
 }
 
 void Runtime::StampDiagnostics()

@@ -8,9 +8,11 @@
 
 #include "VPhysics/PhysicsWorld.hpp"
 #include "VEditor/Editor.hpp"
+#include "VEditor/ColliderDrawing.hpp"
 #include "VEditor/SceneSerializer.hpp"
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
+#include "VRenderer/Gizmos.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -541,6 +543,139 @@ VTEST(corpo_cena_antiga_abre_sem_corpo)
         VTEST_CHECK(obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr);
         VTEST_CHECK(obj->FindComponent<vygo::vo::VBody>() == nullptr);
     }
+}
+
+// ------------------------------------------------- bloco 3: V-Collisions
+
+VTEST(colisor_serializer_ida_e_volta)
+{
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("Parede");
+    VTEST_CHECK(ed.AddComponent(id, "collider_capsule"));
+    if (vo::VObject* obj = scene.Find(id))
+    {
+        auto* c = obj->FindComponent<vygo::vo::VCollider>();
+        VTEST_CHECK(c != nullptr);
+        if (c != nullptr)
+        {
+            c->shape = 2;                 // cápsula
+            c->size = {0.3f, 0.75f, 0.0f};
+            c->offset = {1.5f, -2.0f, 3.0f};
+            c->offsetEulerDeg = {10.0f, 20.0f, 30.0f};
+            c->trigger = true;
+            c->meshName = "Assets/Imported/parede.glb";
+            c->SetEnabled(true);
+        }
+    }
+    std::string out;
+    VTEST_CHECK(ved::SceneSerializer::SaveToString(scene, &out));
+    VTEST_CHECK(out.find("\"VCollider\"") != std::string::npos);
+    VTEST_CHECK(out.find("\"trigger\"") != std::string::npos);
+
+    vs::SceneManager scene2("T2");
+    VTEST_CHECK(ved::SceneSerializer::LoadFromString(scene2, out));
+    vo::VObject* obj2 = scene2.FindByName("Parede");
+    VTEST_CHECK(obj2 != nullptr);
+    const auto* c2 = (obj2 != nullptr)
+        ? obj2->FindComponent<vygo::vo::VCollider>() : nullptr;
+    VTEST_CHECK(c2 != nullptr);
+    if (c2 != nullptr)
+    {
+        VTEST_CHECK(c2->shape == 2);
+        VTEST_CHECK(std::abs(c2->size.x - 0.3f) < 0.001f);
+        VTEST_CHECK(std::abs(c2->size.y - 0.75f) < 0.001f);
+        VTEST_CHECK(std::abs(c2->offset.x - 1.5f) < 0.001f);
+        VTEST_CHECK(std::abs(c2->offset.y + 2.0f) < 0.001f);
+        VTEST_CHECK(std::abs(c2->offsetEulerDeg.z - 30.0f) < 0.001f);
+        VTEST_CHECK(c2->trigger);
+        VTEST_CHECK(c2->meshName == "Assets/Imported/parede.glb");
+    }
+}
+
+VTEST(colisor_formas_por_tipo)
+{
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId a = scene.CreateObject("A");
+    const vc::ObjectId b = scene.CreateObject("B");
+    VTEST_CHECK(ed.AddComponent(a, "collider_sphere"));
+    VTEST_CHECK(ed.AddComponent(b, "collider_plane"));
+    VTEST_CHECK(!ed.AddComponent(a, "collider_box")); // um por objecto
+    const auto* ca = scene.Find(a)->FindComponent<vygo::vo::VCollider>();
+    const auto* cb = scene.Find(b)->FindComponent<vygo::vo::VCollider>();
+    VTEST_CHECK(ca != nullptr && ca->shape == 1);
+    VTEST_CHECK(cb != nullptr && cb->shape == 3);
+    VTEST_CHECK(cb->size.x > 1.0f); // plano 20x20 por defeito
+}
+
+VTEST(colisor_wireframe_cores_e_linhas)
+{
+    // cores oficiais: roxo; seleccionado roxo claro; trigger amarelo
+    using vygo::vc::math::Vec3;
+    const Vec3 purple = ved::ColliderColor(false, false);
+    const Vec3 light = ved::ColliderColor(true, false);
+    const Vec3 yellow = ved::ColliderColor(false, true);
+    VTEST_CHECK(purple.y < purple.x); // roxo: mais R que G
+    VTEST_CHECK(light.y > purple.y);  // claro: mais verde
+    VTEST_CHECK(yellow.x > 0.8f && yellow.y > 0.8f);
+
+    // wireframe de caixa: 12 arestas nas camadas certas
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("Caixa");
+    VTEST_CHECK(ed.AddComponent(id, "collider_box"));
+    vygo::vr::GizmoLayer normal, overlay;
+    vo::VObject* obj = scene.Find(id);
+    auto* col = obj->FindComponent<vygo::vo::VCollider>();
+    // NÃO seleccionado: vai para as linhas comuns (2px, depth test)
+    ved::BuildColliderWire(*obj, *col, false, &normal, &overlay, nullptr,
+                           nullptr);
+    VTEST_CHECK(normal.LineCount() == 12);
+    VTEST_CHECK(overlay.LineCount() == 0);
+    // SELECIONADO: vai para a camada OVERLAY (3px, grosso, por cima)
+    normal.Clear(); overlay.Clear();
+    ved::BuildColliderWire(*obj, *col, true, &normal, &overlay, nullptr,
+                           nullptr);
+    VTEST_CHECK(overlay.LineCount() == 12);
+    VTEST_CHECK(normal.LineCount() == 0);
+
+    // trigger amarelo: cor nas linhas
+    col->trigger = true;
+    normal.Clear(); overlay.Clear();
+    ved::BuildColliderWire(*obj, *col, false, &normal, &overlay, nullptr,
+                           nullptr);
+    VTEST_CHECK(normal.LineCount() == 12);
+
+    // esconder: o botão (CollidersVisible) é testado via estado
+    ed.SetCollidersVisible(false);
+    VTEST_CHECK(!ed.CollidersVisible());
+    ed.SetCollidersVisible(true);
+    VTEST_CHECK(ed.CollidersVisible());
+}
+
+VTEST(colisor_picking_sem_mesh)
+{
+    // objecto SÓ com colisor (ex.: volume de trigger) é seleccionável
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("Volume");
+    VTEST_CHECK(ed.AddComponent(id, "collider_box"));
+    if (vo::VObject* obj = scene.Find(id))
+        obj->GetTransform()->position = {0.0f, 0.0f, 0.0f};
+
+    // raio que passa pelo centro: tem de apanhar o volume
+    ved::Ray ray;
+    ray.origin = {0.0f, 5.0f, 0.0f};
+    ray.dir = vygo::vc::math::Vec3{0.0f, -1.0f, 0.0f}.Normalized();
+    VTEST_CHECK(ed.PickObject(ray) == id);
+    // raio que passa longe: não apanha
+    ray.origin = {50.0f, 5.0f, 50.0f};
+    VTEST_CHECK(ed.PickObject(ray) == vc::kInvalidObjectId);
 }
 
 int main()

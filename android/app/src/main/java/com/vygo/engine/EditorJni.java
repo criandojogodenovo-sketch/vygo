@@ -83,6 +83,18 @@ public final class EditorJni {
                                       float friction, float restitution,
                                       boolean gravityOn);
     public static native void setBodyType(long packedId, int type);
+
+    // FASE 4 (bloco 3): colisor (inspector Android)
+    public static native void setColliderShape(long packedId, int shape);
+    public static native void setColliderSize(long packedId, float sx,
+                                              float sy, float sz);
+    public static native void setColliderOffset(long packedId, float ox,
+                                                float oy, float oz);
+    public static native void setColliderRotation(long packedId, float rx,
+                                                  float ry, float rz);
+    public static native void setColliderTrigger(long packedId, boolean on);
+    public static native void setColliderMesh(long packedId, String mesh);
+    public static native void setCollidersVisible(boolean on);
     /** Adiciona componente: "mesh" | "camera" | "light_dir" |
      *  "light_point" | "light_spot". Devolve true se adicionou. */
     public static native boolean addComponent(long packedId, String type);

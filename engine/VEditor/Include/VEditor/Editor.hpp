@@ -29,6 +29,9 @@ struct EditorState
     bool       gizmoDragging = false;
     int        gizmoHoverAxis = -1;
     bool       touchMode = false; // Android — alvos maiores
+    // FASE 4 (bloco 3): colisores visíveis no viewport? (roxo; trigger
+    // amarelo; seleccionado roxo claro e grosso; no jogo invisível)
+    bool       showColliders = true;
     // P3 (toque nos gizmos): último pick AGARRADO (down numa alça) —
     // o runtime registra no terminal o PONTO TOCADO (ponto de
     // interseção do raio com a alça, ou a origem do raio quando não
@@ -151,6 +154,12 @@ public:
     void SetTool(Tool t) { m_state.tool = t; }
     void SetSpace(GizmoSpace s) { m_state.space = s; }
     void SetTouchMode(bool on) { m_state.touchMode = on; m_gizmo.SetStyle(TouchStyle(on)); }
+    /// FASE 4 (bloco 3): mostrar/esconder colisores no viewport.
+    void SetCollidersVisible(bool on) { m_state.showColliders = on; }
+    [[nodiscard]] bool CollidersVisible() const
+    {
+        return m_state.showColliders;
+    }
 
     // ------------------------------------------------- operações de cena
 

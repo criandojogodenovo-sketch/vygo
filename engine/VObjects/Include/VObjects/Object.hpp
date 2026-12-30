@@ -29,6 +29,7 @@ enum class ComponentKind : u8
     Light,
     Script,
     Body, // FASE 4: corpo físico (VBody)
+    Collider, // FASE 4: colisor de física (VCollider)
     Custom = 32
 };
 
@@ -140,6 +141,48 @@ struct VBody : public VComponent
 
     ComponentKind Kind() const override { return ComponentKind::Body; }
     const char* KindName() const override { return "VBody"; }
+};
+
+/// Colisor de física (FASE 4, bloco 3): a forma de colisão de um
+/// objecto. Um por objecto (arquitectura um-por-tipo) — o corpo usa
+/// esta forma no Play; sem VCollider o corpo usa a caixa da mesh.
+/// No viewport desenha-se em ROXO (trigger = amarelo; seleccionado =
+/// roxo claro e grosso); no jogo é INVISÍVEL.
+struct VCollider : public VComponent
+{
+    /// 0 caixa / 1 esfera / 2 cápsula / 3 plano / 4 malha (só estática)
+    u8 shape = 0;
+    /// Caixa: meia-largura por eixo. Plano: size.x = meio-lado do
+    /// quadrado (y/z ignorados). Esfera/cápsula: size.x = raio;
+    /// cápsula: size.y = meia-altura da parte cilíndrica.
+    vc::math::Vec3 size{0.5f, 0.5f, 0.5f};
+    /// Posição LOCAL do colisor em relação ao objecto.
+    vc::math::Vec3 offset{};
+    /// Rotação LOCAL do colisor (graus, ordem YXZ do Quat).
+    vc::math::Vec3 offsetEulerDeg{};
+    /// Trigger (sensor): detecta sobreposição, NÃO bloqueia.
+    bool trigger = false;
+    /// Malha (shape=4): nome do asset builtin/importado ("cube" ou
+    /// "Assets/Imported/xx.glb"). SÓ ESTÁTICA (o Jolt não simula malhas
+    /// dinâmicas — o Play força corpo estático).
+    std::string meshName = "cube";
+
+    ComponentKind Kind() const override { return ComponentKind::Collider; }
+    const char* KindName() const override { return "VCollider"; }
+
+    /// Extensões LOCAIS (para picking/AABB — independentes da forma).
+    [[nodiscard]] vc::math::Vec3 LocalExtents() const
+    {
+        using vc::math::Vec3;
+        switch (shape)
+        {
+        case 1: return Vec3{size.x, size.x, size.x};            // esfera
+        case 2: return Vec3{size.x, size.y + size.x, size.x};  // cápsula
+        case 3: return Vec3{size.x, 0.05f, size.x};            // plano
+        case 4: return Vec3{0.5f, 0.5f, 0.5f};                  // malha (provider)
+        default: return size;                                   // caixa
+        }
+    }
 };
 
 // ------------------------------------------------------------------- VObject

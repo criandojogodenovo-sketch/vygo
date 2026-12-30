@@ -162,6 +162,66 @@ vc::ObjectId Editor::PickObject(const Ray& ray) const
             best = obj->Id();
         }
     });
+
+    // FASE 4 (bloco 3): objectos SÓ com colisor (sem mesh visível) são
+    // tocáveis — volumes de trigger/plano/chão invisível seleccionam-se
+    // pelo AABB do colisor (o wireframe roxo é o que se vê/toca).
+    m_scene->ForEach([&](VObject* obj)
+    {
+        const auto* col = obj->FindComponent<vygo::vo::VCollider>();
+        if (col == nullptr || !col->Enabled()) return;
+        const auto* mr = obj->FindComponent<vygo::vo::VMeshRenderer>();
+        if (mr != nullptr && mr->Enabled() && mr->IsRenderable())
+            return; // já foi apanhado pela passagem da mesh (AABB real)
+
+        const Mat4 world = obj->WorldMatrix();
+        Vec3 localHalf = col->LocalExtents();
+        if (col->shape == 4) // malha: extents do asset (provider/builtin)
+        {
+            localHalf = MeshHalfExtentsFor(col->meshName);
+        }
+        // OBB = AABB local transformado (igual à passagem da mesh)
+        Vec3 mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
+        for (int cIdx = 0; cIdx < 8; ++cIdx)
+        {
+            const Vec4 p = world * Vec4(
+                (cIdx & 1) ? localHalf.x : -localHalf.x,
+                (cIdx & 2) ? localHalf.y : -localHalf.y,
+                (cIdx & 4) ? localHalf.z : -localHalf.z, 1.0f);
+            mn.x = std::min(mn.x, p.x); mx.x = std::max(mx.x, p.x);
+            mn.y = std::min(mn.y, p.y); mx.y = std::max(mx.y, p.y);
+            mn.z = std::min(mn.z, p.z); mx.z = std::max(mx.z, p.z);
+        }
+        const Vec3 center = (mn + mx) * 0.5f;
+        const Vec3 half = (mx - mn) * 0.5f;
+        f32 tmin = 0.0f, tmax = std::numeric_limits<f32>::max();
+        bool hit = true;
+        const f32 o[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+        const f32 d[3] = {ray.dir.x, ray.dir.y, ray.dir.z};
+        const f32 cc[3] = {center.x, center.y, center.z};
+        const f32 h[3] = {half.x, half.y, half.z};
+        for (int i = 0; i < 3; ++i)
+        {
+            if (std::abs(d[i]) < 1e-8f)
+            {
+                if (std::abs(o[i] - cc[i]) > h[i]) { hit = false; break; }
+            }
+            else
+            {
+                f32 t1 = (cc[i] - h[i] - o[i]) / d[i];
+                f32 t2 = (cc[i] + h[i] - o[i]) / d[i];
+                if (t1 > t2) std::swap(t1, t2);
+                tmin = std::max(tmin, t1);
+                tmax = std::min(tmax, t2);
+                if (tmin > tmax) { hit = false; break; }
+            }
+        }
+        if (hit && tmin < bestT && tmax > 0.0f)
+        {
+            bestT = std::max(tmin, 0.0f);
+            best = obj->Id();
+        }
+    });
     return best;
 }
 
@@ -354,6 +414,39 @@ bool Editor::AddComponent(vc::ObjectId id, const std::string& type)
     {
         if (obj->FindComponent<vygo::vo::VBody>() != nullptr) return false;
         return obj->AddComponent<vygo::vo::VBody>() != nullptr;
+    }
+
+    // FASE 4 (bloco 3): colisores — um por objecto, forma escolhida pelo
+    // tipo pedido ("collider_box"/"collider_sphere"/"collider_capsule"/
+    // "collider_plane"/"collider_mesh")
+    if (type.rfind("collider", 0) == 0)
+    {
+        if (obj->FindComponent<vygo::vo::VCollider>() != nullptr) return false;
+        u8 shape = 0;
+        if (type == "collider_sphere") shape = 1;
+        else if (type == "collider_capsule") shape = 2;
+        else if (type == "collider_plane") shape = 3;
+        else if (type == "collider_mesh") shape = 4;
+        else if (type != "collider_box") return false; // tipo desconhecido
+        if (auto* c = obj->AddComponent<vygo::vo::VCollider>())
+        {
+            c->shape = shape;
+            switch (shape)
+            {
+            case 1: c->size = {0.5f, 0.5f, 0.5f}; break; // esfera: raio .5
+            case 2: c->size = {0.25f, 0.5f, 0.0f}; break; // cápsula
+            case 3: c->size = {10.0f, 0.0f, 0.0f}; break; // plano 20x20
+            case 4:
+                // malha: usa o asset do MESH RENDERER do objecto (se
+                // houver); senão fica "cube" (editável no inspector)
+                if (const auto* mr = obj->FindComponent<vygo::vo::VMeshRenderer>())
+                    c->meshName = mr->meshName;
+                break;
+            default: break;
+            }
+            return true;
+        }
+        return false;
     }
 
     // luzes: light_dir / light_point / light_spot
@@ -739,6 +832,19 @@ ObjectSnapshot Editor::SnapshotObject(vs::SceneManager& scene, vc::ObjectId id)
           << (b->Enabled() ? 1 : 0);
         snap.components.emplace_back("VBody", o.str());
     }
+    // FASE 4 (bloco 3): colisor
+    if (auto* c = obj->FindComponent<vo::VCollider>())
+    {
+        std::ostringstream o;
+        o << int(c->shape) << ' '
+          << c->size.x << ' ' << c->size.y << ' ' << c->size.z << ' '
+          << c->offset.x << ' ' << c->offset.y << ' ' << c->offset.z << ' '
+          << c->offsetEulerDeg.x << ' ' << c->offsetEulerDeg.y << ' '
+          << c->offsetEulerDeg.z << ' '
+          << (c->trigger ? 1 : 0) << ' ' << (c->Enabled() ? 1 : 0) << ' '
+          << c->meshName;
+        snap.components.emplace_back("VCollider", o.str());
+    }
     // pai + filhos (via VObject direto)
     if (vo::VObject* o2 = scene.Find(id))
     {
@@ -903,6 +1009,26 @@ static void ApplySnapshot(vs::SceneManager& scene, const ObjectSnapshot& s)
                 b->restitution = rest;
                 b->gravityOn = grav != 0;
                 b->SetEnabled(en != 0);
+            }
+        }
+        else if (type == "VCollider")
+        {
+            auto* c = obj->FindComponent<vo::VCollider>();
+            if (c == nullptr) c = obj->AddComponent<vo::VCollider>();
+            if (c != nullptr)
+            {
+                std::istringstream in(data);
+                int shape = 0, trig = 0, en = 1;
+                float sx, sy, sz, ox, oy, oz, rx, ry, rz;
+                in >> shape >> sx >> sy >> sz >> ox >> oy >> oz
+                   >> rx >> ry >> rz >> trig >> en;
+                c->shape = static_cast<u8>(shape);
+                c->size = {sx, sy, sz};
+                c->offset = {ox, oy, oz};
+                c->offsetEulerDeg = {rx, ry, rz};
+                c->trigger = trig != 0;
+                c->SetEnabled(en != 0);
+                in >> c->meshName; // último campo (pode faltar)
             }
         }
     }

@@ -230,11 +230,24 @@ public final class EditorUi {
         inspBtn.setId(View.generateViewId());
         inspBtnId = inspBtn.getId();
         bar.addView(inspBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        // FASE 4 (bloco 3): mostrar/esconder os wireframes dos colisores
+        // (roxo normal / amarelo trigger / roxo claro+grosso seleccionado)
+        ImageView colBtn = iconToggleButton("colliders", b -> {
+            collidersOn = !collidersOn;
+            EditorJni.setCollidersVisible(collidersOn);
+            highlightIconButton(colBtn.getId(), collidersOn);
+        });
+        colBtn.setId(View.generateViewId());
+        collidersBtnId = colBtn.getId();
+        bar.addView(colBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
     private TextView projectLabel;
     private int hierBtnId, inspBtnId, assetsBtnId, termBtnId;
+    private int collidersBtnId; // FASE 4 (bloco 3)
+    /** Estado vindo do núcleo (poll): colisores visíveis? */
+    private boolean collidersOn = true;
 
     /** P6: estado dos toggles da topbar (ativo = acento + fundo). */
     private void updateToggleStates() {
@@ -242,6 +255,7 @@ public final class EditorUi {
         highlightIconButton(inspBtnId, inspOpen);
         highlightIconButton(assetsBtnId, bottomTab == 1);
         highlightIconButton(termBtnId, bottomTab == 0);
+        highlightIconButton(collidersBtnId, collidersOn); // FASE 4
     }
 
     private void highlightIconButton(int viewId, boolean active) {
@@ -1190,6 +1204,11 @@ public final class EditorUi {
                         addBodySection(id, c); // FASE 4 (bloco 2)
                         ++nComps;
                     }
+                    else if (type.equals("collider"))
+                    {
+                        addColliderSection(id, c); // FASE 4 (bloco 3)
+                        ++nComps;
+                    }
                 }
             }
             if (nComps == 0)
@@ -1212,7 +1231,7 @@ public final class EditorUi {
         PopupMenu pm = new PopupMenu(activity, anchor);
         JSONArray comps = obj.optJSONArray("comps");
         boolean hasMesh = false, hasCam = false, hasLight = false;
-        boolean hasBody = false;
+        boolean hasBody = false, hasCol = false;
         if (comps != null)
             for (int i = 0; i < comps.length(); i++) {
                 String t = comps.optJSONObject(i).optString("type", "");
@@ -1220,10 +1239,12 @@ public final class EditorUi {
                 if (t.equals("camera")) hasCam = true;
                 if (t.equals("light")) hasLight = true;
                 if (t.equals("body")) hasBody = true; // FASE 4
+                if (t.equals("collider")) hasCol = true; // FASE 4 (b3)
             }
         if (!hasMesh) pm.getMenu().add("Malha (renderer)");
         if (!hasCam) pm.getMenu().add("Câmara");
         if (!hasBody) pm.getMenu().add("Corpo físico (estático/rígido)");
+        if (!hasCol) pm.getMenu().add("Colisor físico (caixa)");
         if (!hasLight) pm.getMenu().add("Luz direccional");
         if (!hasLight) pm.getMenu().add("Luz pontual");
         if (!hasLight) pm.getMenu().add("Luz foco (spot)");
@@ -1233,6 +1254,7 @@ public final class EditorUi {
             if (t.startsWith("Malha")) EditorJni.addComponent(id, "mesh");
             else if (t.startsWith("Câmara")) EditorJni.addComponent(id, "camera");
             else if (t.startsWith("Corpo físico")) EditorJni.addComponent(id, "body");
+            else if (t.startsWith("Colisor")) EditorJni.addComponent(id, "collider_box");
             else if (t.startsWith("Luz direccional")) EditorJni.addComponent(id, "light_dir");
             else if (t.startsWith("Luz pontual")) EditorJni.addComponent(id, "light_point");
             else if (t.startsWith("Luz foco")) EditorJni.addComponent(id, "light_spot");
@@ -1348,6 +1370,141 @@ public final class EditorUi {
     }
 
     private float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+
+    /** FASE 4 (bloco 3): secção do COLISOR no inspector Android.
+     * Forma (caixa/esfera/cápsula/plano/malha), tamanho, offset/rotação
+     * LOCAL e trigger — os mesmos campos do inspector ImGui. */
+    private void addColliderSection(long id, JSONObject col) {
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        box.addView(textView("Colisor", 13, COL_TEXT));
+
+        final int shape = col.optInt("shape", 0);
+        final float[] size = jsonArrayFloats(col.optJSONArray("size"),
+                0.5f, 0.5f, 0.5f);
+        final float[] off = jsonArrayFloats(col.optJSONArray("offset"),
+                0, 0, 0);
+        final float[] rot = jsonArrayFloats(col.optJSONArray("rot"),
+                0, 0, 0);
+        final boolean trig = col.optInt("trigger", 0) == 1;
+        final String mesh = col.optString("mesh", "cube");
+
+        box.addView(textView("Forma", 11, COL_TEXT_DIM));
+        LinearLayout sRow = new LinearLayout(activity);
+        sRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] names = {"Caixa", "Esfera", "Cáps.", "Plano",
+                "Malha"};
+        for (int s = 0; s < 5; s++) {
+            Button b = settingsButton(names[s]);
+            if (s == shape) b.setTextColor(0xFF9F4EEB); // realce roxo
+            final int sh = s;
+            b.setOnClickListener(v -> EditorJni.setColliderShape(id, sh));
+            sRow.addView(b, hor(1));
+        }
+        box.addView(sRow);
+
+        final EditText eSx, eSy, eSz; // tamanho (campos por forma)
+        final EditText eOx, eOy, eOz; // offset local
+        final EditText eRx, eRy, eRz; // rotação local (graus)
+        if (shape == 1) { // esfera: só raio
+            box.addView(textView("Raio (size.x)", 11, COL_TEXT_DIM));
+            eSx = numericField(size[0]); box.addView(eSx);
+            eSy = null; eSz = null;
+        } else if (shape == 2) { // cápsula: raio + meia-altura
+            box.addView(textView("Raio / meia-altura cilindro", 11,
+                    COL_TEXT_DIM));
+            eSx = numericField(size[0]); eSy = numericField(size[1]);
+            LinearLayout r = new LinearLayout(activity);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.addView(eSx, hor(1)); r.addView(eSy, hor(1));
+            box.addView(r); eSz = null;
+        } else if (shape == 3) { // plano: meio-lado
+            box.addView(textView("Meio-lado (size.x)", 11, COL_TEXT_DIM));
+            eSx = numericField(size[0]); box.addView(eSx);
+            eSy = null; eSz = null;
+        } else { // caixa/malha: 3 campos
+            box.addView(textView("Tamanho (x,y,z)", 11, COL_TEXT_DIM));
+            eSx = numericField(size[0]); eSy = numericField(size[1]);
+            eSz = numericField(size[2]);
+            LinearLayout r = new LinearLayout(activity);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.addView(eSx, hor(1)); r.addView(eSy, hor(1));
+            r.addView(eSz, hor(1));
+            box.addView(r);
+        }
+        if (shape == 4) { // malha: nome do asset
+            box.addView(textView("Malha (só estática no Play)", 11,
+                    COL_TEXT_DIM));
+            final EditText eM = new EditText(activity);
+            eM.setText(mesh);
+            eM.setTextColor(COL_TEXT);
+            eM.setSingleLine();
+            eM.setOnFocusChangeListener((v, hasFocus) -> {
+                if (!hasFocus)
+                    EditorJni.setColliderMesh(id,
+                            eM.getText().toString().trim());
+            });
+            box.addView(eM);
+        }
+
+        box.addView(textView("Offset local (x,y,z)", 11, COL_TEXT_DIM));
+        LinearLayout oRow = new LinearLayout(activity);
+        oRow.setOrientation(LinearLayout.HORIZONTAL);
+        eOx = numericField(off[0]); eOy = numericField(off[1]);
+        eOz = numericField(off[2]);
+        oRow.addView(eOx, hor(1)); oRow.addView(eOy, hor(1));
+        oRow.addView(eOz, hor(1));
+        box.addView(oRow);
+        box.addView(textView("Rotação local (graus)", 11, COL_TEXT_DIM));
+        LinearLayout rRow = new LinearLayout(activity);
+        rRow.setOrientation(LinearLayout.HORIZONTAL);
+        eRx = numericField(rot[0]); eRy = numericField(rot[1]);
+        eRz = numericField(rot[2]);
+        rRow.addView(eRx, hor(1)); rRow.addView(eRy, hor(1));
+        rRow.addView(eRz, hor(1));
+        box.addView(rRow);
+
+        final Button trigBtn = settingsButton(trig
+                ? "Trigger: LIGADO (não bloqueia)" : "Trigger: desligado");
+        final boolean[] trigState = {trig};
+        trigBtn.setOnClickListener(v -> {
+            trigState[0] = !trigState[0];
+            trigBtn.setText(trigState[0]
+                    ? "Trigger: LIGADO (não bloqueia)"
+                    : "Trigger: desligado");
+            EditorJni.setColliderTrigger(id, trigState[0]);
+        });
+        box.addView(trigBtn);
+
+        // aplica LOGO ao perder o foco (mesma política dos outros campos)
+        final Runnable apply = () -> EditorJni.setColliderSize(id,
+                eSx != null ? Math.max(0.01f, parseFloat(eSx, size[0]))
+                        : size[0],
+                eSy != null ? Math.max(0f, parseFloat(eSy, size[1]))
+                        : size[1],
+                eSz != null ? Math.max(0.01f, parseFloat(eSz, size[2]))
+                        : size[2]);
+        final Runnable applyOff = () -> EditorJni.setColliderOffset(id,
+                parseFloat(eOx, off[0]), parseFloat(eOy, off[1]),
+                parseFloat(eOz, off[2]));
+        final Runnable applyRot = () -> EditorJni.setColliderRotation(id,
+                parseFloat(eRx, rot[0]), parseFloat(eRy, rot[1]),
+                parseFloat(eRz, rot[2]));
+        for (EditText e : new EditText[]{eSx, eSy, eSz})
+            if (e != null)
+                e.setOnFocusChangeListener((v, hasFocus) -> {
+                    if (!hasFocus) apply.run();
+                });
+        for (EditText e : new EditText[]{eOx, eOy, eOz})
+            e.setOnFocusChangeListener((v, hasFocus) -> {
+                if (!hasFocus) applyOff.run();
+            });
+        for (EditText e : new EditText[]{eRx, eRy, eRz})
+            e.setOnFocusChangeListener((v, hasFocus) -> {
+                if (!hasFocus) applyRot.run();
+            });
+        inspContent.addView(box);
+    }
 
     /** FASE 4 (bloco 2): secção do CORPO FÍSICO no inspector Android.
      * Tipo de movimento (estático/rígido/cinemático), massa, atrito,
@@ -1745,7 +1902,9 @@ public final class EditorUi {
                 int nav = st.optInt("nav", 0);
                 for (int i = 0; i < navBtnIds.length; i++)
                     highlightNav(navBtnIds[i], i == nav);
-                // P6: estado dos toggles de painel (ativo = acento)
+                // FASE 4 (bloco 3): colisores visíveis (sync núcleo -> UI)
+                collidersOn = st.optInt("colliders", 1) == 1;
+                // P6: estado dos toggles de painel (activo = acento)
                 updateToggleStates();
             }
 

@@ -431,6 +431,28 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             outItems.push_back(gi);
         }
     }
+
+    // ---- FASE 4 (bloco 3): wireframes dos colisores (linhas comuns —
+    // depth test 2px; o SELECIONADO vai na camada overlay dos gizmos:
+    // 3px e sempre visível). Mesma estratégia de mesh dinâmico estável.
+    if (colliders.LineCount() > 0 && m_rs != nullptr)
+    {
+        const GeneratedMesh cm = colliders.BuildFrameMesh();
+        int colId = m_rs->MeshId("__collider_frame");
+        if (colId < 0)
+            colId = m_rs->UploadMesh(cm, "__collider_frame");
+        else
+            m_rs->UpdateDynamicMesh(colId, cm);
+        if (colId >= 0)
+        {
+            RenderItem ci;
+            ci.model = vc::math::Mat4::Identity();
+            ci.meshId = colId;
+            ci.isLine = true; // com depth test (não é overlay)
+            ci.color = {1, 1, 1};
+            outItems.push_back(ci);
+        }
+    }
 }
 
 // ======================================================== assets (Marco 4)

@@ -10,6 +10,7 @@
 #include "VEditor/EditorUI.hpp"
 #include "VEditor/SceneSerializer.hpp"
 #include "VEditor/ProjectManager.hpp"
+#include "VEditor/ColliderDrawing.hpp" // FASE 4 (bloco 3): wireframes
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
 #include "VAssets/AssetManager.hpp"
@@ -154,6 +155,40 @@ ved::Ray CursorRay(int mouseX, int mouseY)
 }
 
 // -------------------------------------------------------------- overlay UI
+
+// FASE 4 (bloco 3): provider de meia-largura de malhas para o wireframe
+// dos colisores de malha (delega no Editor — provider do AssetManager).
+vc::math::Vec3 EditorMeshExtents(void* user, const std::string& meshName)
+{
+    return static_cast<ved::Editor*>(user)->MeshHalfExtentsFor(meshName);
+}
+
+// FASE 4 (bloco 3): wireframes dos V-Collisions no viewport — PARTILHADO
+// Android/desktop (desenhado pelo hook, antes do ramo Android). Regras:
+// roxo normal; trigger amarelo; seleccionado roxo claro + GROSSO (na
+// camada overlay dos gizmos); escondível (EditorState::showColliders).
+// No MODO JOGO não se desenham (invisíveis no jogo).
+void DrawSceneColliders()
+{
+    if (g_app.runtime == nullptr || g_app.runtime->SceneRenderer() == nullptr)
+        return;
+    if (!g_app.editor.CollidersVisible()) return;
+
+    vr::SceneRenderer* sr = g_app.runtime->SceneRenderer();
+    auto& normal = sr->colliders;
+    auto& overlay = sr->gizmos; // seleccionado => grosso, por cima
+    const ved::EditorState& st = g_app.editor.State();
+    g_app.runtime->Scene().ForEach([&](vo::VObject* obj)
+    {
+        const auto* col = obj->FindComponent<vo::VCollider>();
+        if (col == nullptr || !col->Enabled()) return;
+        ved::BuildColliderWire(*obj, *col, st.selected == obj->Id(),
+                               &normal, &overlay,
+                               static_cast<void*>(&g_app.editor),
+                               EditorMeshExtents);
+    });
+}
+
 
 #ifndef VYGO_EDITOR_FIXTURES
 #define VYGO_EDITOR_FIXTURES "tests/fixtures/generated"
@@ -516,6 +551,9 @@ void EditorFrameHook(void*)
                  g_app.editor.BuildGizmoLines(cam.EyePosition()))
                 gizmos.AddWorldLine(line.a, line.b, line.color);
         }
+        // FASE 4 (bloco 3): wireframes dos colisores (depois do
+        // Clear() dos gizmos — o seleccionado vive na camada overlay)
+        DrawSceneColliders();
         // 1 dedo orbita / 2 dedos pan+pinça (PumpCameraInput do Runtime,
         // com os gestos já implementados no PlatformSDL3). Suprimir
         // apenas quando um drag do gizmo está ativo.
@@ -738,6 +776,9 @@ void EditorFrameHook(void*)
         for (const auto& line : g_app.editor.BuildGizmoLines(cam.EyePosition()))
             gizmos.AddWorldLine(line.a, line.b, line.color);
     }
+    // FASE 4 (bloco 3): wireframes dos colisores (depois do Clear() dos
+    // gizmos — o seleccionado vive na camada overlay dos gizmos)
+    DrawSceneColliders();
 
     // ---- desenhar a UI (layout em pontos lógicos: M6)
     if (!g_app.noUI)
