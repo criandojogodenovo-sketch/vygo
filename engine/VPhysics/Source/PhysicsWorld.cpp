@@ -241,7 +241,20 @@ struct PhysicsWorld::Impl
         switch (s.kind)
         {
         case ShapeKind::Box:
-            return new JPH::BoxShapeSettings(ToJolt(s.halfExtents));
+        {
+            // FASE5/P2: o convex radius default (0.05) tem de caber na
+            // MENOR meia-largura — caixas finas (plano com half 0.02)
+            // falhavam "Invalid convex radius" e o AddBody devolvia 0
+            // SEM colisão (o objecto atravessava o chão). Ajusta-se à
+            // forma: min(default, menor half).
+            const f32 minHalf = std::min(s.halfExtents.x,
+                std::min(s.halfExtents.y, s.halfExtents.z));
+            // metade da menor dimensão: caixas finas mantêm 50% da
+            // espessura de colisão (o Jolt SUBTRAI o convex radius das
+            // half extents — com radius==minHalf a caixa degenerava a 0)
+            const f32 convex = std::min(0.05f, std::max(minHalf * 0.5f, 0.0f));
+            return new JPH::BoxShapeSettings(ToJolt(s.halfExtents), convex);
+        }
         case ShapeKind::Sphere:
             return new JPH::SphereShapeSettings(s.radius);
         case ShapeKind::Capsule:
@@ -307,9 +320,11 @@ struct PhysicsWorld::Impl
         const JPH::Shape::ShapeResult result = settings->Create();
         if (!result.IsValid())
         {
-            // falha de criação da forma: mensagem útil no terminal/logcat
-            PhysicsTrace("forma %d invalida: %s",
-                         static_cast<int>(def.shape.kind),
+            // FASE5/P2: falha de criação da forma — aviso com o NOME do
+            // objecto (quem ficou sem colisão) e o motivo exacto
+            PhysicsTrace("corpo '%s': forma invalida: %s",
+                         def.debugName != nullptr ? def.debugName
+                                                  : "(sem nome)",
                          result.HasError() ? result.GetError().c_str()
                                            : "(sem detalhe)");
             return nullptr;
@@ -525,7 +540,13 @@ u32 PhysicsWorld::AddBody(const BodyDef& def)
         settings,
         def.motion == MotionType::Rigid ? JPH::EActivation::Activate
                                        : JPH::EActivation::DontActivate);
-    if (id.IsInvalid()) return 0;
+    if (id.IsInvalid())
+    {
+        PhysicsTrace("corpo '%s': falha ao criar no mundo",
+                     def.debugName != nullptr ? def.debugName
+                                              : "(sem nome)");
+        return 0;
+    }
 
     // handle
     u32 handle = 0;

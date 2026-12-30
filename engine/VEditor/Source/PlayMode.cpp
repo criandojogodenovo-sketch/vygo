@@ -244,6 +244,8 @@ void PlayMode::BuildWorldFromScene()
         }
         def.motion = motion;
         def.userData = obj->Id().Packed();
+        // FASE5/P2: nome para os avisos de falha de forma
+        def.debugName = obj->Name().c_str();
 
         // forma: colisor explícito OU caixa implícita da mesh
         const Vec3 scale = ScaleFromMatrix(world);
@@ -311,6 +313,16 @@ void PlayMode::BuildWorldFromScene()
                         static_cast<u32>(baked.size() / 9);
                     // baked vive nesta stack: AddBody copia AGORA
                     const u32 h = m_world->AddBody(def);
+                    if (h == 0 && m_diag != nullptr)
+                    {
+                        // FASE5/P2: o objecto ficou SEM colisão — aviso
+                        // com o nome no terminal (ver VPH-212)
+                        m_diag->Report(vd::Severity::Warning,
+                            VYGO_DIAG_CODE(Physics, 212),
+                            "play: corpo '" + obj->Name() +
+                                "' sem colisao (forma invalida)");
+                        return;
+                    }
                     if (h != 0)
                     {
                         BodyLink link;
@@ -355,7 +367,17 @@ void PlayMode::BuildWorldFromScene()
         }
 
         const u32 h = m_world->AddBody(def);
-        if (h == 0) return;
+        if (h == 0)
+        {
+            // FASE5/P2: o objecto ficou SEM colisão — aviso com o nome
+            // no terminal (VPH-212), nunca silêncio
+            if (m_diag != nullptr)
+                m_diag->Report(vd::Severity::Warning,
+                    VYGO_DIAG_CODE(Physics, 212),
+                    "play: corpo '" + obj->Name() +
+                        "' sem colisao (forma invalida)");
+            return;
+        }
         BodyLink link;
         link.objId = obj->Id();
         link.handle = h;

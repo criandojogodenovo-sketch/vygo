@@ -1028,6 +1028,123 @@ VTEST(fase4_cena_antiga_com_hierarquia_abre)
         VTEST_CHECK(l->FindComponent<vygo::vo::VLight>() != nullptr);
 }
 
+
+// ------------------------------------------------- FASE5/P2: caixas finas
+// "Invalid convex radius": meia-altura < 0.05 (default) falhava a
+// criação da forma e o objecto ficava SEM COLISÃO (atravessava o chão).
+
+VTEST(fisica_caixa_fina_cria_e_assenta)
+{
+    PhysicsWorld w;
+    VTEST_CHECK(w.Initialize());
+    // chão
+    BodyDef floor;
+    floor.motion = MotionType::Static;
+    floor.position = {0.0f, -0.5f, 0.0f};
+    floor.shape.kind = ShapeKind::Box;
+    floor.shape.halfExtents = {50.0f, 0.5f, 50.0f};
+    VTEST_CHECK(w.AddBody(floor) != 0);
+
+    // caixa FINA (meia-altura 0.02 < convex radius default 0.05):
+    // ANTES: AddBody devolvia 0 (forma inválida — atravessava o chão)
+    BodyDef fina;
+    fina.motion = MotionType::Rigid;
+    fina.position = {0.0f, 3.0f, 0.0f};
+    fina.shape.kind = ShapeKind::Box;
+    fina.shape.halfExtents = {0.5f, 0.02f, 0.5f};
+    fina.debugName = "Painel";
+    const u32 h = w.AddBody(fina);
+    VTEST_CHECK(h != 0);
+
+    SimulateSeconds(w, 4.0f);
+    Vec3 pos;
+    VTEST_CHECK(w.GetPose(h, &pos, nullptr));
+    // chão com topo em y=0; convex=0.01 => half efectivo 0.01: assenta
+    // com o centro a ~0.01 acima do chão (o Jolt subtrai o convex)
+    std::printf("    caixa fina: y=%.3f (esperado ~0.010)\n",
+                static_cast<double>(pos.y));
+    VTEST_CHECK(pos.y > -0.02f && pos.y < 0.05f);
+    VTEST_CHECK(w.Velocity(h).Length() < 0.05f); // parada
+    w.Shutdown();
+}
+
+VTEST(play_plano_sem_collider_nao_atravessa)
+{
+    // regressão do "atravessar o chão": primitiva PLANE com VBody SEM
+    // VCollider — a caixa implícita usa os extents da mesh do plano
+    // (0.5, 0.02, 0.5): ANTES o corpo falhava a criar (convex radius)
+    // e o cubo caía através do chão; agora assenta.
+    PlayTestScene t;
+    // provider de extents: o plano é FINO (0.02) e o cubo normal (0.5)
+    t.cmds.CorePlayMode().BindMeshExtents(nullptr,
+        [](void*, const std::string& name) -> vc::math::Vec3
+        {
+            if (name == "plane") return {0.5f, 0.02f, 0.5f};
+            return {0.5f, 0.5f, 0.5f};
+        });
+    // substitui o chão: objecto Plane com corpo estático, SEM colisor
+    if (vo::VObject* g = t.scene.Find(t.ground))
+    {
+        g->RemoveComponent<vygo::vo::VCollider>();
+        if (auto* mr = g->AddComponent<vygo::vo::VMeshRenderer>())
+            mr->meshName = "plane";
+        g->GetTransform()->position = {0.0f, 0.0f, 0.0f};
+        g->GetTransform()->scale = {40.0f, 1.0f, 40.0f};
+    }
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 300; ++i) t.cmds.TickPlay(1.0f / 60.0f); // 5 s
+    const f32 y = t.scene.Find(t.cube)->GetTransform()->position.y;
+    std::printf("    cubo sobre o plano-fino: y=%.3f (esperado ~0.46)\n",
+                static_cast<double>(y));
+    VTEST_CHECK(y > 0.35f && y < 0.55f); // ASSENTOU (antes: caía ao infinito)
+    t.cmds.StopPlay();
+}
+
+VTEST(play_forma_invalida_avisa_com_nome)
+{
+    // FASE5/P2: forma que falha => aviso no terminal COM O NOME do
+    // objecto (VPH-212), nunca silêncio
+    PlayTestScene t;
+    // objecto com colisor de MALHA cujos triângulos são todos
+    // degenerados (um ponto) — a malha "não tem triângulos" válidos
+    const vc::ObjectId bad = t.scene.CreateObject("Piso Ruim");
+    if (vo::VObject* o = t.scene.Find(bad))
+    {
+        if (auto* b = o->AddComponent<vygo::vo::VBody>()) b->type = 1;
+        if (auto* c = o->AddComponent<vygo::vo::VCollider>())
+        {
+            c->shape = 4; // malha
+            c->meshName = "degenerada";
+        }
+        o->GetTransform()->position = {10.0f, 5.0f, 10.0f};
+    }
+    // provider que devolve "triângulos" num único ponto (degenerados)
+    t.cmds.CorePlayMode().BindMeshTriangles(nullptr,
+        [](void*, const std::string& name, std::vector<f32>* out)
+        {
+            if (name != "degenerada") return false;
+            out->assign(9, 1.0f); // 1 triângulo, 3 vértices iguais
+            return true;
+        });
+    // hub REAL: o aviso tem de chegar ao terminal (ring)
+    std::unique_ptr<vygo::vd::DiagnosticsHub> hub =
+        vygo::vd::DiagnosticsHub::CreateDefault(false);
+    t.cmds.CorePlayMode().BindDiagnostics(hub.get());
+
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 30; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+
+    bool avisou = false;
+    if (const vygo::vd::RingBufferSink* ring = hub->Ring())
+        for (const vygo::vd::Record& r : ring->Records())
+            if (r.message.find("Piso Ruim") != std::string::npos &&
+                r.message.find("colisao") != std::string::npos)
+            { avisou = true; std::printf("    aviso: %s\n",
+                                         r.message.c_str()); break; }
+    VTEST_CHECK(avisou);
+    t.cmds.StopPlay();
+}
+
 int main()
 {
     return vtest::RunAll("FASE4-Fisica");

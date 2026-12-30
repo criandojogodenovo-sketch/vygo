@@ -85,6 +85,9 @@ struct BodyDef
     f32 restitution = 0.0f;   // 0 = sem ressalto, 1 = elástico
     bool gravityOn = true;    // rígido: afectado pela gravidade?
     bool trigger = false;     // sensor: não bloqueia, gera eventos
+    /// FASE5/P2: nome do objecto para os AVISOS de falha de forma (o
+    /// terminal mostra QUEM ficou sem colisão, não só o motivo).
+    const char* debugName = nullptr;
     u32  userData = 0;        // livre (a camada acima põe o ObjectId)
     ShapeDef shape;
 };
