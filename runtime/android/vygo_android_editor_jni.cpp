@@ -128,6 +128,9 @@ enum UiCmd
     CMD_STOP_AUDIO = 31,     // B3: para a pre-audição
     CMD_SET_NAV = 32,        // B5: a = 0 orbitar / 1 pan / 2 zoom
     CMD_JAVA_LOG = 33,       // B10: f[0]=severidade; text=tag: mensagem
+    // FASE 4 (bloco 2): corpo físico no inspector Android
+    CMD_SET_BODY = 34,       // a=id; f[0]=massa f[1]=atrito f[2]=ressalto f[3]=gravOn
+    CMD_SET_BODY_TYPE = 35,  // a=id; f[0]=0 estático/1 rígido/2 cinemático
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -520,6 +523,34 @@ void ProcessCommand(const UiCommand& c)
         if (vo::VObject* o = objFromPacked(c.a)) ed->ToggleActive(o->Id());
         break;
 
+    case CMD_SET_BODY: // FASE 4 (bloco 2): propriedades do corpo
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* b = o->FindComponent<vo::VBody>())
+            {
+                b->mass = std::max(c.f[0], 0.01f);
+                b->friction = c.f[1];
+                b->restitution = c.f[2];
+                b->gravityOn = c.f[3] > 0.5f;
+            }
+        }
+        break;
+    }
+
+    case CMD_SET_BODY_TYPE: // FASE 4 (bloco 2): tipo de movimento
+    {
+        if (vo::VObject* o = objFromPacked(c.a))
+        {
+            if (auto* b = o->FindComponent<vo::VBody>())
+            {
+                const int t = static_cast<int>(c.f[0]);
+                if (t >= 0 && t <= 2) b->type = static_cast<u8>(t);
+            }
+        }
+        break;
+    }
+
     case CMD_ADD_COMPONENT: // B2: "+ Componente" funcional
         if (vo::VObject* o = objFromPacked(c.a))
             ed->AddComponent(o->Id(), c.text);
@@ -629,6 +660,21 @@ void BuildSnapshot()
                            ",\"inner\":" + std::to_string(l->innerCutoffDeg) +
                            ",\"outer\":" + std::to_string(l->outerCutoffDeg) +
                            ",\"on\":" + std::string(l->enabled ? "1" : "0") +
+                           "}";
+            cf = false;
+        }
+        // FASE 4 (bloco 2): corpo físico (inspector Android)
+        if (const auto* b = sel->FindComponent<vo::VBody>())
+        {
+            if (!cf) s.inspector += ",";
+            s.inspector += "{\"type\":\"body\",\"btype\":" +
+                           std::to_string(b->type) +
+                           ",\"mass\":" + std::to_string(b->mass) +
+                           ",\"friction\":" + std::to_string(b->friction) +
+                           ",\"restitution\":" +
+                           std::to_string(b->restitution) +
+                           ",\"gravOn\":" +
+                           std::string(b->gravityOn ? "1" : "0") +
                            "}";
         }
         s.inspector += "]}";
@@ -1181,12 +1227,35 @@ Java_com_vygo_engine_EditorJni_addComponent(JNIEnv* env, jclass,
     const bool known = (t == "mesh" || t == "mesh_renderer" ||
                         t == "camera" || t == "light_dir" ||
                         t == "light_point" || t == "light_spot" ||
-                        t == "light");
+                        t == "light" ||
+                        t == "body"); // FASE 4 (bloco 2): corpo físico
     if (!known) return JNI_FALSE;
     UiCommand c; c.type = CMD_ADD_COMPONENT; c.a = packed;
     std::snprintf(c.text, sizeof(c.text), "%s", t.c_str());
     PostCommand(c);
     return JNI_TRUE;
+}
+
+// ---- FASE 4 (bloco 2): corpo físico (inspector Android) --------------------
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setBody(JNIEnv*, jclass, jlong packed,
+                                       jfloat mass, jfloat friction,
+                                       jfloat restitution, jboolean gravOn)
+{
+    UiCommand c; c.type = CMD_SET_BODY; c.a = packed;
+    c.f[0] = mass; c.f[1] = friction;
+    c.f[2] = restitution; c.f[3] = gravOn ? 1.0f : 0.0f;
+    PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_setBodyType(JNIEnv*, jclass, jlong packed,
+                                           jint type)
+{
+    UiCommand c; c.type = CMD_SET_BODY_TYPE; c.a = packed;
+    c.f[0] = static_cast<f32>(type);
+    PostCommand(c);
 }
 
 // ---- B4: definições (grelha + sensibilidade da câmara) ------------------

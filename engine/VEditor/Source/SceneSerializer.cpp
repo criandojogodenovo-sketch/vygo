@@ -160,6 +160,21 @@ SerializeError SaveInternal(vs::SceneManager& scene, json* out,
             comps.push_back(std::move(lj));
             ++compCount;
         }
+        // FASE 4 (bloco 2): corpo físico — tipo de movimento, massa,
+        // atrito, ressalto e gravidade por corpo
+        if (auto* b = obj->FindComponent<vygo::vo::VBody>())
+        {
+            json bj;
+            bj["type"] = "VBody";
+            bj["bodyType"] = b->type; // 0 estático / 1 rígido / 2 cinemático
+            bj["mass"] = b->mass;
+            bj["friction"] = b->friction;
+            bj["restitution"] = b->restitution;
+            bj["gravityOn"] = b->gravityOn;
+            bj["enabled"] = b->Enabled();
+            comps.push_back(std::move(bj));
+            ++compCount;
+        }
         o["components"] = comps;
         objects.push_back(o);
     });
@@ -328,6 +343,24 @@ SerializeError LoadInternal(vs::SceneManager& scene, const json& j,
                         if (c.contains("fov")) cam->fovYDegrees = c["fov"].get<f32>();
                         if (c.contains("near")) cam->nearPlane = c["near"].get<f32>();
                         if (c.contains("far")) cam->farPlane = c["far"].get<f32>();
+                        ++compCount;
+                    }
+                }
+                else if (type == "VBody")
+                {
+                    // FASE 4 (bloco 2): corpo físico (campos antigos em
+                    // falta => defeitos da struct, cenas antigas sobem)
+                    auto* b = obj->AddComponent<vygo::vo::VBody>();
+                    if (b != nullptr)
+                    {
+                        if (c.contains("bodyType"))
+                            b->type = c["bodyType"].get<u8>();
+                        b->mass = c.value("mass", 1.0f);
+                        b->friction = c.value("friction", 0.2f);
+                        b->restitution = c.value("restitution", 0.0f);
+                        b->gravityOn = c.value("gravityOn", true);
+                        if (c.contains("enabled"))
+                            b->SetEnabled(c["enabled"].get<bool>());
                         ++compCount;
                     }
                 }

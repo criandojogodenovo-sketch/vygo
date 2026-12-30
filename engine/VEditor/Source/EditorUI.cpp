@@ -1133,6 +1133,38 @@ void EditorUI::DrawComponentList(VObject* obj)
         }
     }
 
+    // FASE 4 (bloco 2): corpo físico — tipo de movimento, massa, atrito,
+    // ressalto e gravidade por corpo (os campos fazem efeito no Play)
+    if (auto* body = obj->FindComponent<vygo::vo::VBody>())
+    {
+        if (ImGui::TreeNode("VBody (corpo fisico)"))
+        {
+            const char* typeNames[3] = {"Estatico", "Rigido",
+                                       "Cinematico"};
+            int bt = std::min<int>(body->type, 2);
+            if (ImGui::Combo("Tipo", &bt, typeNames, 3))
+                body->type = static_cast<vygo::u8>(bt);
+            const bool rigid = (body->type == 1);
+            if (!rigid) ImGui::BeginDisabled();
+            ImGui::DragFloat("Massa", &body->mass, 0.05f, 0.01f,
+                             10000.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (!rigid) ImGui::EndDisabled();
+            ImGui::DragFloat("Atrito", &body->friction, 0.02f, 0.0f,
+                             1.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            ImGui::DragFloat("Ressalto", &body->restitution, 0.02f, 0.0f,
+                             1.0f, "%.2f");
+            if (ImGui::IsItemActive()) g_numericFieldActive = true;
+            if (!rigid) ImGui::BeginDisabled();
+            ImGui::Checkbox("Gravidade", &body->gravityOn);
+            if (!rigid) ImGui::EndDisabled();
+            if (ImGui::Button("Remover VBody"))
+                obj->RemoveComponent<vygo::vo::VBody>();
+            ImGui::TreePop();
+        }
+    }
+
     ImGui::Spacing();
     if (ImGui::Button("+ Adicionar Componente"))
         m_ui.showAddComponent = true;
@@ -1228,11 +1260,14 @@ void EditorUI::DrawAddComponentPopup()
 
     auto* mesh = sel->FindComponent<vygo::vo::VMeshRenderer>();
     auto* cam  = sel->FindComponent<vygo::vo::VCamera>();
+    auto* body = sel->FindComponent<vygo::vo::VBody>();
     std::vector<CatalogEntry> catalog = {
         {"VMeshRenderer", "Renderizacao", "Desenha uma mesh no viewport",
          mesh == nullptr},
         {"VCamera", "Renderizacao", "Camara perspetiva (uma ativa por cena)",
          cam == nullptr},
+        {"VBody", "Fisica", "Corpo fisico: estatico, rigido ou cinematico",
+         body == nullptr},
     };
 
     const std::string filter(m_ui.addComponentFilter);
@@ -1272,6 +1307,12 @@ void EditorUI::DrawAddComponentPopup()
             else if (std::strcmp(e.name, "VCamera") == 0)
             {
                 sel->AddComponent<vygo::vo::VCamera>();
+            }
+            else if (std::strcmp(e.name, "VBody") == 0)
+            {
+                // FASE 4 (bloco 2): corpo físico — camada partilhada
+                // (o Android usa a MESMA via Editor::AddComponent)
+                m_editor->AddComponent(sel->Id(), "body");
             }
         }
         ImGui::PopID();

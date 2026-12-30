@@ -77,6 +77,12 @@ public final class EditorJni {
     // ---- B2: inspector (activo + componentes) ----
     /** Activa/desactiva o objecto (activo = visível na cena). */
     public static native void toggleActive(long packedId);
+
+    // FASE 4 (bloco 2): corpo físico (inspector Android)
+    public static native void setBody(long packedId, float mass,
+                                      float friction, float restitution,
+                                      boolean gravityOn);
+    public static native void setBodyType(long packedId, int type);
     /** Adiciona componente: "mesh" | "camera" | "light_dir" |
      *  "light_point" | "light_spot". Devolve true se adicionou. */
     public static native boolean addComponent(long packedId, String type);

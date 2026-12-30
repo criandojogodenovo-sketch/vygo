@@ -7,6 +7,10 @@
 #include "vtest.hpp"
 
 #include "VPhysics/PhysicsWorld.hpp"
+#include "VEditor/Editor.hpp"
+#include "VEditor/SceneSerializer.hpp"
+#include "VScene/Scene.hpp"
+#include "VObjects/Object.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -447,6 +451,96 @@ VTEST(fisica_remove_corpo)
     VTEST_CHECK(h3 == h1);
     VTEST_CHECK(w.BodyCount() == 2);
     w.Shutdown();
+}
+
+// ------------------------------------------------- bloco 2: componente VBody
+
+VTEST(corpo_componente_adiciona)
+{
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("Cubo");
+    VTEST_CHECK(!ed.AddComponent(vc::kInvalidObjectId, "body")); // id inválido
+    VTEST_CHECK(ed.AddComponent(id, "body"));
+    VTEST_CHECK(!ed.AddComponent(id, "body"));       // um por tipo
+    vo::VObject* obj = scene.Find(id);
+    VTEST_CHECK(obj != nullptr);
+    VTEST_CHECK(obj->FindComponent<vygo::vo::VBody>() != nullptr);
+    obj->FindComponent<vygo::vo::VBody>()->mass = 3.5f;
+}
+
+VTEST(corpo_serializer_ida_e_volta)
+{
+    vs::SceneManager scene("T");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    const vc::ObjectId id = scene.CreateObject("Caixa");
+    VTEST_CHECK(ed.AddComponent(id, "body"));
+    if (vo::VObject* obj = scene.Find(id))
+    {
+        auto* b = obj->FindComponent<vygo::vo::VBody>();
+        VTEST_CHECK(b != nullptr);
+        b->type = 0;          // estático
+        b->mass = 12.5f;
+        b->friction = 0.9f;
+        b->restitution = 0.65f;
+        b->gravityOn = false;
+        b->SetEnabled(false);
+    }
+
+    std::string out;
+    ved::SerializeStats stats;
+    VTEST_CHECK(ved::SceneSerializer::SaveToString(scene, &out, &stats));
+
+    // carregar para OUTRA cena
+    vs::SceneManager scene2("T2");
+    VTEST_CHECK(ved::SceneSerializer::LoadFromString(scene2, out));
+    VTEST_CHECK(scene2.ObjectCount() == 1);
+    vo::VObject* obj2 = scene2.FindByName("Caixa");
+    VTEST_CHECK(obj2 != nullptr);
+    const auto* b2 = obj2->FindComponent<vygo::vo::VBody>();
+    VTEST_CHECK(b2 != nullptr);
+    if (b2 != nullptr)
+    {
+        VTEST_CHECK(b2->type == 0);
+        VTEST_CHECK(std::abs(b2->mass - 12.5f) < 0.001f);
+        VTEST_CHECK(std::abs(b2->friction - 0.9f) < 0.001f);
+        VTEST_CHECK(std::abs(b2->restitution - 0.65f) < 0.001f);
+        VTEST_CHECK(!b2->gravityOn);
+        VTEST_CHECK(!b2->Enabled());
+    }
+
+    // o JSON gravado contém o componente VBody com os campos
+    VTEST_CHECK(out.find("\"VBody\"") != std::string::npos);
+    VTEST_CHECK(out.find("\"bodyType\"") != std::string::npos);
+}
+
+VTEST(corpo_cena_antiga_abre_sem_corpo)
+{
+    // cena v1 SEM física: continua a carregar (retro-compatibilidade)
+    const std::string antiga = R"JSON({
+      "vygo_scene": true, "version": 1, "name": "Antiga",
+      "objects": [
+        { "id": 3, "name": "Cubo", "parent": null,
+          "components": [
+            { "type": "VTransform", "position": [0,1,0],
+              "rotationQuat": [0,0,0,1], "scale": [1,1,1] },
+            { "type": "VMeshRenderer", "mesh": "cube", "material": "" }
+          ] }
+      ],
+      "activeCamera": null
+    })JSON";
+    vs::SceneManager scene("A");
+    VTEST_CHECK(ved::SceneSerializer::LoadFromString(scene, antiga));
+    VTEST_CHECK(scene.ObjectCount() == 1);
+    vo::VObject* obj = scene.FindByName("Cubo");
+    VTEST_CHECK(obj != nullptr);
+    if (obj != nullptr)
+    {
+        VTEST_CHECK(obj->FindComponent<vygo::vo::VMeshRenderer>() != nullptr);
+        VTEST_CHECK(obj->FindComponent<vygo::vo::VBody>() == nullptr);
+    }
 }
 
 int main()

@@ -28,6 +28,7 @@ enum class ComponentKind : u8
     MeshRenderer,
     Light,
     Script,
+    Body, // FASE 4: corpo físico (VBody)
     Custom = 32
 };
 
@@ -121,6 +122,24 @@ struct VLight : public VComponent
 
     ComponentKind Kind() const override { return ComponentKind::Light; }
     const char* KindName() const override { return "VLight"; }
+};
+
+/// Corpo físico (FASE 4, bloco 2). O tipo de movimento define como o
+/// corpo participa na simulação (VPhysics/Jolt no Modo Play):
+///   0 = Estático — imóvel; chãos/paredes/colisores.
+///   1 = Rígido   — massa, gravidade, ressalto; é empurrado e cai.
+///   2 = Cinemático — empurra sem ser empurrado; ignora gravidade.
+/// Sem VCollider, o corpo usa a caixa da mesh no Play (bloco 4).
+struct VBody : public VComponent
+{
+    u8  type = 1;           // 0 estático / 1 rígido / 2 cinemático
+    f32 mass = 1.0f;         // rígido: massa em kg (unidades da cena)
+    f32 friction = 0.2f;     // 0 = gelo, 1 = cola (combinação geométrica)
+    f32 restitution = 0.0f;  // ressalto: 0 = morto, 1 = elástico
+    bool gravityOn = true;  // rígido: afectado pela gravidade?
+
+    ComponentKind Kind() const override { return ComponentKind::Body; }
+    const char* KindName() const override { return "VBody"; }
 };
 
 // ------------------------------------------------------------------- VObject

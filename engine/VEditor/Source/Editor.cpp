@@ -349,6 +349,13 @@ bool Editor::AddComponent(vc::ObjectId id, const std::string& type)
         obj->AddComponent<vygo::vo::VCamera>();
         return true;
     }
+    // FASE 4 (bloco 2): corpo físico
+    if (type == "body")
+    {
+        if (obj->FindComponent<vygo::vo::VBody>() != nullptr) return false;
+        return obj->AddComponent<vygo::vo::VBody>() != nullptr;
+    }
+
     // luzes: light_dir / light_point / light_spot
     int lightType = -1;
     if (type == "light_dir" || type == "light") lightType = 0;
@@ -722,6 +729,16 @@ ObjectSnapshot Editor::SnapshotObject(vs::SceneManager& scene, vc::ObjectId id)
     {
         snap.components.emplace_back("VMeshRenderer", mr->meshName);
     }
+    // FASE 4 (bloco 2): corpo físico — texto com campos separados por
+    // espaços (mesma convenção do VLight)
+    if (auto* b = obj->FindComponent<vo::VBody>())
+    {
+        std::ostringstream o;
+        o << int(b->type) << ' ' << b->mass << ' ' << b->friction << ' '
+          << b->restitution << ' ' << (b->gravityOn ? 1 : 0) << ' '
+          << (b->Enabled() ? 1 : 0);
+        snap.components.emplace_back("VBody", o.str());
+    }
     // pai + filhos (via VObject direto)
     if (vo::VObject* o2 = scene.Find(id))
     {
@@ -869,6 +886,24 @@ static void ApplySnapshot(vs::SceneManager& scene, const ObjectSnapshot& s)
             auto* mr = obj->FindComponent<vo::VMeshRenderer>();
             if (mr == nullptr) mr = obj->AddComponent<vo::VMeshRenderer>();
             if (mr != nullptr) mr->meshName = data;
+        }
+        else if (type == "VBody")
+        {
+            auto* b = obj->FindComponent<vo::VBody>();
+            if (b == nullptr) b = obj->AddComponent<vo::VBody>();
+            if (b != nullptr)
+            {
+                std::istringstream in(data);
+                int ty = 1, grav = 1, en = 1;
+                float mass = 1.0f, fric = 0.2f, rest = 0.0f;
+                in >> ty >> mass >> fric >> rest >> grav >> en;
+                b->type = static_cast<u8>(ty);
+                b->mass = mass;
+                b->friction = fric;
+                b->restitution = rest;
+                b->gravityOn = grav != 0;
+                b->SetEnabled(en != 0);
+            }
         }
     }
 }

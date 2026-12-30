@@ -1185,6 +1185,11 @@ public final class EditorUi {
                         addLightSection(id, c);
                         ++nComps;
                     }
+                    else if (type.equals("body"))
+                    {
+                        addBodySection(id, c); // FASE 4 (bloco 2)
+                        ++nComps;
+                    }
                 }
             }
             if (nComps == 0)
@@ -1207,15 +1212,18 @@ public final class EditorUi {
         PopupMenu pm = new PopupMenu(activity, anchor);
         JSONArray comps = obj.optJSONArray("comps");
         boolean hasMesh = false, hasCam = false, hasLight = false;
+        boolean hasBody = false;
         if (comps != null)
             for (int i = 0; i < comps.length(); i++) {
                 String t = comps.optJSONObject(i).optString("type", "");
                 if (t.equals("mesh")) hasMesh = true;
                 if (t.equals("camera")) hasCam = true;
                 if (t.equals("light")) hasLight = true;
+                if (t.equals("body")) hasBody = true; // FASE 4
             }
         if (!hasMesh) pm.getMenu().add("Malha (renderer)");
         if (!hasCam) pm.getMenu().add("Câmara");
+        if (!hasBody) pm.getMenu().add("Corpo físico (estático/rígido)");
         if (!hasLight) pm.getMenu().add("Luz direccional");
         if (!hasLight) pm.getMenu().add("Luz pontual");
         if (!hasLight) pm.getMenu().add("Luz foco (spot)");
@@ -1224,6 +1232,7 @@ public final class EditorUi {
             String t = String.valueOf(item.getTitle());
             if (t.startsWith("Malha")) EditorJni.addComponent(id, "mesh");
             else if (t.startsWith("Câmara")) EditorJni.addComponent(id, "camera");
+            else if (t.startsWith("Corpo físico")) EditorJni.addComponent(id, "body");
             else if (t.startsWith("Luz direccional")) EditorJni.addComponent(id, "light_dir");
             else if (t.startsWith("Luz pontual")) EditorJni.addComponent(id, "light_point");
             else if (t.startsWith("Luz foco")) EditorJni.addComponent(id, "light_spot");
@@ -1339,6 +1348,76 @@ public final class EditorUi {
     }
 
     private float clamp01(float v) { return Math.max(0f, Math.min(1f, v)); }
+
+    /** FASE 4 (bloco 2): secção do CORPO FÍSICO no inspector Android.
+     * Tipo de movimento (estático/rígido/cinemático), massa, atrito,
+     * ressalto e gravidade — os mesmos campos do inspector ImGui. */
+    private void addBodySection(long id, JSONObject body) {
+        LinearLayout box = panel(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        box.addView(textView("Corpo físico", 13, COL_TEXT));
+
+        final int btype = body.optInt("btype", 1);
+        final float mass = (float) body.optDouble("mass", 1);
+        final float friction = (float) body.optDouble("friction", 0.2);
+        final float restitution =
+                (float) body.optDouble("restitution", 0);
+        final boolean gravOn = body.optInt("gravOn", 1) == 1;
+
+        box.addView(textView("Tipo de movimento", 11, COL_TEXT_DIM));
+        LinearLayout tRow = new LinearLayout(activity);
+        tRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] names = {"Estático", "Rígido", "Cinemático"};
+        for (int t = 0; t < 3; t++) {
+            Button b = settingsButton(names[t]);
+            if (t == btype) b.setTextColor(0xFFC93434); // realce VYGO
+            final int type = t;
+            b.setOnClickListener(v -> EditorJni.setBodyType(id, type));
+            tRow.addView(b, hor(1));
+        }
+        box.addView(tRow);
+
+        box.addView(textView("Massa", 11, COL_TEXT_DIM));
+        final EditText eMass = numericField(mass);
+        box.addView(eMass);
+        box.addView(textView("Atrito (0 gelo..1 cola)", 11, COL_TEXT_DIM));
+        final EditText eFric = numericField(friction);
+        box.addView(eFric);
+        box.addView(textView("Ressalto (0 morto..1 elástico)", 11,
+                COL_TEXT_DIM));
+        final EditText eRest = numericField(restitution);
+        box.addView(eRest);
+        final Button grav = settingsButton(gravOn
+                ? "Gravidade: ligada" : "Gravidade: desligada");
+        box.addView(grav);
+
+        // aplica LOGO ao perder o foco (mesma política dos outros campos)
+        final Runnable apply = () -> {
+            boolean go = grav.getText().toString().contains("ligada");
+            EditorJni.setBody(id,
+                    Math.max(0.01f, parseFloat(eMass, mass)),
+                    clamp01(parseFloat(eFric, friction)),
+                    clamp01(parseFloat(eRest, restitution)),
+                    go);
+        };
+        for (EditText e : new EditText[]{eMass, eFric, eRest})
+            e.setOnFocusChangeListener((v, hasFocus) -> {
+                if (!hasFocus) apply.run();
+            });
+        // a gravidade alterna directamente no toque (botão)
+        final boolean[] gravState = {gravOn};
+        grav.setOnClickListener(v -> {
+            gravState[0] = !gravState[0];
+            grav.setText(gravState[0] ? "Gravidade: ligada"
+                    : "Gravidade: desligada");
+            EditorJni.setBody(id,
+                    Math.max(0.01f, parseFloat(eMass, mass)),
+                    clamp01(parseFloat(eFric, friction)),
+                    clamp01(parseFloat(eRest, restitution)),
+                    gravState[0]);
+        });
+        inspContent.addView(box);
+    }
 
     /** B2: picker rápido de cores (paleta escura VYGO + cores vivas). */
     private void showColorPicker(View anchor, java.util.function.IntConsumer pick) {
