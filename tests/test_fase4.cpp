@@ -1145,6 +1145,84 @@ VTEST(play_forma_invalida_avisa_com_nome)
     t.cmds.StopPlay();
 }
 
+
+// ------------------------------------------------- FASE5/P3: userData u64
+// ObjectId.Packed() é u64 (geração<<32|índice); era truncado para u32
+// e o PlayMode fazia >>32 sobre o TRUNCADO => geração 0 => Find falha
+// => triggers mostravam '?' no terminal. A cadeia inteira é agora u64.
+
+VTEST(fisica_userdata_64bits_ida_e_volta)
+{
+    PhysicsWorld w;
+    VTEST_CHECK(w.Initialize());
+    // sensor estático com userData 64-bit COM GERAÇÃO ALTA
+    BodyDef sensor;
+    sensor.motion = MotionType::Static;
+    sensor.position = {0.0f, 5.0f, 0.0f};
+    sensor.shape.kind = ShapeKind::Box;
+    sensor.shape.halfExtents = {2.0f, 1.0f, 2.0f};
+    sensor.trigger = true;
+    sensor.userData = 0xABCD'0001'2345'6789ull; // 64-bit completo
+    VTEST_CHECK(w.AddBody(sensor) != 0);
+
+    BodyDef faller = MakeBox(MotionType::Rigid, {0.0f, 12.0f, 0.0f},
+                             0.5f, 7);
+    faller.userData = 0xFFFF'FFFF'0000'0007ull;
+    VTEST_CHECK(w.AddBody(faller) != 0);
+
+    std::vector<TriggerEvent> events;
+    bool got64 = false;
+    for (u32 i = 0; i < 240; ++i)
+    {
+        w.StepFixed();
+        w.TakeTriggerEvents(&events);
+        for (const TriggerEvent& e : events)
+        {
+            if (e.sensorUserData == 0xABCD'0001'2345'6789ull &&
+                e.otherUserData == 0xFFFF'FFFF'0000'0007ull)
+                got64 = true; // 64 bits INTEIROS, sem truncamento
+        }
+        events.clear();
+    }
+    VTEST_CHECK(got64);
+    w.Shutdown();
+}
+
+VTEST(play_trigger_mostra_nomes_reais)
+{
+    // FASE5/P3: o terminal do play mostra os NOMES dos objectos no
+    // evento de trigger ('Volume' disparou com 'Cubo') — antes da
+    // correção mostrava '?' (a geração do ObjectId perdia-se no u32)
+    PlayTestScene t;
+    std::unique_ptr<vygo::vd::DiagnosticsHub> hub =
+        vygo::vd::DiagnosticsHub::CreateDefault(false);
+    t.cmds.CorePlayMode().BindDiagnostics(hub.get());
+
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 120; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+
+    bool nomesReais = false;
+    if (const vygo::vd::RingBufferSink* ring = hub->Ring())
+        for (const vygo::vd::Record& r : ring->Records())
+        {
+            const std::string& m = r.message;
+            const bool temVolume = m.find("TRIGGER: 'Volume'") !=
+                std::string::npos;
+            const bool semInterrogacao =
+                m.find("?") == std::string::npos;
+            if (temVolume && semInterrogacao &&
+                (m.find("disparou com 'Cubo'") != std::string::npos ||
+                 m.find("saiu de 'Cubo'") != std::string::npos))
+            {
+                nomesReais = true;
+                std::printf("    trigger: %s\n", m.c_str());
+                break;
+            }
+        }
+    VTEST_CHECK(nomesReais);
+    t.cmds.StopPlay();
+}
+
 int main()
 {
     return vtest::RunAll("FASE4-Fisica");

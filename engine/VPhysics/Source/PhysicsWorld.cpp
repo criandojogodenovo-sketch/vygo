@@ -160,7 +160,7 @@ struct PhysicsWorld::Impl
     struct Slot
     {
         JPH::BodyID id{};
-        u32 userData = 0;
+        u64 userData = 0; // FASE5/P3: 64-bit (ObjectId.Packed)
         bool sensor = false;
         bool alive = false;
     };
@@ -384,10 +384,11 @@ struct PhysicsWorld::Impl
         }
 
     private:
-        static u32 userDataOf(const JPH::Body& b)
+        static u64 userDataOf(const JPH::Body& b)
         {
-            return static_cast<u32>(
-                static_cast<JPH::uint64>(b.GetUserData()) & 0xFFFF'FFFFu);
+            // FASE5/P3: 64-bit COMPLETO (a máscara &0xFFFF'FFFF antiga
+            // descartava a GERAÇÃO do ObjectId — triggers mostravam '?')
+            return static_cast<u64>(b.GetUserData());
         }
     };
 

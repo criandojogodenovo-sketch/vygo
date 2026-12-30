@@ -88,7 +88,10 @@ struct BodyDef
     /// FASE5/P2: nome do objecto para os AVISOS de falha de forma (o
     /// terminal mostra QUEM ficou sem colisão, não só o motivo).
     const char* debugName = nullptr;
-    u32  userData = 0;        // livre (a camada acima põe o ObjectId)
+    /// FASE5/P3: identificador LIVRE 64-bit — o ObjectId.Packed() da
+    /// VYGO é u64 (geração<<32 | índice); era u32 e a GERAÇÃO perdia-se
+    /// (os triggers mostravam '?' no terminal: o Find falhava).
+    u64  userData = 0;
     ShapeDef shape;
 };
 
@@ -96,8 +99,8 @@ struct BodyDef
 /// tocar (entered=false) um corpo.
 struct TriggerEvent
 {
-    u32  sensorUserData = 0;
-    u32  otherUserData = 0;
+    u64  sensorUserData = 0; // FASE5/P3: u64 (ObjectId.Packed inteiro)
+    u64  otherUserData = 0;
     bool entered = false;
 };
 
