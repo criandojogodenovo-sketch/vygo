@@ -162,6 +162,9 @@ public:
 
 private:
     void DrawToolbar();
+    /// FASE 4 (bloco 4): overlay do MODO JOGO (substitui todos os
+    /// painéis; a cena preenche o ecrã pela câmara da cena).
+    void DrawPlayOverlay();
     void DrawHierarchy();
     void DrawInspector();
     void DrawAddComponentPopup();

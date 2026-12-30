@@ -451,6 +451,11 @@ void Runtime::Shutdown()
 
 void Runtime::PumpCameraInput()
 {
+    // FASE 4 (bloco 4): no MODO PLAY não se orbita — a vista é da
+    // câmara da cena e a orbital fica exactamente como estava (para o
+    // regresso à edição ser sem surpresas).
+    if (m_playCamera) return;
+
     const vp::InputState& in = m_platform->Input();
 
     // ---- M6: arbitragem — um input consumido pela UI do editor ou por um
@@ -596,11 +601,37 @@ void Runtime::RenderOneFrame()
 
     // coleta itens da cena
     std::vector<vr::RenderItem> items;
-    m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
+    vc::math::Mat4 viewProj;
 
-    const vc::math::Mat4 viewProj =
-        m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
-        m_editorCamera.ViewMatrix();
+    // FASE 4 (bloco 4): MODO PLAY pela CÂMARA DA CENA (VCamera activa).
+    // Sem câmara na cena: fallback para a orbital do editor (o jogo não
+    // pode ficar às escuras só porque a cena não tem câmara).
+    vo::VObject* sceneCamObj =
+        m_playCamera ? m_scene->Find(m_scene->ActiveCamera()) : nullptr;
+
+    if (sceneCamObj != nullptr)
+    {
+        const vc::math::Mat4 world = sceneCamObj->WorldMatrix();
+        const vc::math::Mat4 view = vc::math::Mat4::Inverse(world);
+        const f32 aspect = m_renderSystem->Aspect();
+        const vo::VCamera* cam =
+            sceneCamObj->FindComponent<vo::VCamera>();
+        const vc::math::Mat4 proj = (cam != nullptr)
+            ? cam->Projection(aspect)
+            : m_editorCamera.ProjectionMatrix(aspect);
+        viewProj = proj * view;
+        const vc::math::Vec3 eye{world.m[3][0], world.m[3][1],
+                                world.m[3][2]};
+        m_sceneRenderer->CollectFramePlay(
+            *m_scene, {viewProj, eye}, items);
+    }
+    else
+    {
+        m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
+        viewProj =
+            m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
+            m_editorCamera.ViewMatrix();
+    }
 
     m_renderSystem->RenderFrame(items, viewProj, &m_sceneRenderer->textures);
     m_sceneRenderer->gizmos.Clear();

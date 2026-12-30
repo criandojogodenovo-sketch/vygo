@@ -49,6 +49,7 @@ set(VYGO_ENGINE_SOURCES
     VEditor/Source/SceneSerializer.cpp
     VEditor/Source/ProjectManager.cpp
     VEditor/Source/ColliderDrawing.cpp
+    VEditor/Source/PlayMode.cpp
     # VPhysics (FASE 4) — wrapper do Jolt, escondido num pimpl
     VPhysics/Source/PhysicsWorld.cpp
 )

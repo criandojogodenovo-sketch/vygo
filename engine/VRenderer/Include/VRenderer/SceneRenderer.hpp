@@ -39,6 +39,17 @@ public:
                       vo::CameraController& camera,
                       std::vector<RenderItem>& outItems);
 
+    /// FASE 4 (bloco 4): vista do MODO JOGO — câmara VIVIDA da cena
+    /// (matriz já pronta), SEM grelha/eixos/gizmos/colisores (o jogo
+    /// não mostra ferramentas de edição).
+    struct FrameView
+    {
+        vc::math::Mat4 viewProj;
+        vc::math::Vec3 eye;
+    };
+    void CollectFramePlay(vs::SceneManager& scene, const FrameView& view,
+                          std::vector<RenderItem>& outItems);
+
     /// Mesh registry: nomes lógicos → meshes geradas.
     /// ("cube" built-in; assets entram por EnsureAssetUploaded)
     [[nodiscard]] int MeshIdFor(const std::string& name) const;
@@ -84,6 +95,11 @@ public:
     bool RebindAssetMaterials(const std::string& assetPath);
 
 private:
+    /// FASE 4: partes partilhadas edição/jogo (luzes UBO + sólidos)
+    void CollectLights(vs::SceneManager& scene, const vc::math::Vec3& eye);
+    void CollectSolids(vs::SceneManager& scene,
+                       std::vector<RenderItem>& outItems);
+
     RenderSystem* m_rs = nullptr;
 public:
     /// bloco 3: acesso ao RenderSystem (prévia de imagens no ImGui)

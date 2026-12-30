@@ -7,6 +7,7 @@
 #include "VPlatform/PlatformAndroid.hpp"
 #include "VEditor/Editor.hpp"
 #include "VEditor/EditorCommands.hpp" // ETAPA 1: camada de comandos partilhada
+#include "VEditor/PlayMode.hpp"      // FASE 4 (bloco 4): modo play
 #include "VEditor/EditorUI.hpp"
 #include "VEditor/SceneSerializer.hpp"
 #include "VEditor/ProjectManager.hpp"
@@ -14,10 +15,13 @@
 #include "VObjects/Object.hpp"
 #include "VObjects/CameraController.hpp"
 #include "VAssets/AssetManager.hpp"
+#include "VRenderer/Geometry.hpp" // FASE 4: triângulos de malhas builtin
 #include "VEditor/EditorUI.hpp"
 // M6: fonte TTF embutida (Include/VEditor/vygo_editor_font.h, gerada por
 // scripts/gen_editor_font.py) — ImGui escalável por DPI
 #include "VEditor/vygo_editor_font.h"
+
+#include <nlohmann/json.hpp> // FASE 4: comparação normalizada (playtest)
 
 #if defined(VYGO_PLATFORM_SDL3)
 #include <imgui.h>
@@ -84,6 +88,13 @@ EditorApp g_app;
 void EditorBackgroundSave()
 {
     if (!g_app.projectOpen) return;
+    // FASE 4 (bloco 4): a jogar NÃO se grava — a cena tem posições da
+    // física (transitórias). O Stop repõe a cena exacta; gravar depois.
+    if (g_app.commands.IsPlaying())
+    {
+        std::printf("[VYGO] autosave ignorado (a jogar — cena transitoria)\n");
+        return;
+    }
     if (g_app.commands.SaveScene())
         std::printf("[VYGO] autosave: cena gravada (background)\n");
     else
@@ -103,6 +114,9 @@ ved::Tool g_startTool = ved::Tool::Select;
 int g_exposeFrame = -1;
 int g_recreateFrame = -1;
 int g_testFrame = 0;
+// FASE 4 (bloco 4): --playtest (E2E determinístico do modo play)
+bool g_playtest = false;
+int g_playtestShot = 0; // 1=shot pedida, 2=capturar
 
 // --------------------------------------------------------- raio do cursor
 
@@ -161,6 +175,80 @@ ved::Ray CursorRay(int mouseX, int mouseY)
 vc::math::Vec3 EditorMeshExtents(void* user, const std::string& meshName)
 {
     return static_cast<ved::Editor*>(user)->MeshHalfExtentsFor(meshName);
+}
+
+// FASE 4: meia-largura LOCAL de uma malha por nome (picking de bounds
+// REAIS, caixa implícita no play e wireframe de colisores de malha).
+// Builtin: tamanhos conhecidos; importados: bounds do MeshData.
+vc::math::Vec3 AssetMeshExtents(void* user, const std::string& meshName)
+{
+    const auto* am = static_cast<va::AssetManager*>(user);
+    // ETAPA 3: builtins conhecidos (mesma geometria do Geometry.cpp)
+    if (meshName == "capsule") return {0.25f, 0.5f, 0.25f};
+    if (meshName == "plane")   return {0.5f, 0.02f, 0.5f};
+    if (meshName == "torus")   return {0.5f, 0.15f, 0.5f};
+    if (meshName == "cone" || meshName == "cylinder" ||
+        meshName == "sphere" || meshName == "cube" ||
+        meshName.empty())
+        return {0.5f, 0.5f, 0.5f};
+    if (am == nullptr) return {0, 0, 0};
+    const va::AssetHandle h = am->Find(meshName);
+    if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
+    if (std::shared_ptr<va::ImportedModel> m = am->Get(h))
+    {
+        if (!m->data.mesh.bounds.IsValid()) return {0, 0, 0};
+        const vc::math::Vec3 he =
+            (m->data.mesh.bounds.max - m->data.mesh.bounds.min) * 0.5f;
+        // degenerado (plano/linha): garantir espessura mínima
+        return {std::max(he.x, 0.05f), std::max(he.y, 0.05f),
+                std::max(he.z, 0.05f)};
+    }
+    return {0, 0, 0};
+}
+
+// FASE 4 (bloco 4): triângulos de uma malha p/ colisor de malha (estático).
+// Builtins: a MESMA geometria que o renderer desenha. Importados: o
+// MeshData do AssetManager (posições + índices, espaço local do asset).
+bool EditorMeshTriangles(void* user, const std::string& meshName,
+                         std::vector<f32>* out)
+{
+    if (out == nullptr) return false;
+    out->clear();
+    const auto emitPNU = [&](const vr::MeshPNU& mesh)
+    {
+        out->reserve(mesh.indices.size() * 9);
+        for (u32 idx : mesh.indices)
+        {
+            const vr::VertexPNU& v = mesh.vertices[idx];
+            out->push_back(v.x); out->push_back(v.y); out->push_back(v.z);
+        }
+    };
+    if (meshName == "cube") { emitPNU(vr::MakeCubePNU()); return true; }
+    if (meshName == "sphere") { emitPNU(vr::MakeSpherePNU()); return true; }
+    if (meshName == "capsule") { emitPNU(vr::MakeCapsulePNU()); return true; }
+    if (meshName == "plane") { emitPNU(vr::MakePlanePNU()); return true; }
+    if (meshName == "cylinder") { emitPNU(vr::MakeCylinderPNU()); return true; }
+    if (meshName == "cone") { emitPNU(vr::MakeConePNU()); return true; }
+    if (meshName == "torus") { emitPNU(vr::MakeTorusPNU()); return true; }
+
+    auto* am = static_cast<va::AssetManager*>(user);
+    if (am == nullptr) return false;
+    const va::AssetHandle h = am->Find(meshName);
+    if (!h.IsValid()) return false;
+    const std::shared_ptr<va::ImportedModel> model = am->Get(h);
+    if (model == nullptr) return false;
+    const va::MeshData& md = model->data.mesh;
+    if (md.positions.empty() || md.indices.empty()) return false;
+    out->reserve(md.indices.size() * 9);
+    for (u32 idx : md.indices)
+    {
+        const usize p = static_cast<usize>(idx) * 3;
+        if (p + 2 >= md.positions.size()) return false;
+        out->push_back(md.positions[p]);
+        out->push_back(md.positions[p + 1]);
+        out->push_back(md.positions[p + 2]);
+    }
+    return true;
 }
 
 // FASE 4 (bloco 3): wireframes dos V-Collisions no viewport — PARTILHADO
@@ -384,6 +472,25 @@ void EditorFrameHook(void*)
         ++g_testFrame;
     }
 
+    // ---- FASE 4 (bloco 4): MODO PLAY (PARTILHADO Android/desktop) ----
+    // 1. em segundo plano (Android onPause / janela minimizada) a
+    //    simulação PAUSA — nunca avança às escuras;
+    // 2. TickPlay: passo fixo 1/60 (acumulador interno) e sincronização
+    //    física -> VTransform; triggers vão ao terminal (VPH-2xx);
+    // 3. a câmara de render passa a ser a DA CENA (Runtime override) —
+    //    no Stop volta exactamente à câmara orbital do editor.
+    if (g_app.commands.IsPlaying())
+    {
+        if (g_app.runtime->Platform() != nullptr &&
+            g_app.runtime->Platform()->Lifecycle() != vp::AppLifecycle::Running &&
+            g_app.commands.PlayStateNow() == ved::PlayState::Playing)
+        {
+            g_app.commands.PausePlay();
+        }
+        g_app.commands.TickPlay(g_app.runtime->Clock().Frame().delta);
+    }
+    g_app.runtime->SetPlayCameraOverride(g_app.commands.IsPlaying());
+
 #if defined(VYGO_ANDROID)
     // ETAPA 2: NO Android não se desenha Dear ImGui — a UI é Android
     // Views (EditorUi.java) por cima da viewport. Este hook apenas
@@ -463,11 +570,14 @@ void EditorFrameHook(void*)
         }
 
         vr::RenderSystem* rsA = g_app.runtime->Render();
+        // FASE 4 (bloco 4): a jogar NÃO se edita — sem gizmos, sem
+        // selecção por toque, sem colisores no ecrã (invisíveis no jogo).
+        const bool playingA = g_app.commands.IsPlaying();
         // input da viewport: 1 dedo = rato emulado pelo PlatformSDL3
         // (mesmo espaço lógico da UI); toque selecciona, arrasto sobre
         // uma alça do gizmo transforma. A UI Java consome os toques
         // nos painéis (Android Views) — o SDL só vê os da viewport.
-        if (rsA != nullptr)
+        if (rsA != nullptr && !playingA)
         {
             float mx = 0.0f, my = 0.0f;
             SDL_GetMouseState(&mx, &my);
@@ -541,8 +651,11 @@ void EditorFrameHook(void*)
             }
         }
 
-        // gizmos do frame (a UI Java não desenha gizmos — o núcleo sim)
-        if (rsA != nullptr && g_app.runtime->SceneRenderer() != nullptr)
+        // gizmos do frame (a UI Java não desenha gizmos — o núcleo sim).
+        // FASE 4 (bloco 4): no MODO JOGO não há gizmos nem colisores
+        // (invisíveis no jogo) — só a cena pela câmara da cena.
+        if (rsA != nullptr && g_app.runtime->SceneRenderer() != nullptr &&
+            !playingA)
         {
             auto& gizmos = g_app.runtime->SceneRenderer()->gizmos;
             gizmos.Clear();
@@ -552,8 +665,9 @@ void EditorFrameHook(void*)
                 gizmos.AddWorldLine(line.a, line.b, line.color);
         }
         // FASE 4 (bloco 3): wireframes dos colisores (depois do
-        // Clear() dos gizmos — o seleccionado vive na camada overlay)
-        DrawSceneColliders();
+        // Clear() dos gizmos — o seleccionado vive na camada overlay).
+        // A jogar ficam invisíveis.
+        if (!playingA) DrawSceneColliders();
         // 1 dedo orbita / 2 dedos pan+pinça (PumpCameraInput do Runtime,
         // com os gestos já implementados no PlatformSDL3). Suprimir
         // apenas quando um drag do gizmo está ativo.
@@ -599,7 +713,23 @@ void EditorFrameHook(void*)
         case ved::NavTool::Zoom:  g_app.runtime->SetCameraNavMode(vo::CamNav::Zoom);  break;
     }
 
-    if (rs != nullptr)
+    // FASE 4 (bloco 4): MODO JOGO — Esc para parar (o separador Edição
+    // da UI faz o mesmo); F6 pausa/continua. A jogar não se edita.
+    if (g_app.commands.IsPlaying())
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+            g_app.commands.StopPlay();
+        if (ImGui::IsKeyPressed(ImGuiKey_F6))
+        {
+            if (g_app.commands.PlayStateNow() == ved::PlayState::Playing)
+                g_app.commands.PausePlay();
+            else if (g_app.commands.PlayStateNow() ==
+                     ved::PlayState::Paused)
+                g_app.commands.ResumePlay();
+        }
+    }
+
+    if (rs != nullptr && !g_app.commands.IsPlaying())
     {
         // posição em pontos lógicos (mesmo espaço da UI e do CursorRay)
         float mx = 0.0f, my = 0.0f;
@@ -768,17 +898,20 @@ void EditorFrameHook(void*)
     }
 
     // ---- atualizar linhas de gizmo no SceneRenderer
-    if (rs != nullptr && g_app.runtime->SceneRenderer() != nullptr)
+    // FASE 4 (bloco 4): no MODO JOGO não há gizmos nem colisores no
+    // ecrã (invisíveis no jogo) — a câmara é a da cena, sem edição.
+    if (rs != nullptr && g_app.runtime->SceneRenderer() != nullptr &&
+        !g_app.commands.IsPlaying())
     {
         auto& gizmos = g_app.runtime->SceneRenderer()->gizmos;
         gizmos.Clear();
         const vo::CameraController& cam = g_app.runtime->EditorCamera();
         for (const auto& line : g_app.editor.BuildGizmoLines(cam.EyePosition()))
             gizmos.AddWorldLine(line.a, line.b, line.color);
+        // FASE 4 (bloco 3): wireframes dos colisores (o seleccionado
+        // vive na camada overlay dos gizmos)
+        DrawSceneColliders();
     }
-    // FASE 4 (bloco 3): wireframes dos colisores (depois do Clear() dos
-    // gizmos — o seleccionado vive na camada overlay dos gizmos)
-    DrawSceneColliders();
 
     // ---- desenhar a UI (layout em pontos lógicos: M6)
     if (!g_app.noUI)
@@ -902,6 +1035,174 @@ void VYGOStagePrint(const char* fmt, ...)
 } // namespace
 
 #define VYGO_STAGE(msg, ...) VYGOStagePrint((msg), ##__VA_ARGS__)
+
+// ------------------------------------------------------------ FASE 4 (bloco 4)
+// --playtest: E2E determinístico do MODO PLAY (CI). Valida os três
+// aceites da fase: cubo cai e assenta; trigger dispara; Play/Stop repõe
+// a cena EXACTA sem marcar alterações. Os ids de objectos MUDAM no
+// restauro (pool recicla) — compara-se a estrutura com ids normalizados
+// pela ordem de criação (a única coisa que o restauro não preserva).
+static std::string NormalizeSceneJson(const std::string& content)
+{
+    nlohmann::json j;
+    try { j = nlohmann::json::parse(content); }
+    catch (...) { return "JSON_INVALIDO"; }
+    std::unordered_map<u64, u64> remap;
+    if (j.contains("objects") && j["objects"].is_array())
+    {
+        auto& objs = j["objects"];
+        for (usize i = 0; i < objs.size(); ++i)
+            remap[objs[i]["id"].get<u64>()] = static_cast<u64>(i);
+        for (auto& o : objs)
+        {
+            o["id"] = remap[o["id"].get<u64>()];
+            if (!o["parent"].is_null())
+                o["parent"] = remap[o["parent"].get<u64>()];
+        }
+    }
+    if (j.contains("activeCamera") && !j["activeCamera"].is_null())
+        j["activeCamera"] = remap[j["activeCamera"].get<u64>()];
+    return j.dump(2);
+}
+
+/// Executa o teste de play; devolve 0 (pass) ou 1 (fail).
+static int RunPlayTest(vrt::Runtime& runtime)
+{
+    vs::SceneManager& scene = runtime.Scene();
+    ved::EditorCommands& cmds = g_app.commands;
+
+    // ---- cena de teste determinística --------------------------------
+    scene.Clear();
+    scene.SetName("PlayTest");
+
+    // chão: corpo estático + colisor plano (20x20)
+    const vc::ObjectId groundId = scene.CreateObject("Chao");
+    if (vo::VObject* g = scene.Find(groundId))
+    {
+        if (auto* b = g->AddComponent<vo::VBody>()) b->type = 0;
+        if (auto* c = g->AddComponent<vo::VCollider>())
+        {
+            c->shape = 3;
+            c->size = {10.0f, 0.0f, 0.0f};
+        }
+    }
+    // cubo: corpo rígido + colisor caixa, a cair de y=5
+    const vc::ObjectId cubeId = scene.CreateObject("Cubo");
+    if (vo::VObject* cu = scene.Find(cubeId))
+    {
+        if (auto* mr = cu->AddComponent<vo::VMeshRenderer>())
+            mr->meshName = "cube";
+        if (auto* b = cu->AddComponent<vo::VBody>())
+        {
+            b->type = 1; // rígido
+            b->mass = 1.0f;
+        }
+        if (auto* c = cu->AddComponent<vo::VCollider>())
+            c->shape = 0; // caixa 0.5
+        cu->GetTransform()->position = {0.0f, 5.0f, 0.0f};
+    }
+    // volume de trigger (sem corpo): sensor estático em y=0..2
+    const vc::ObjectId trigId = scene.CreateObject("Volume");
+    if (vo::VObject* t = scene.Find(trigId))
+    {
+        if (auto* c = t->AddComponent<vo::VCollider>())
+        {
+            c->shape = 0;
+            c->size = {2.0f, 1.0f, 2.0f};
+            c->trigger = true;
+        }
+        t->GetTransform()->position = {0.0f, 1.0f, 0.0f};
+    }
+    // câmara da cena (o jogo renderiza por AQUI)
+    const vc::ObjectId camId = scene.CreateObject("MainCamera");
+    if (vo::VObject* cam = scene.Find(camId))
+    {
+        cam->AddComponent<vo::VCamera>();
+        cam->GetTransform()->position = {0.0f, 3.0f, 8.0f};
+        cam->GetTransform()->rotation =
+            vc::math::Quat::FromEulerDegrees({-12.0f, 0.0f, 0.0f});
+        scene.SetActiveCamera(camId);
+    }
+
+    std::string antes;
+    if (!ved::SceneSerializer::SaveToString(scene, &antes))
+    {
+        std::printf("PLAYTEST FAIL: snapshot pré-play\n");
+        return 1;
+    }
+    const bool dirtyAntes = cmds.Dirty();
+
+    // ---- PLAY ----------------------------------------------------------
+    // hook activo para os frames REAIS (tick do play + câmara da cena +
+    // auto-pausa); UI desligada (sem ImGui de backend no playtest)
+    {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        g_app.noUI = true;
+        runtime.SetEditorHook(nullptr, EditorFrameHook);
+        runtime.SetBackgroundHook(nullptr,
+                                  [](void*) { EditorBackgroundSave(); });
+    }
+    if (!cmds.EnterPlay())
+    {
+        std::printf("PLAYTEST FAIL: EnterPlay\n");
+        return 1;
+    }
+    const f32 y0 = scene.Find(cubeId)->GetTransform()->position.y;
+
+    // 5 s de simulação determinística (300 passos de 1/60)
+    for (int i = 0; i < 300; ++i) cmds.TickPlay(1.0f / 60.0f);
+    const f32 y1 = scene.Find(cubeId)->GetTransform()->position.y;
+    const bool assentou = (y1 > 0.42f && y1 < 0.60f);
+    std::printf("FISICA TESTE: cubo cai de y=%.2f para y=%.2f -> %s\n",
+                static_cast<double>(y0), static_cast<double>(y1),
+                assentou ? "assentou" : "NAO ASSENTOU");
+
+    // trigger: o cubo atravessa o volume (sensor regista ENTRAR)
+    const u32 eventos = cmds.CorePlayMode().Stats().triggerEvents;
+    const bool disparou = eventos > 0;
+    std::printf("TRIGGER TESTE: %u evento(s) -> %s\n",
+                static_cast<unsigned>(eventos),
+                disparou ? "disparou" : "NAO disparou");
+
+    // alguns frames REAIS pela câmara da cena (valida o caminho de
+    // render do play no E2E; captura para evidência)
+    int rc = runtime.Run();
+    if (g_playtestShot == 1)
+    {
+        if (SaveScreenshot("playtest_jogo.ppm"))
+            std::printf("screenshot do modo play gravado: playtest_jogo.ppm\n");
+    }
+    if (rc != 0) std::printf("PLAYTEST: runtime.Run terminou com %d\n", rc);
+
+    // ---- PARAR repõe a cena exacta ------------------------------------
+    cmds.StopPlay();
+    std::string depois;
+    if (!ved::SceneSerializer::SaveToString(scene, &depois))
+    {
+        std::printf("PLAYTEST FAIL: snapshot pós-stop\n");
+        return 1;
+    }
+    const std::string nAntes = NormalizeSceneJson(antes);
+    const std::string nDepois = NormalizeSceneJson(depois);
+    const bool identica = (nAntes == nDepois);
+    std::printf("PLAY/STOP: cena %s\n",
+                identica ? "IDENTICA (estrutura)" : "ALTERADA (ERRO)");
+    if (!identica)
+    {
+        std::printf("  antes:  %s\n", nAntes.c_str());
+        std::printf("  depois: %s\n", nDepois.c_str());
+    }
+    const bool dirtyOk = (cmds.Dirty() == dirtyAntes);
+    std::printf("DIRTY: %s (antes=%d depois=%d)\n",
+                dirtyOk ? "inalterado" : "MUDOU (ERRO)",
+                dirtyAntes ? 1 : 0, cmds.Dirty() ? 1 : 0);
+
+    const bool pass = assentou && disparou && identica && dirtyOk;
+    std::printf("PLAYTEST %s\n", pass ? "PASS" : "FAIL");
+    ImGui::DestroyContext();
+    return pass ? 0 : 1;
+}
 
 // --------------------------------------------------------------------- main
 
@@ -1038,35 +1339,15 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
 
     // M9/A3: picking com bounds REAIS — importados usam os bounds do
     // modelo (MeshData::bounds), builtin ficam a ±0.5. O provider evita
-    // acoplar o VEditor ao VAssets.
-    g_app.editor.SetMeshHalfExtentsProvider(
-        &g_app.assets, [](void* user, const std::string& meshName)
-                        -> vc::math::Vec3
-    {
-            const auto* am = static_cast<va::AssetManager*>(user);
-            // ETAPA 3: builtins conhecidos (mesma geometria do
-            // Geometry.cpp — primitivas PNU unitárias)
-            if (meshName == "capsule") return {0.25f, 0.5f, 0.25f};
-            if (meshName == "plane")   return {0.5f, 0.02f, 0.5f};
-            if (meshName == "torus")   return {0.5f, 0.15f, 0.5f};
-            if (meshName == "cone" || meshName == "cylinder" ||
-                meshName == "sphere" || meshName == "cube" ||
-                meshName.empty())
-                return {0.5f, 0.5f, 0.5f};
-            const va::AssetHandle h = am->Find(meshName);
-            if (!h.IsValid()) return {0, 0, 0}; // fallback builtin
-            if (std::shared_ptr<va::ImportedModel> m = am->Get(h))
-            {
-                if (!m->data.mesh.bounds.IsValid()) return {0, 0, 0};
-                const vc::math::Vec3 he =
-                    (m->data.mesh.bounds.max - m->data.mesh.bounds.min) * 0.5f;
-                // degenerado (plano/linha): garantir espessura mínima
-                return {std::max(he.x, 0.05f), std::max(he.y, 0.05f),
-                        std::max(he.z, 0.05f)};
-            }
-            return {0, 0, 0};
-        });
-
+    // acoplar o VEditor ao VAssets. FASE 4: a MESMA função serve o play
+    // (caixa implícita) e o wireframe de colisores de malha.
+    g_app.editor.SetMeshHalfExtentsProvider(&g_app.assets,
+                                            AssetMeshExtents);
+    g_app.commands.CorePlayMode().BindDiagnostics(&runtime.Diag());
+    g_app.commands.CorePlayMode().BindMeshExtents(&g_app.assets,
+                                                  AssetMeshExtents);
+    g_app.commands.CorePlayMode().BindMeshTriangles(&g_app.assets,
+                                                    EditorMeshTriangles);
     // ligar o pipeline de assets ao renderer da cena
     if (vr::SceneRenderer* sr = runtime.SceneRenderer(); sr != nullptr)
     {
@@ -1118,6 +1399,18 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
 
     // M7: ferramenta inicial do CLI (--tool) — depois da cena pronta
     g_app.editor.SetTool(g_startTool);
+
+    // FASE 4 (bloco 4): --playtest — E2E do modo play e SAIR (não abre
+    // o ciclo do editor; usado pela CI Linux com xvfb)
+    if (g_playtest)
+    {
+        g_playtestShot = 1;
+        const int rc = RunPlayTest(runtime);
+        g_app.runtime = nullptr;
+        runtime.Shutdown();
+        std::printf("VYGO Editor terminou (playtest %d)\n", rc);
+        return rc;
+    }
 
 #if defined(VYGO_ANDROID)
     // ETAPA 2: interface Android NATIVA (Java Views via EditorJni).
@@ -1335,6 +1628,8 @@ int main(int argc, char** argv)
             else if (t == "scale") g_startTool = ved::Tool::Scale;
             else g_startTool = ved::Tool::Select;
         }
+        else if (std::strcmp(argv[i], "--playtest") == 0)
+            g_playtest = true; // FASE 4: E2E do modo play
         else if (std::strcmp(argv[i], "--expose") == 0 && i + 1 < argc)
             g_exposeFrame = std::atoi(argv[++i]); // B1: teste de restauro
         else if (std::strcmp(argv[i], "--recreate") == 0 && i + 1 < argc)

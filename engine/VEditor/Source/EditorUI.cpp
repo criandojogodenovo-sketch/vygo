@@ -178,6 +178,15 @@ void EditorUI::Draw()
     if (m_editor == nullptr || m_scene == nullptr) return;
     ResetNumericField(); // P1.7: widgets marcam durante o Draw
 
+    // FASE 4 (bloco 4): MODO JOGO — o separador Jogo esconde TODOS os
+    // painéis; a viewport ocupa o ecrã inteiro pela CÂMARA DA CENA e
+    // só fica o overlay de controlos (Pausar/Parar + estatísticas).
+    if (m_commands != nullptr && m_commands->IsPlaying())
+    {
+        DrawPlayOverlay();
+        return;
+    }
+
     DrawToolbar(); // atualiza ToolbarHeight() (M7 FIX D)
 
     const ImVec2 sz = SafeSize();
@@ -605,6 +614,53 @@ void EditorUI::SameLineWrap(f32 nextW)
     // else: sem SameLine => próximo item desce para a linha seguinte
 }
 
+// ------------------------------------------------- FASE 4 (bloco 4)
+// Overlay do MODO JOGO (desktop): substitui toolbar + painéis — a
+// viewport ocupa o ecrã inteiro pela câmara da cena. Play/Pausa/Parar
+// + estatísticas. O Stop (botão ou Esc) repõe a cena exacta e volta ao
+// separador Edição.
+void EditorUI::DrawPlayOverlay()
+{
+    const ImVec2 org = SafeOrigin();
+    ImGui::SetNextWindowPos(ImVec2(org.x + 8.0f, org.y + 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize
+      | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse
+      | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+    if (ImGui::Begin("##vygo-jogo", nullptr, flags))
+    {
+        const bool paused = (m_commands->PlayStateNow()
+                             == ved::PlayState::Paused);
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::TextUnformatted("JOGO");
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextDisabled(paused ? "(pausado)" : "(a jogar)");
+        ImGui::Separator();
+
+        if (ImGui::Button(paused ? "Continuar (F6)" : "Pausar (F6)"))
+        {
+            if (paused) m_commands->ResumePlay();
+            else m_commands->PausePlay();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Parar (Esc)"))
+            m_commands->StopPlay();
+
+        const ved::PlayStats& ps = m_commands->CorePlayMode().Stats();
+        ImGui::TextDisabled("passos %u | %.1f s | triggers %u",
+                            static_cast<unsigned>(ps.physicsSteps),
+                            static_cast<double>(ps.simSeconds),
+                            static_cast<unsigned>(ps.triggerEvents));
+        ImGui::TextDisabled("camera da cena | Esc volta a Edicao");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
 void EditorUI::DrawToolbar()
 {
     const EditorState& st = m_editor->State();
@@ -630,6 +686,25 @@ void EditorUI::DrawToolbar()
         return;
     }
     (void)mobile; // M7: mesmas linhas em ambas; wrap decide a quebra
+
+    // ---- FASE 4 (bloco 4): separador Edição | Jogo -------------------
+    // Edição está activa aqui (a jogar a toolbar não se desenha; o Jogo
+    // desenha o overlay). Jogo => EnterPlay (câmara da cena, física on).
+    {
+        // separadores com estilo de "tab" activa/inactiva
+        ImGui::PushStyleColor(ImGuiCol_Button,
+                              ImVec4(kRed[0], kRed[1], kRed[2], 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 1, 1, 1));
+        if (ImGui::Button("Edicao")) {} // já estamos na Edição
+        ImGui::PopStyleColor(2);
+        SameLineWrap(ButtonWidth("Jogo"));
+        if (ImGui::Button("Jogo"))
+        {
+            if (m_commands != nullptr) m_commands->EnterPlay();
+        }
+        SameLineWrap(8.0f);
+        ImGui::Separator();
+    }
 
     // ---- linha(s) 1: ferramentas de edição (Q/W/E/R intactos)
     struct ToolBtn { Tool tool; const char* label; };

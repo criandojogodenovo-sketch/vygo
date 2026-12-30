@@ -14,6 +14,7 @@
 #include "VCore/Fundamental.hpp"
 #include "VCore/Macros.hpp"
 #include "VEditor/Editor.hpp"
+#include "VEditor/PlayMode.hpp"
 #include "VEditor/ProjectManager.hpp"
 #include "VEditor/SceneSerializer.hpp"
 
@@ -65,14 +66,21 @@ public:
     VYGO_NON_COPYABLE(EditorCommands);
 
     // ------------------------------------------------------------ bind
-    void BindScene(vs::SceneManager* scene) { m_scene = scene; }
+    void BindScene(vs::SceneManager* scene)
+    {
+        m_scene = scene;
+        m_play.BindScene(scene); // FASE 4: o play usa a MESMA cena
+    }
     /// Liga o editor (e a cena dele, se ainda não ligada — defesa
     /// contra testes/integrações que só ligam o editor).
     void BindEditor(Editor* editor)
     {
         m_editor = editor;
         if (m_scene == nullptr && editor != nullptr)
+        {
             m_scene = editor->Scene();
+            m_play.BindScene(m_scene);
+        }
     }
     void BindCamera(vo::CameraController* camera) { m_camera = camera; }
     /// P1 (ponteiro morto): o commands é o DONO PERSISTENTE do ProjectDesc.
@@ -191,10 +199,31 @@ public:
     [[nodiscard]] bool CanRedo() const;
 
     // ------------------------------------------------------- câmara
-    /// Enquadrar o selecionado (botão Foco / tecla F).
+    /// Enquadrar o seleccionado (botão Foco / tecla F).
     void FocusSelected();
     /// Vista inicial (botão Vista / Home).
     void ResetView();
+
+    // ------------------------------------------------------- modo play (FASE 4)
+    /// Fachada única para as DUAS UIs (ImGui e Android Views). O play
+    /// nunca marca a cena como "por guardar": o Stop repõe a cena
+    /// exacta do snapshot feito no EnterPlay.
+    [[nodiscard]] bool EnterPlay();
+    void PausePlay();
+    void ResumePlay();
+    void StopPlay();
+    [[nodiscard]] PlayState PlayStateNow() const
+    {
+        return m_play.State();
+    }
+    [[nodiscard]] bool IsPlaying() const
+    {
+        return m_play.IsActive();
+    }
+    /// Avança a simulação (hook do editor chama por frame com o dt).
+    void TickPlay(f32 dt) { m_play.Tick(dt); }
+    /// Acesso aos providers do play (extensões de malha / triângulos).
+    [[nodiscard]] PlayMode& CorePlayMode() { return m_play; }
 
     // ------------------------------------------------------- estado
     void SetTool(Tool t);
@@ -213,6 +242,7 @@ private:
     vs::SceneManager*       m_scene = nullptr;
     Editor*                 m_editor = nullptr;
     vo::CameraController*   m_camera = nullptr;
+    PlayMode                m_play; // FASE 4 (bloco 4)
     // P1: cópia PROFUNDA detida pelo commands — o ponteiro passa a ser
     // sempre &m_ownedProject (ou nullptr). O caller nunca precisa de
     // manter o ProjectDesc vivo.

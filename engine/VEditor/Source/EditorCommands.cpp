@@ -139,6 +139,9 @@ bool EditorCommands::SwitchProject(const std::string& rootDir,
                                    void* rebindUser)
 {
     if (m_scene == nullptr) return false;
+    // FASE 4 (bloco 4): nunca trocar de projeto A MEIO do play — o
+    // snapshot pertence à cena anterior. Pára e repõe primeiro.
+    if (m_play.IsActive()) m_play.StopPlay();
 
     // 1. gravar o projeto atual (autosave da troca — nada se perde)
     if (m_project != nullptr && m_dirty) SaveScene();
@@ -532,6 +535,29 @@ void EditorCommands::SetMeshHalfExtentsProvider(
     void* user, Editor::MeshHalfExtentsFn fn)
 {
     if (m_editor != nullptr) m_editor->SetMeshHalfExtentsProvider(user, fn);
+}
+
+// --------------------------------------------- FASE 4 (bloco 4): modo play
+// Fachada única para ImGui (desktop) e JNI (Android). O play NUNCA marca
+// a cena por guardar: as mutações da física não passam por NotifyChanged
+// e o StopPlay repõe a cena EXACTA do snapshot.
+
+bool EditorCommands::EnterPlay()
+{
+    m_play.BindScene(m_scene);
+    return m_play.EnterPlay();
+}
+
+void EditorCommands::PausePlay()   { m_play.PausePlay(); }
+void EditorCommands::ResumePlay()  { m_play.ResumePlay(); }
+void EditorCommands::StopPlay()
+{
+    m_play.StopPlay();
+    // Os objectos do restauro têm ids NOVOS (o pool recicla) — o
+    // histórico de undo referenciava os antigos (aplicar undo de
+    // criar/apagar recriaria objectos duplicados na cena reposta).
+    // Decisão documentada: o Stop repõe a cena, não a história.
+    if (m_editor != nullptr) m_editor->ResetForScene();
 }
 
 } // namespace vygo::ved

@@ -95,137 +95,8 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
         outItems.push_back(axes);
     }
 
-    // ---- luzes da cena (5A.4): coletar VLight ativos → UBO global
-    if (m_rs != nullptr && m_rs->LightsReady())
-    {
-        RenderSystem::ShaderLight lights[RenderSystem::kMaxShaderLights];
-        u32 nLights = 0;
-        vc::math::Vec3 ambient{0.06f, 0.06f, 0.07f};
-        scene.ForEach([&](vo::VObject* obj)
-        {
-            if (nLights >= RenderSystem::kMaxShaderLights) return;
-            vo::VLight* l = obj->FindComponent<vo::VLight>();
-            if (l == nullptr || !l->enabled || !l->Enabled()) return;
-
-            const vc::math::Mat4 world = obj->WorldMatrix();
-            RenderSystem::ShaderLight& sl = lights[nLights];
-            // ETAPA 4 (bug de raiz): a convenção da Mat4 é m[LINHA][COL],
-            // translação em m[3][0..2] (ver Compose/LookAt). As leituras
-            // anteriores m[0][3]..m[2][3] estavam TRANSPOSTAS => as luzes
-            // point/spot eram sempre renderizadas NA ORIGEM.
-            const vc::math::Vec3 worldPos =
-                vc::math::Vec3(world.m[3][0], world.m[3][1], world.m[3][2]);
-
-            switch (l->type)
-            {
-                case 0: // directional: direção dos raios
-                {
-                    const vc::math::Quat q = obj->GetTransform()->rotation;
-                    const vc::math::Vec3 d =
-                        q.Rotate(l->localDirection).Normalized();
-                    sl.posDirType = vc::math::Vec4(d, 0.0f);
-                    sl.colorRange = vc::math::Vec4(
-                        l->color * l->intensity, 0.0f);
-                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
-                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
-                    break;
-                }
-                case 1: // point
-                    sl.posDirType = vc::math::Vec4(worldPos, 1.0f);
-                    sl.colorRange = vc::math::Vec4(
-                        l->color * l->intensity, l->range);
-                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
-                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
-                    break;
-                default: // spot — bloco 7: o cone INTERNO chega ao shader
-                {
-                    const vc::math::Quat q = obj->GetTransform()->rotation;
-                    const vc::math::Vec3 d =
-                        q.Rotate(l->localDirection).Normalized();
-                    sl.posDirType = vc::math::Vec4(worldPos, 2.0f);
-                    sl.colorRange = vc::math::Vec4(
-                        l->color * l->intensity, l->range);
-                    const f32 outer =
-                        std::cos(vc::math::Radians(l->outerCutoffDeg));
-                    const f32 inner =
-                        std::cos(vc::math::Radians(l->innerCutoffDeg));
-                    sl.dirCutoff = vc::math::Vec4(d, outer);
-                    sl.coneInner = vc::math::Vec4(0, 0, 0, inner);
-                    break;
-                }
-            }
-            ++nLights;
-        });
-        // A4: a posição da câmara vai no extra do UBO (V do PBR)
-        m_rs->SetLights(lights, nLights, ambient, camera.EyePosition());
-    }
-
-    // ---- sólidos: VObjects com VMeshRenderer
-    scene.ForEach([&](vo::VObject* obj)
-    {
-        vo::VMeshRenderer* mr = obj->FindComponent<vo::VMeshRenderer>();
-        if (mr == nullptr || !mr->IsRenderable() || !mr->Enabled()) return;
-
-        // asset importado? (meshName é caminho relativo de asset em cache)
-        if (m_assets != nullptr)
-        {
-            va::AssetHandle ah = m_assets->Find(mr->meshName);
-            // B6: import LAZY — ao REABRIR um projecto o cache nasce vazio e
-            // os objectos importados desenhavam o mesh fallback ("cube").
-            // Caminho de asset não-builtin sem cache => importa agora
-            // (uma vez; o cache serve as frames seguintes).
-            if (!ah.IsValid())
-            {
-                const std::string& mn = mr->meshName;
-                const bool isAssetPath =
-                    mn.size() > 4 && (mn.find(".glb") != std::string::npos ||
-                                      mn.find(".gltf") != std::string::npos ||
-                                      mn.find(".v3d") != std::string::npos);
-                if (isAssetPath)
-                {
-                    std::printf("[VYGO] B6: import lazy ao reabrir: %s\n",
-                                mn.c_str());
-                    m_assets->ImportModel(mn);
-                    ah = m_assets->Find(mn);
-                }
-            }
-            if (ah.IsValid())
-            {
-                if (std::shared_ptr<va::ImportedModel> model = m_assets->Get(ah))
-                {
-                    const int meshId = EnsureAssetUploaded(mr->meshName);
-                    if (meshId >= 0)
-                    {
-                        // uma RenderItem por submesh (material próprio)
-                        const va::MeshData& md = model->data.mesh;
-                        for (u32 si = 0; si < md.submeshes.size(); ++si)
-                        {
-                            const va::SubMeshData& sm = md.submeshes[si];
-                            RenderItem item;
-                            item.model = obj->WorldMatrix();
-                            item.meshId = meshId;
-                            item.isLine = false;
-                            item.color = {1, 1, 1};
-                            item.materialId = MaterialIdFor(mr->meshName,
-                                                            sm.materialIndex);
-                            item.submeshBaseIndex = sm.firstIndex;
-                            item.submeshIndexCount = sm.indexCount;
-                            outItems.push_back(item);
-                        }
-                        return; // servido pelo pipeline PBR
-                    }
-                }
-            }
-        }
-
-        // clássico: mesh built-in pelo nome
-        RenderItem item;
-        item.model = obj->WorldMatrix();
-        item.meshId = MeshIdFor(mr->meshName);
-        item.isLine = false;
-        item.color = {1.0f, 1.0f, 1.0f};
-        outItems.push_back(item);
-    });
+    // ---- luzes UBO (partilhado edição/jogo)
+    CollectLights(scene, camera.EyePosition());
 
     // ---- ETAPA 3: helpers de câmara/luz na viewport (tocáveis).
     // Ícones vectoriais em linhas (sem depth) na posição do objecto:
@@ -453,6 +324,162 @@ void SceneRenderer::CollectFrame(vs::SceneManager& scene,
             outItems.push_back(ci);
         }
     }
+}
+
+// --------------------------------------------- FASE 4 (bloco 4)
+// Luzes UBO — partilhado pela edição (câmara orbital) e pelo jogo
+// (câmara da cena). O olho alimenta o UBO do PBR.
+void SceneRenderer::CollectLights(vs::SceneManager& scene,
+                                  const vc::math::Vec3& eye)
+{
+    // ---- luzes da cena (5A.4): coletar VLight ativos → UBO global
+    if (m_rs != nullptr && m_rs->LightsReady())
+    {
+        RenderSystem::ShaderLight lights[RenderSystem::kMaxShaderLights];
+        u32 nLights = 0;
+        vc::math::Vec3 ambient{0.06f, 0.06f, 0.07f};
+        scene.ForEach([&](vo::VObject* obj)
+        {
+            if (nLights >= RenderSystem::kMaxShaderLights) return;
+            vo::VLight* l = obj->FindComponent<vo::VLight>();
+            if (l == nullptr || !l->enabled || !l->Enabled()) return;
+
+            const vc::math::Mat4 world = obj->WorldMatrix();
+            RenderSystem::ShaderLight& sl = lights[nLights];
+            // ETAPA 4 (bug de raiz): a convenção da Mat4 é m[LINHA][COL],
+            // translação em m[3][0..2] (ver Compose/LookAt). As leituras
+            // anteriores m[0][3]..m[2][3] estavam TRANSPOSTAS => as luzes
+            // point/spot eram sempre renderizadas NA ORIGEM.
+            const vc::math::Vec3 worldPos =
+                vc::math::Vec3(world.m[3][0], world.m[3][1], world.m[3][2]);
+
+            switch (l->type)
+            {
+                case 0: // directional: direção dos raios
+                {
+                    const vc::math::Quat q = obj->GetTransform()->rotation;
+                    const vc::math::Vec3 d =
+                        q.Rotate(l->localDirection).Normalized();
+                    sl.posDirType = vc::math::Vec4(d, 0.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, 0.0f);
+                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
+                    break;
+                }
+                case 1: // point
+                    sl.posDirType = vc::math::Vec4(worldPos, 1.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, l->range);
+                    sl.dirCutoff = vc::math::Vec4(vc::math::Vec3(0, 0, 1), 0.9f);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, 0.9995f);
+                    break;
+                default: // spot — bloco 7: o cone INTERNO chega ao shader
+                {
+                    const vc::math::Quat q = obj->GetTransform()->rotation;
+                    const vc::math::Vec3 d =
+                        q.Rotate(l->localDirection).Normalized();
+                    sl.posDirType = vc::math::Vec4(worldPos, 2.0f);
+                    sl.colorRange = vc::math::Vec4(
+                        l->color * l->intensity, l->range);
+                    const f32 outer =
+                        std::cos(vc::math::Radians(l->outerCutoffDeg));
+                    const f32 inner =
+                        std::cos(vc::math::Radians(l->innerCutoffDeg));
+                    sl.dirCutoff = vc::math::Vec4(d, outer);
+                    sl.coneInner = vc::math::Vec4(0, 0, 0, inner);
+                    break;
+                }
+            }
+            ++nLights;
+        });
+        // A4: a posição da câmara vai no extra do UBO (V do PBR)
+        m_rs->SetLights(lights, nLights, ambient, eye);
+    }
+
+}
+
+// Sólidos (VMeshRenderer) — idem, partilhado edição/jogo.
+void SceneRenderer::CollectSolids(vs::SceneManager& scene,
+                                   std::vector<RenderItem>& outItems)
+{
+    // ---- sólidos: VObjects com VMeshRenderer
+    scene.ForEach([&](vo::VObject* obj)
+    {
+        vo::VMeshRenderer* mr = obj->FindComponent<vo::VMeshRenderer>();
+        if (mr == nullptr || !mr->IsRenderable() || !mr->Enabled()) return;
+
+        // asset importado? (meshName é caminho relativo de asset em cache)
+        if (m_assets != nullptr)
+        {
+            va::AssetHandle ah = m_assets->Find(mr->meshName);
+            // B6: import LAZY — ao REABRIR um projecto o cache nasce vazio e
+            // os objectos importados desenhavam o mesh fallback ("cube").
+            // Caminho de asset não-builtin sem cache => importa agora
+            // (uma vez; o cache serve as frames seguintes).
+            if (!ah.IsValid())
+            {
+                const std::string& mn = mr->meshName;
+                const bool isAssetPath =
+                    mn.size() > 4 && (mn.find(".glb") != std::string::npos ||
+                                      mn.find(".gltf") != std::string::npos ||
+                                      mn.find(".v3d") != std::string::npos);
+                if (isAssetPath)
+                {
+                    std::printf("[VYGO] B6: import lazy ao reabrir: %s\n",
+                                mn.c_str());
+                    m_assets->ImportModel(mn);
+                    ah = m_assets->Find(mn);
+                }
+            }
+            if (ah.IsValid())
+            {
+                if (std::shared_ptr<va::ImportedModel> model = m_assets->Get(ah))
+                {
+                    const int meshId = EnsureAssetUploaded(mr->meshName);
+                    if (meshId >= 0)
+                    {
+                        // uma RenderItem por submesh (material próprio)
+                        const va::MeshData& md = model->data.mesh;
+                        for (u32 si = 0; si < md.submeshes.size(); ++si)
+                        {
+                            const va::SubMeshData& sm = md.submeshes[si];
+                            RenderItem item;
+                            item.model = obj->WorldMatrix();
+                            item.meshId = meshId;
+                            item.isLine = false;
+                            item.color = {1, 1, 1};
+                            item.materialId = MaterialIdFor(mr->meshName,
+                                                            sm.materialIndex);
+                            item.submeshBaseIndex = sm.firstIndex;
+                            item.submeshIndexCount = sm.indexCount;
+                            outItems.push_back(item);
+                        }
+                        return; // servido pelo pipeline PBR
+                    }
+                }
+            }
+        }
+
+        // clássico: mesh built-in pelo nome
+        RenderItem item;
+        item.model = obj->WorldMatrix();
+        item.meshId = MeshIdFor(mr->meshName);
+        item.isLine = false;
+        item.color = {1.0f, 1.0f, 1.0f};
+        outItems.push_back(item);
+    });
+}
+
+// FASE 4 (bloco 4): MODO JOGO — SEM grelha/eixos/gizmos/colisores
+// (invisíveis no jogo) e SEM helpers de edição; câmara da cena.
+void SceneRenderer::CollectFramePlay(vs::SceneManager& scene,
+                                     const FrameView& view,
+                                     std::vector<RenderItem>& outItems)
+{
+    outItems.clear();
+    CollectLights(scene, view.eye);
+    CollectSolids(scene, outItems);
 }
 
 // ======================================================== assets (Marco 4)

@@ -95,6 +95,11 @@ public final class EditorJni {
     public static native void setColliderTrigger(long packedId, boolean on);
     public static native void setColliderMesh(long packedId, String mesh);
     public static native void setCollidersVisible(boolean on);
+
+    // FASE 4 (bloco 4): modo play (ecrã inteiro, mesma Activity)
+    public static native void play();
+    public static native void pausePlay();
+    public static native void stopPlay();
     /** Adiciona componente: "mesh" | "camera" | "light_dir" |
      *  "light_point" | "light_spot". Devolve true se adicionou. */
     public static native boolean addComponent(long packedId, String type);

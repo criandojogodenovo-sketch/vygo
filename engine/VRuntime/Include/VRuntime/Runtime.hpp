@@ -146,6 +146,13 @@ public:
     /// B5: modo de navegação activo (Orbit/Pan/Zoom) — snapshot Android.
     [[nodiscard]] vo::CamNav CameraNavMode() const { return m_cameraNavMode; }
 
+    /// FASE 4 (bloco 4): MODO PLAY — renderizar pela CÂMARA DA CENA
+    /// (VCamera activa; fallback para a orbital se a cena não tiver).
+    /// Em play também NÃO se orbita (o input da câmara do editor fica
+    /// congelado para a vista reaparecer igual no fim do jogo).
+    void SetPlayCameraOverride(bool on) { m_playCamera = on; }
+    [[nodiscard]] bool PlayCameraOverride() const { return m_playCamera; }
+
     /// Relatório textual de estado (para arranque e testes).
     [[nodiscard]] std::string StatusReport() const;
 
@@ -184,6 +191,8 @@ private:
 
     // M6: câmara suprimida neste frame (UI/drag ativo)
     bool m_cameraSuppressed = false;
+    // FASE 4 (bloco 4): render/input pela câmara da cena (modo play)
+    bool m_playCamera = false;
     // M6: ferramenta de navegação (Orbit/Pan/Zoom) da toolbar
     vo::CamNav m_cameraNavMode = vo::CamNav::Orbit;
     // M6: estado do pinch/pan de 2 dedos — por instância (não static):

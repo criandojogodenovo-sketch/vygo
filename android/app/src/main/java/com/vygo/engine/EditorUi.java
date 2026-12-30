@@ -74,6 +74,14 @@ public final class EditorUi {
     // views principais
     private LinearLayout root;
     private LinearLayout hierPanel, inspPanel, bottomSheet;
+    // FASE 4 (bloco 4): modo play — topbar/barras laterais escondem-se
+    // (ecrã inteiro na MESMA janela, sem nova Activity) e um overlay
+    // discreto (pausar/parar/terminal) fica por cima da viewport.
+    private LinearLayout topBar;
+    private ScrollView leftScroll;
+    private LinearLayout playBar;
+    private int playBtnPauseId, playBtnStopId, playBtnTermId;
+    private int playMode = 0; // 0 parado / 1 a jogar / 2 pausado (poll)
     private TextView dirtyMark, countLabel;
     private Button btnUndo, btnRedo;
     private LinearLayout hierList, inspContent, terminalList, assetsList;
@@ -110,7 +118,7 @@ public final class EditorUi {
         root.setOrientation(LinearLayout.VERTICAL);
 
         // barra de topo (48dp, largura total)
-        LinearLayout topBar = buildTopBar();
+        topBar = buildTopBar();
 
         // linha do meio: [esquerda][hierarquia][viewport][inspector]
         LinearLayout midRow = new LinearLayout(activity);
@@ -119,7 +127,7 @@ public final class EditorUi {
         // P6: barra lateral com SCROLL real — os botões têm ALTURA FIXA
         // (54dp) dentro do ScrollView; com peso (layout weight) eles
         // encolhiam para caber e o ScrollView nunca scrollava.
-        ScrollView leftScroll = new ScrollView(activity);
+        leftScroll = new ScrollView(activity);
         leftScroll.setBackgroundColor(COL_PANEL);
         leftScroll.setFillViewport(true);
         LinearLayout leftBar = buildLeftBar();
@@ -235,11 +243,17 @@ public final class EditorUi {
         ImageView colBtn = iconToggleButton("colliders", b -> {
             collidersOn = !collidersOn;
             EditorJni.setCollidersVisible(collidersOn);
-            highlightIconButton(colBtn.getId(), collidersOn);
+            highlightIconButton(b.getId(), collidersOn);
         });
         colBtn.setId(View.generateViewId());
         collidersBtnId = colBtn.getId();
         bar.addView(colBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        // FASE 4 (bloco 4): JOGAR — ecrã inteiro pela câmara da cena
+        // (mesma janela, sem nova Activity; o Play/Pausa/Parar passam
+        // para o overlay do play)
+        ImageView playBtn = iconToggleButton("play", b -> EditorJni.play());
+        playBtn.setColorFilter(COL_ACCENT); // ação principal em destaque
+        bar.addView(playBtn, sized(dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
@@ -725,17 +739,36 @@ public final class EditorUi {
     }
 
     private void applyPanelSizes() {
+        // FASE 4 (bloco 4): MODO JOGO = ecrã inteiro na mesma janela —
+        // topbar/barras/painéis escondidos; só o overlay do play fica
+        // (pausar/parar/terminal). O rect da viewport passa a ser a
+        // janela inteira (pushViewportRect abaixo).
+        final boolean inPlay = playMode != 0;
+        if (topBar != null) {
+            topBar.getLayoutParams().height =
+                    inPlay ? 0 : dp(TOP_BAR_DP);
+            topBar.requestLayout();
+        }
+        if (leftScroll != null) {
+            leftScroll.getLayoutParams().width =
+                    inPlay ? 0 : dp(LEFT_BAR_DP);
+            leftScroll.requestLayout();
+        }
+        if (playBar != null)
+            playBar.setVisibility(inPlay ? View.VISIBLE : View.GONE);
         // P6: SÓ UM PAINEL GRANDE (hierarquia XOR inspector) — ambos
         // abertos comiam 412dp dos 800dp do ecrã base e a viewport
         // ficava numa tira. A regra aplica-se também ao layout
         // persistido antigo (migração na leitura).
         if (hierOpen && inspOpen) inspOpen = false;
         if (hierPanel != null) {
-            hierPanel.getLayoutParams().width = hierOpen ? dp(180) : 0;
+            hierPanel.getLayoutParams().width =
+                    inPlay ? 0 : (hierOpen ? dp(180) : 0);
             hierPanel.requestLayout();
         }
         if (inspPanel != null) {
-            inspPanel.getLayoutParams().width = inspOpen ? dp(232) : 0;
+            inspPanel.getLayoutParams().width =
+                    inPlay ? 0 : (inspOpen ? dp(232) : 0);
             inspPanel.requestLayout();
         }
         if (bottomSheet != null) {
@@ -1791,6 +1824,32 @@ public final class EditorUi {
         // SDLSurface (viewport Vulkan) por baixo. Só os botões/labels
         // abaixo consomem os seus próprios toques.
 
+        // FASE 4 (bloco 4): barra do MODO JOGO — pausar/parar/terminal
+        // por cima da viewport (a jogar, o resto da UI esconde-se).
+        playBar = new LinearLayout(activity);
+        playBar.setOrientation(LinearLayout.HORIZONTAL);
+        playBar.setBackgroundColor(0xCC1E2127); // painel semi-transparente
+        playBar.setPadding(dp(6), dp(4), dp(6), dp(4));
+        ImageView pauseBtn = iconToggleButton("pause", b -> EditorJni.pausePlay());
+        pauseBtn.setId(View.generateViewId());
+        playBtnPauseId = pauseBtn.getId();
+        playBar.addView(pauseBtn, sized(dp(46), dp(42)));
+        ImageView stopBtn = iconToggleButton("stop", b -> EditorJni.stopPlay());
+        stopBtn.setId(View.generateViewId());
+        playBtnStopId = stopBtn.getId();
+        playBar.addView(stopBtn, sized(dp(46), dp(42)));
+        ImageView termBtn = iconToggleButton("terminal", b -> setBottomTab(0, true));
+        termBtn.setId(View.generateViewId());
+        playBtnTermId = termBtn.getId();
+        playBar.addView(termBtn, sized(dp(46), dp(42)));
+        playBar.setVisibility(View.GONE); // só quando playMode != 0
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        pp.setMargins(0, dp(6), 0, 0);
+        overlay.addView(playBar, pp);
+
         // contador de objectos (canto superior esquerdo)
         countLabel = textView("0 objectos", 12, COL_TEXT_DIM);
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(
@@ -1904,6 +1963,17 @@ public final class EditorUi {
                     highlightNav(navBtnIds[i], i == nav);
                 // FASE 4 (bloco 3): colisores visíveis (sync núcleo -> UI)
                 collidersOn = st.optInt("colliders", 1) == 1;
+                // FASE 4 (bloco 4): modo play — ecrã inteiro quando muda
+                final int pm = st.optInt("playMode", 0);
+                if (pm != playMode)
+                {
+                    playMode = pm;
+                    applyPanelSizes();
+                }
+                if (playBar != null)
+                {
+                    highlightIconButton(playBtnPauseId, playMode == 2);
+                }
                 // P6: estado dos toggles de painel (activo = acento)
                 updateToggleStates();
             }

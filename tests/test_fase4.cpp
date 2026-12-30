@@ -9,13 +9,18 @@
 #include "VPhysics/PhysicsWorld.hpp"
 #include "VEditor/Editor.hpp"
 #include "VEditor/ColliderDrawing.hpp"
+#include "VEditor/EditorCommands.hpp"
+#include "VEditor/PlayMode.hpp"
 #include "VEditor/SceneSerializer.hpp"
 #include "VScene/Scene.hpp"
 #include "VObjects/Object.hpp"
 #include "VRenderer/Gizmos.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 using namespace vygo;
 using namespace vygo::vph;
@@ -676,6 +681,225 @@ VTEST(colisor_picking_sem_mesh)
     // raio que passa longe: não apanha
     ray.origin = {50.0f, 5.0f, 50.0f};
     VTEST_CHECK(ed.PickObject(ray) == vc::kInvalidObjectId);
+}
+
+
+// ------------------------------------------------- bloco 4: MODO PLAY
+// (via EditorCommands — a MESMA fachada das duas UIs)
+
+namespace
+{
+
+/// cena de play determinística: chão plano + cubo rígido + trigger
+struct PlayTestScene
+{
+    vs::SceneManager scene{"PlayT"};
+    ved::Editor ed;
+    ved::EditorCommands cmds;
+    vc::ObjectId ground{};
+    vc::ObjectId cube{};
+    vc::ObjectId trig{};
+    vc::ObjectId cam{};
+
+    PlayTestScene()
+    {
+        ed.BindScene(&scene);
+        cmds.BindScene(&scene);
+        cmds.BindEditor(&ed);
+
+        ground = scene.CreateObject("Chao");
+        if (auto* g = scene.Find(ground))
+        {
+            if (auto* b = g->AddComponent<vygo::vo::VBody>()) b->type = 0;
+            if (auto* c = g->AddComponent<vygo::vo::VCollider>())
+            {
+                c->shape = 3;
+                c->size = {10.0f, 0.0f, 0.0f};
+            }
+        }
+        cube = scene.CreateObject("Cubo");
+        if (auto* o = scene.Find(cube))
+        {
+            if (auto* mr = o->AddComponent<vygo::vo::VMeshRenderer>())
+                mr->meshName = "cube";
+            if (auto* b = o->AddComponent<vygo::vo::VBody>()) b->type = 1;
+            if (auto* c = o->AddComponent<vygo::vo::VCollider>())
+                c->shape = 0;
+            o->GetTransform()->position = {0.0f, 5.0f, 0.0f};
+        }
+        trig = scene.CreateObject("Volume");
+        if (auto* o = scene.Find(trig))
+        {
+            if (auto* c = o->AddComponent<vygo::vo::VCollider>())
+            {
+                c->shape = 0;
+                c->size = {2.0f, 1.0f, 2.0f};
+                c->trigger = true;
+            }
+            o->GetTransform()->position = {0.0f, 1.0f, 0.0f};
+        }
+        cam = scene.CreateObject("MainCamera");
+        if (auto* o = scene.Find(cam))
+        {
+            o->AddComponent<vygo::vo::VCamera>();
+            o->GetTransform()->position = {0.0f, 3.0f, 8.0f};
+            scene.SetActiveCamera(cam);
+        }
+    }
+};
+
+/// comparação de cenas com ids NORMALIZADOS (o restauro cria ids novos;
+/// a estrutura é o que tem de ficar igual)
+[[nodiscard]] std::string Normalize(const std::string& content)
+{
+    nlohmann::json j;
+    try { j = nlohmann::json::parse(content); }
+    catch (...) { return "JSON_INVALIDO"; }
+    std::unordered_map<u64, u64> remap;
+    if (j.contains("objects") && j["objects"].is_array())
+    {
+        auto& objs = j["objects"];
+        for (std::size_t i = 0; i < objs.size(); ++i)
+            remap[objs[i]["id"].get<u64>()] = static_cast<u64>(i);
+        for (auto& o : objs)
+        {
+            o["id"] = remap[o["id"].get<u64>()];
+            if (!o["parent"].is_null())
+                o["parent"] = remap[o["parent"].get<u64>()];
+        }
+    }
+    if (j.contains("activeCamera") && !j["activeCamera"].is_null())
+        j["activeCamera"] = remap[j["activeCamera"].get<u64>()];
+    return j.dump(2);
+}
+
+} // namespace
+
+VTEST(play_cubo_cai_e_assenta)
+{
+    PlayTestScene t;
+    VTEST_CHECK(t.cmds.EnterPlay());
+    VTEST_CHECK(t.cmds.PlayStateNow() == ved::PlayState::Playing);
+
+    for (int i = 0; i < 300; ++i) t.cmds.TickPlay(1.0f / 60.0f); // 5 s
+
+    const f32 y = t.scene.Find(t.cube)->GetTransform()->position.y;
+    std::printf("    cubo após 5 s: y=%.3f (esperado ~0.5)\n",
+                static_cast<double>(y));
+    VTEST_CHECK(y > 0.42f && y < 0.60f);
+    VTEST_CHECK(t.cmds.CorePlayMode().Stats().physicsSteps >= 290);
+    t.cmds.StopPlay();
+    VTEST_CHECK(t.cmds.PlayStateNow() == ved::PlayState::Stopped);
+}
+
+VTEST(play_trigger_dispara)
+{
+    PlayTestScene t;
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 120; ++i) t.cmds.TickPlay(1.0f / 60.0f); // 2 s
+    const u32 ev = t.cmds.CorePlayMode().Stats().triggerEvents;
+    std::printf("    eventos de trigger: %u\n", static_cast<unsigned>(ev));
+    VTEST_CHECK(ev > 0);
+    t.cmds.StopPlay();
+}
+
+VTEST(play_stop_restauro_exacto_e_dirty)
+{
+    PlayTestScene t;
+    // altera algo antes (dirty fica marcado — o play não pode mexer-lhe)
+    t.ed.Select(t.cube);
+    t.cmds.RenameSelected("CuboGrande");
+    const bool dirtyAntes = t.cmds.Dirty();
+
+    std::string antes;
+    VTEST_CHECK(ved::SceneSerializer::SaveToString(t.scene, &antes));
+
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 180; ++i) t.cmds.TickPlay(1.0f / 60.0f); // 3 s
+    t.cmds.StopPlay();
+
+    std::string depois;
+    VTEST_CHECK(ved::SceneSerializer::SaveToString(t.scene, &depois));
+
+    // estrutura idêntica (ids normalizados pela ordem de criação)
+    const bool igual = (Normalize(antes) == Normalize(depois));
+    std::printf("    cena após play/stop: %s\n",
+                igual ? "IDENTICA" : "ALTERADA");
+    VTEST_CHECK(igual);
+    // dirty INALTERADO pelo ciclo play/stop
+    VTEST_CHECK(t.cmds.Dirty() == dirtyAntes);
+    // o nome editado antes do play sobreviveu ao restauro
+    VTEST_CHECK(t.scene.FindByName("CuboGrande") != nullptr);
+}
+
+VTEST(play_pausa_congela)
+{
+    PlayTestScene t;
+    VTEST_CHECK(t.cmds.EnterPlay());
+    t.cmds.PausePlay();
+    VTEST_CHECK(t.cmds.PlayStateNow() == ved::PlayState::Paused);
+    const f32 yPausa =
+        t.scene.Find(t.cube)->GetTransform()->position.y;
+    for (int i = 0; i < 120; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+    const f32 y2 =
+        t.scene.Find(t.cube)->GetTransform()->position.y;
+    VTEST_CHECK(std::abs(y2 - yPausa) < 0.001f); // congelado
+    t.cmds.ResumePlay();
+    VTEST_CHECK(t.cmds.PlayStateNow() == ved::PlayState::Playing);
+    for (int i = 0; i < 60; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+    const f32 y3 =
+        t.scene.Find(t.cube)->GetTransform()->position.y;
+    VTEST_CHECK(y3 < yPausa - 0.1f); // retomou a queda
+    t.cmds.StopPlay();
+}
+
+VTEST(play_gravidade_por_corpo_e_desligados)
+{
+    PlayTestScene t;
+    // corpo com gravidade DESLIGADA: não cai
+    if (auto* o = t.scene.Find(t.cube))
+        o->FindComponent<vygo::vo::VBody>()->gravityOn = false;
+    // corpo DESACTIVADO: nem entra no mundo
+    if (auto* o = t.scene.Find(t.ground))
+        o->FindComponent<vygo::vo::VBody>()->SetEnabled(false);
+
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 60; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+    const f32 y =
+        t.scene.Find(t.cube)->GetTransform()->position.y;
+    VTEST_CHECK(std::abs(y - 5.0f) < 0.01f); // no ar
+    t.cmds.StopPlay();
+}
+
+VTEST(play_malha_forca_estatica)
+{
+    PlayTestScene t;
+    // colisor de MALHA num corpo rígido: rebaixado a estático (nunca
+    // cai); sem triângulos do provider fica ignorado — ligamos um
+    // provider trivial que devolve um quad em y=0
+    if (auto* o = t.scene.Find(t.cube))
+    {
+        auto* c = o->FindComponent<vygo::vo::VCollider>();
+        c->shape = 4;
+        c->meshName = "cube";
+    }
+    t.cmds.CorePlayMode().BindMeshTriangles(nullptr,
+        [](void*, const std::string&, std::vector<f32>* out)
+        {
+            out->assign({
+                -5.0f, 0.0f, -5.0f,  -5.0f, 0.0f, 5.0f,  5.0f, 0.0f, -5.0f,
+                 5.0f, 0.0f, -5.0f,  -5.0f, 0.0f, 5.0f,  5.0f, 0.0f, 5.0f,
+            });
+            return true;
+        });
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 120; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+    const f32 y =
+        t.scene.Find(t.cube)->GetTransform()->position.y;
+    std::printf("    malha+rigido rebaixado: y=%.3f (esperado 5)\n",
+                static_cast<double>(y));
+    VTEST_CHECK(std::abs(y - 5.0f) < 0.01f); // estático => não cai
+    t.cmds.StopPlay();
 }
 
 int main()

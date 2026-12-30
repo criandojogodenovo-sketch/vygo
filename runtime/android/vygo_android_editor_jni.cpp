@@ -139,6 +139,10 @@ enum UiCmd
     CMD_SET_COLLIDER_TRIGGER = 40,// a=id; f[0]=0/1
     CMD_SET_COLLIDER_MESH = 41,    // a=id; text=nome da malha
     CMD_SET_COLLIDERS_VISIBLE = 42,// a=0/1 (mostrar/esconder wireframes)
+    // FASE 4 (bloco 4): modo play (mesma fachada da UI ImGui)
+    CMD_PLAY = 43,        // entra em play (se parado)
+    CMD_PLAY_PAUSE = 44,  // pausa/continua (toggle)
+    CMD_PLAY_STOP = 45,  // para e repõe a cena exacta
 };
 
 // --------------------------------------------------- snapshot (SDL->UI Java)
@@ -166,6 +170,7 @@ struct Snapshot
     int        nav = 0;      // B5: 0 orbitar 1 pan 2 zoom
     int        space = 0;    // 0 global 1 local
     bool       collidersOn = true; // FASE 4 (bloco 3): wireframes visíveis
+    int        playMode = 0; // FASE 4 (bloco 4): 0 parado/1 a jogar/2 pausa
     bool       snapOn = false;
     f32        snapPos = 0, snapRot = 0, snapScale = 0;
 };
@@ -627,6 +632,21 @@ void ProcessCommand(const UiCommand& c)
         ed->SetCollidersVisible(c.a != 0);
         break;
 
+    case CMD_PLAY: // FASE 4 (bloco 4): mesma fachada da UI ImGui
+        if (!g_cmds->IsPlaying()) g_cmds->EnterPlay();
+        break;
+
+    case CMD_PLAY_PAUSE:
+        if (g_cmds->PlayStateNow() == ved::PlayState::Playing)
+            g_cmds->PausePlay();
+        else if (g_cmds->PlayStateNow() == ved::PlayState::Paused)
+            g_cmds->ResumePlay();
+        break;
+
+    case CMD_PLAY_STOP:
+        g_cmds->StopPlay();
+        break;
+
     case CMD_ADD_COMPONENT: // B2: "+ Componente" funcional
         if (vo::VObject* o = objFromPacked(c.a))
             ed->AddComponent(o->Id(), c.text);
@@ -670,6 +690,7 @@ void BuildSnapshot()
     s.nav = static_cast<int>(g_rt->CameraNavMode());
     s.space = (st.space == ved::GizmoSpace::Local) ? 1 : 0;
     s.collidersOn = ed->CollidersVisible(); // FASE 4 (bloco 3)
+    s.playMode = static_cast<int>(g_cmds->PlayStateNow()); // FASE 4 (b4)
     s.snapOn = ed->Snap().enabled;
     s.snapPos = ed->Snap().positionStep;
     s.snapRot = ed->Snap().rotationStepDeg;
@@ -943,6 +964,8 @@ Java_com_vygo_engine_EditorJni_state(JNIEnv* env, jclass)
     // FASE 4 (bloco 3): colisores visíveis (botão mostrar/esconder)
     json += ",\"colliders\":" +
             std::string(g_snap.collidersOn ? "1" : "0");
+    // FASE 4 (bloco 4): modo play (0 parado/1 a jogar/2 pausado)
+    json += ",\"playMode\":" + std::to_string(g_snap.playMode);
     json += ",\"project\":" + JsonStr(g_snap.project);
     json += ",\"scene\":" + JsonStr(g_snap.scene);
     json += "}";
@@ -1247,6 +1270,13 @@ Java_com_vygo_engine_MainActivity_nativeSaveNow(JNIEnv*, jclass)
 {
     if (g_cmds != nullptr)
     {
+        // FASE 4 (bloco 4): a jogar NÃO se grava (cena transitoria) —
+        // o Stop repõe a cena exacta e o autosave segue normal depois
+        if (g_cmds->IsPlaying())
+        {
+            VYGO_LOG("autosave onPause ignorado (a jogar)");
+            return;
+        }
         if (g_cmds->SaveScene())
             VYGO_LOG("autosave onPause: cena gravada");
         else
@@ -1433,6 +1463,26 @@ Java_com_vygo_engine_EditorJni_setCollidersVisible(JNIEnv*, jclass,
     UiCommand c; c.type = CMD_SET_COLLIDERS_VISIBLE;
     c.a = on ? 1 : 0;
     PostCommand(c);
+}
+
+// ---- FASE 4 (bloco 4): modo play (ecrã inteiro pela câmara da cena) ------
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_play(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_PLAY; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_pausePlay(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_PLAY_PAUSE; PostCommand(c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_vygo_engine_EditorJni_stopPlay(JNIEnv*, jclass)
+{
+    UiCommand c; c.type = CMD_PLAY_STOP; PostCommand(c);
 }
 
 // ---- B4: definições (grelha + sensibilidade da câmara) ------------------

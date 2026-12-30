@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VYGO: pausa (duas barras) — no overlay do modo play -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.5,6h3.4v12H7.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.1,6h3.4v12h-3.4z" />
+</vector>
