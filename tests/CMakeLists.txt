@@ -112,3 +112,9 @@ add_custom_command(TARGET vygo_test_light_scenes PRE_BUILD
 add_executable(vygo_test_crash test_crash.cpp)
 target_link_libraries(vygo_test_crash PRIVATE vygo_engine)
 add_test(NAME crash COMMAND vygo_test_crash)
+
+# FASE 4 (bloco 1): núcleo VPhysics (Jolt) — passo fixo, gravidade,
+# corpos estático/rígido/cinemático, formas, triggers. Headless.
+add_executable(vygo_test_fase4 test_fase4.cpp)
+target_link_libraries(vygo_test_fase4 PRIVATE vygo_engine)
+add_test(NAME fase4 COMMAND vygo_test_fase4)

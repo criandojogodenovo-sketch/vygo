@@ -48,6 +48,8 @@ set(VYGO_ENGINE_SOURCES
     VEditor/Source/EditorCommands.cpp
     VEditor/Source/SceneSerializer.cpp
     VEditor/Source/ProjectManager.cpp
+    # VPhysics (FASE 4) — wrapper do Jolt, escondido num pimpl
+    VPhysics/Source/PhysicsWorld.cpp
 )
 
 if(VYGO_BUILD_EDITOR)
@@ -72,9 +74,10 @@ target_include_directories(vygo_engine PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/VRuntime/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VEditor/Include
     ${CMAKE_CURRENT_SOURCE_DIR}/VAssets/Include
+    ${CMAKE_CURRENT_SOURCE_DIR}/VPhysics/Include
 )
 
-target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json cgltf stb)
+target_link_libraries(vygo_engine PUBLIC lua54 volk vulkan-headers nlohmann-json cgltf stb Jolt)
 
 if(VYGO_BUILD_EDITOR)
     target_link_libraries(vygo_engine PUBLIC imgui)

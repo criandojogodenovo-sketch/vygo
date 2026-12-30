@@ -148,10 +148,53 @@ target_include_directories(nlohmann-json INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(cgltf INTERFACE)
 target_include_directories(cgltf INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/cgltf)
 
-# -------------------------------------------------- stb_image (dom. público)
+# -------------------------------------------------------------- stb (cont.)
 # Descodificação de texturas (PNG/JPG/TGA...) para o pipeline de assets.
 add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ------------------------------------------------------- Jolt Physics (MIT)
+# FASE 4 (VPhysics): motor de física 3D partilhado Android/Windows/Linux.
+# v5.3.0 — CPU puro (o pipeline GPU/Compute da 5.5+ não é necessário; a API
+# de corpos/formas/sensores é idêntica). Compila com NDK r28, MSVC 2022,
+# gcc e clang (C++20). Opções OBRIGATÓRIAS:
+# - ENABLE_ALL_WARNINGS OFF: o Jolt compila-se com -Wall -Werror (e
+#   herdava o -Wpedantic/-Wextra da raiz => ruído/falha);
+# - USE_STATIC_MSVC_RUNTIME_LIBRARY OFF: runtime /MD como o resto da
+#   VYGO (misturar /MT com /MTd dava LNK2038 no MSVC);
+# - JPH_ENABLE_VULKAN OFF: o Jolt não abre Vulkan próprio (volk da vygo);
+# - FLOATING_POINT_EXCEPTIONS_ENABLED OFF: sem FPE activas no Debug;
+# - DEBUG_RENDERER/PROFILER_IN_DEBUG_AND_RELEASE OFF: código extra que
+#   só serve quem usa o JoltViewer — peso a menos no APK;
+# - ENABLE_OBJECT_STREAM OFF: serialização RTTI própria do Jolt, não usada.
+set(ENABLE_ALL_WARNINGS                     OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY         OFF CACHE BOOL "" FORCE)
+set(JPH_ENABLE_VULKAN                       OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED       OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE     OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE           OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM                    OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL                          OFF CACHE BOOL "" FORCE)
+set(USE_AVX512                              OFF CACHE BOOL "" FORCE)
+# (os alvos UnitTests/Samples/Viewer do Jolt desligam-se sozinhos quando
+#  o CMakeLists dele é incluído como subdirectório — ver guarda no topo)
+add_subdirectory(jolt/Build jolt-build EXCLUDE_FROM_ALL)
+# warnings de terceiros silenciados: -w vem DEPOIS de -Wall/-Wextra/
+# -Wpedantic da raiz e vence (MSVC: /w vem depois de /W4 e vence)
+if(MSVC)
+    target_compile_options(Jolt PRIVATE /w)
+else()
+    target_compile_options(Jolt PRIVATE -w)
+endif()
+# APK debug: Jolt OTIMIZADO mesmo em Debug. O Jolt 5.3 força -O0 no
+# CMAKE_CXX_FLAGS_DEBUG (OVERRIDE_CXX_FLAGS) e um Jolt -O0 multiplica o
+# peso do libvygo-editor.so por várias vezes sem depurar código VYGO.
+# -O2 depois de -O0 vence (última flag de optimização manda).
+if(MSVC)
+    target_compile_options(Jolt PRIVATE $<$<CONFIG:Debug>:/O2>)
+else()
+    target_compile_options(Jolt PRIVATE $<$<CONFIG:Debug>:-O2>)
+endif()
 
 # no Linux, o loader real do sistema é usado em runtime (libvulkan.so.1)
 if(UNIX AND NOT ANDROID)

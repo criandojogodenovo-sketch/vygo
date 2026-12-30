@@ -44,6 +44,7 @@ const char* ToString(Module m) noexcept
         case Module::Runtime:     return "VRT";
         case Module::Diagnostics: return "VDI";
         case Module::Game:        return "VGM";
+        case Module::Physics:     return "VPH";
     }
     return "V??";
 }

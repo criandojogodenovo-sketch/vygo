@@ -49,7 +49,8 @@ enum class Module : u8
     Editor,
     Runtime,
     Diagnostics,
-    Game // mensagens vindas de scripts Lua
+    Game, // mensagens vindas de scripts Lua
+    Physics // FASE 4: VPhysics (Jolt) — corpos, colisões, triggers, play
 };
 
 [[nodiscard]] const char* ToString(Module m) noexcept;
