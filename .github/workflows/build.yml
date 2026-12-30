@@ -100,6 +100,10 @@ jobs:
           grep -q "TRIGGER TESTE: .* disparou" playtest.log || { echo "ERRO: trigger nao disparou"; exit 1; }
           grep -q "PLAY/STOP: cena IDENTICA" playtest.log || { echo "ERRO: play/stop alterou a cena"; exit 1; }
           grep -q "DIRTY: inalterado" playtest.log || { echo "ERRO: play/stop mexeu no dirty"; exit 1; }
+          # FASE5/P5: autosave em background DURANTE o play — grava a
+          # cena PRÉ-PLAY (nunca o estado simulado) e preserva o dirty
+          grep -q "AUTOSAVE PLAY: .*PRE-PLAY (ok)" playtest.log || { echo "ERRO: autosave durante o play gravou estado simulado"; cat playtest.log; exit 1; }
+          grep -q "dirty preservado" playtest.log || { echo "ERRO: autosave durante o play mexeu no dirty"; exit 1; }
           mkdir -p light_shots
           cp playtest_jogo.ppm light_shots/ 2>/dev/null || true
 

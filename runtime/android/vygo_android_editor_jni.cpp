@@ -1302,22 +1302,21 @@ Java_com_vygo_engine_EditorJni_importGlb(JNIEnv* env, jclass, jstring relPath)
 // Thread-safety: o thread SDL está bloqueado no pause quando isto
 // corre (o pause é sequencial na Activity); o pior caso é gravar o
 // estado do último frame completo.
+// FASE5/P5: a jogar já NÃO se ignora o autosave — grava a cena de
+// ANTES do play (o snapshot do PlayMode), nunca o estado simulado,
+// preservando o indicador de alterações. O MESMO comando partilhado
+// do desktop (EditorCommands::BackgroundSave).
 JNIEXPORT void JNICALL
 Java_com_vygo_engine_MainActivity_nativeSaveNow(JNIEnv*, jclass)
 {
     if (g_cmds != nullptr)
     {
-        // FASE 4 (bloco 4): a jogar NÃO se grava (cena transitoria) —
-        // o Stop repõe a cena exacta e o autosave segue normal depois
-        if (g_cmds->IsPlaying())
-        {
-            VYGO_LOG("autosave onPause ignorado (a jogar)");
-            return;
-        }
-        if (g_cmds->SaveScene())
-            VYGO_LOG("autosave onPause: cena gravada");
-        else
+        if (!g_cmds->BackgroundSave())
             VYGO_LOG("autosave onPause: falha ao gravar cena");
+        else if (g_cmds->IsPlaying())
+            VYGO_LOG("autosave onPause: cena PRE-PLAY gravada (a jogar)");
+        else
+            VYGO_LOG("autosave onPause: cena gravada");
     }
 }
 

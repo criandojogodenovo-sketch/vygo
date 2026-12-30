@@ -91,6 +91,10 @@ public:
     {
         return m_world != nullptr && m_world->IsValid();
     }
+    /// FASE5/P5: a cena de ANTES do play (JSON do EnterPlay) — o
+    /// autosave em background grava ESTE snapshot quando a app sai
+    /// durante o play, nunca o estado simulado. Vazio quando parado.
+    [[nodiscard]] const std::string& Snapshot() const { return m_snapshot; }
 
     // ------------------------------------------------------------- ciclo
     /// Entra em play. Devolve false se não houver cena ligada (o resto

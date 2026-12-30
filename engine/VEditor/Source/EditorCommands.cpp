@@ -105,6 +105,23 @@ bool EditorCommands::SaveScene()
     return err.ok;
 }
 
+bool EditorCommands::BackgroundSave()
+{
+    if (m_scene == nullptr || m_project == nullptr) return false;
+    // FASE5/P5: a jogar, grava o snapshot PRÉ-PLAY byte a byte (a MESMA
+    // string que o StopPlay repõe) — nunca o estado simulado — e
+    // PRESERVA o indicador de alterações (sem MarkSaved).
+    if (m_play.IsActive() && !m_play.Snapshot().empty())
+    {
+        const std::string scenePath =
+            ProjectManager::ResolvePath(*m_project, "Scenes/Main.vscene");
+        return SceneSerializer::SaveRaw(m_play.Snapshot(), scenePath).ok;
+    }
+    // parado (ou play sem snapshot, que não devia acontecer): como
+    // sempre — grava a cena viva e marca gravada
+    return SaveScene();
+}
+
 bool EditorCommands::LoadScene()
 {
     if (m_scene == nullptr || m_project == nullptr) return false;

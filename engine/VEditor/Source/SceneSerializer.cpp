@@ -471,6 +471,21 @@ SerializeError SceneSerializer::Save(const vs::SceneManager& scene,
     return SerializeError::Fine();
 }
 
+SerializeError SceneSerializer::SaveRaw(const std::string& content,
+                                        const std::string& path)
+{
+    // FASE5/P5: o autosave durante o play grava o snapshot pré-play
+    // byte a byte (a MESMA string que o StopPlay repõe) — sem voltar a
+    // serializar a cena viva, que está em estado SIMULADO.
+    if (content.empty())
+        return SerializeError::Fail("conteudo vazio — nada gravado em '" +
+                                    path + "'");
+    if (!WriteFileAtomic(path, content))
+        return SerializeError::Fail("falha ao escrever '" + path +
+                                    "' (permissoes? disco cheio?)");
+    return SerializeError::Fine();
+}
+
 SerializeError SceneSerializer::Load(vs::SceneManager& scene,
                                      const std::string& path,
                                      SerializeStats* stats)

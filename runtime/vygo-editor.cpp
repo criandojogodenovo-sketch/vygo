@@ -85,20 +85,18 @@ EditorApp g_app;
 // (WILL_ENTER_BACKGROUND / onPause). Chamado pelo Runtime quando a
 // plataforma o reporta; em Android pode ser a última CPU antes de o
 // SO matar o processo ("a cena perdeu-se ao sair").
+// FASE5/P5: a jogar já NÃO se salta o autosave — grava a cena de
+// ANTES do play (o snapshot do PlayMode), nunca o estado simulado,
+// preservando o indicador de alterações. Parado: como sempre.
 void EditorBackgroundSave()
 {
     if (!g_app.projectOpen) return;
-    // FASE 4 (bloco 4): a jogar NÃO se grava — a cena tem posições da
-    // física (transitórias). O Stop repõe a cena exacta; gravar depois.
-    if (g_app.commands.IsPlaying())
-    {
-        std::printf("[VYGO] autosave ignorado (a jogar — cena transitoria)\n");
-        return;
-    }
-    if (g_app.commands.SaveScene())
-        std::printf("[VYGO] autosave: cena gravada (background)\n");
-    else
+    if (!g_app.commands.BackgroundSave())
         std::fprintf(stderr, "[VYGO] autosave: falha ao gravar cena\n");
+    else if (g_app.commands.IsPlaying())
+        std::printf("[VYGO] autosave: cena PRE-PLAY gravada (a jogar)\n");
+    else
+        std::printf("[VYGO] autosave: cena gravada (background)\n");
 }
 
 // M7: ferramenta inicial (CLI --tool; evidência de gizmo nos screenshots
@@ -1203,6 +1201,40 @@ static int RunPlayTest(vrt::Runtime& runtime)
                 static_cast<unsigned>(eventos),
                 disparou ? "disparou" : "NAO disparou");
 
+    // FASE5/P5: autosave em background DURANTE o play — o MESMO
+    // caminho do WILL_ENTER_BACKGROUND (desktop) / onPause (Android).
+    // Tem de gravar a cena PRÉ-PLAY (o snapshot: cubo em y=y0, não a
+    // posição simulada y1) e preservar o indicador de alterações.
+    EditorBackgroundSave();
+    const bool dirtyAutoOk = (cmds.Dirty() == dirtyAntes);
+    bool autoPrePlay = false;
+    std::string autoDetalhe = "sem projecto aberto";
+    if (const ved::ProjectDesc* proj = cmds.Project())
+    {
+        vs::SceneManager disco("AutoDisco");
+        const std::string cenaPath =
+            ved::ProjectManager::ResolvePath(*proj, "Scenes/Main.vscene");
+        if (ved::SceneSerializer::Load(disco, cenaPath))
+        {
+            if (vo::VObject* cubo = disco.FindByName("Cubo"))
+            {
+                const f32 yDisco = cubo->GetTransform()->position.y;
+                autoPrePlay = (yDisco > y0 - 0.01f && yDisco < y0 + 0.01f);
+                autoDetalhe = "cubo no disco y="
+                              + std::to_string(static_cast<f64>(yDisco))
+                              + " (y0=" + std::to_string(static_cast<f64>(y0))
+                              + ", simulado y1="
+                              + std::to_string(static_cast<f64>(y1)) + ")";
+            }
+            else autoDetalhe = "cubo nao encontrado no disco";
+        }
+        else autoDetalhe = "cena em disco nao abriu: " + cenaPath;
+    }
+    std::printf("AUTOSAVE PLAY: %s -> %s; dirty %s\n",
+                autoDetalhe.c_str(),
+                autoPrePlay ? "PRE-PLAY (ok)" : "SIMULADO (ERRO)",
+                dirtyAutoOk ? "preservado" : "MUDOU (ERRO)");
+
     // alguns frames REAIS pela câmara da cena (valida o caminho de
     // render do play no E2E; captura para evidência)
     int rc = runtime.Run();
@@ -1236,7 +1268,8 @@ static int RunPlayTest(vrt::Runtime& runtime)
                 dirtyOk ? "inalterado" : "MUDOU (ERRO)",
                 dirtyAntes ? 1 : 0, cmds.Dirty() ? 1 : 0);
 
-    const bool pass = assentou && disparou && identica && dirtyOk;
+    const bool pass = assentou && disparou && identica && dirtyOk &&
+                      autoPrePlay && dirtyAutoOk;
     std::printf("PLAYTEST %s\n", pass ? "PASS" : "FAIL");
     ImGui::DestroyContext();
     return pass ? 0 : 1;

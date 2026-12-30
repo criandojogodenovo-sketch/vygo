@@ -1295,6 +1295,96 @@ VTEST(play_plano_rebaixa_rigido_com_aviso)
     VTEST_CHECK(avisos213 >= 2);
 }
 
+// FASE5/P5: sair da app durante o play NÃO salta o autosave — grava
+// a cena de ANTES do play (o snapshot do PlayMode), NUNCA o estado
+// simulado, e preserva o indicador de alterações.
+VTEST(play_autosave_durante_play_grava_pre_play)
+{
+    vs::SceneManager scene("AutoPlay");
+    ved::Editor ed;
+    ed.BindScene(&scene);
+    ved::EditorCommands cmds;
+    cmds.BindScene(&scene);
+    cmds.BindEditor(&ed);
+
+    // projecto real em TEMP — caminhos relativos pela MESMA camada do
+    // editor (ProjectManager::ResolvePath; nada hardcoded no core)
+    const std::string root =
+        (std::filesystem::temp_directory_path()
+         / "vygo_fase5_autosave_proj").string();
+    std::filesystem::create_directories(root + "/Scenes");
+    ved::ProjectDesc proj;
+    proj.rootDir = root;
+    cmds.BindProject(&proj);
+
+    // chão estático + cubo RÍGIDO em y=5
+    const vc::ObjectId chao = scene.CreateObject("Chao");
+    if (vo::VObject* g = scene.Find(chao))
+    {
+        if (auto* b = g->AddComponent<vygo::vo::VBody>()) b->type = 0;
+        if (auto* c = g->AddComponent<vygo::vo::VCollider>())
+        {
+            c->shape = 3; // plano
+            c->size = {10.0f, 0.0f, 0.0f};
+        }
+    }
+    const vc::ObjectId cubo = scene.CreateObject("Cubo");
+    if (vo::VObject* o = scene.Find(cubo))
+    {
+        if (auto* mr = o->AddComponent<vygo::vo::VMeshRenderer>())
+            mr->meshName = "cube";
+        if (auto* b = o->AddComponent<vygo::vo::VBody>()) b->type = 1;
+        if (auto* c = o->AddComponent<vygo::vo::VCollider>()) c->shape = 0;
+        o->GetTransform()->position = {0.0f, 5.0f, 0.0f};
+    }
+
+    // gravação normal: cena viva no disco, sem alterações pendentes
+    VTEST_CHECK(cmds.SaveScene());
+    VTEST_CHECK(!cmds.Dirty());
+
+    // alteração por gravar ANTES do play (tem de entrar no snapshot)
+    VTEST_CHECK(cmds.CreateObjectWithMesh("Extra", "")
+                 != vc::kInvalidObjectId);
+    VTEST_CHECK(cmds.Dirty());
+
+    // entra em play e deixa o cubo CAIR (estado simulado ≠ pré-play)
+    VTEST_CHECK(cmds.EnterPlay());
+    for (int i = 0; i < 120; ++i) cmds.TickPlay(1.0f / 60.0f); // 2 s
+    if (vo::VObject* o = scene.Find(cubo))
+        std::printf("    durante o play: cubo y=%.3f (caiu)\n",
+                    static_cast<double>(o->GetTransform()->position.y));
+    VTEST_CHECK(scene.Find(cubo) != nullptr);
+    VTEST_CHECK(scene.Find(cubo)->GetTransform()->position.y < 4.0f);
+
+    // AUTOSAVE em background DURANTE o play (o que o onPause faz) —
+    // antes era ignorado ("a jogar"); agora grava o snapshot pré-play
+    VTEST_CHECK(cmds.BackgroundSave());
+    // o indicador de alterações fica EXACTAMENTE como estava
+    VTEST_CHECK(cmds.Dirty());
+
+    // o disco tem a cena PRÉ-PLAY: cubo em y=5 (não a posição simulada)
+    // e o "Extra" criado antes do play
+    vs::SceneManager disco("Disco");
+    VTEST_CHECK(ved::SceneSerializer::Load(disco,
+                                           root + "/Scenes/Main.vscene"));
+    vo::VObject* cuboDisco = disco.FindByName("Cubo");
+    VTEST_CHECK(cuboDisco != nullptr);
+    if (cuboDisco != nullptr)
+    {
+        const f32 yDisco = cuboDisco->GetTransform()->position.y;
+        std::printf("    disco durante o play: cubo y=%.3f (esperado 5)\n",
+                    static_cast<double>(yDisco));
+        VTEST_CHECK(std::abs(yDisco - 5.0f) < 0.01f);
+    }
+    VTEST_CHECK(disco.FindByName("Extra") != nullptr);
+
+    // parado: o autosave volta ao normal — grava a cena viva e MARCA
+    // gravada (dirty false)
+    cmds.StopPlay();
+    VTEST_CHECK(cmds.BackgroundSave());
+    VTEST_CHECK(!cmds.Dirty());
+}
+
 int main()
 {
     return vtest::RunAll("FASE4-Fisica");

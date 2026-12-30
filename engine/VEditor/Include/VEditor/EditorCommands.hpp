@@ -110,6 +110,16 @@ public:
     /// resolvido por ProjectManager — nunca hardcoded). Devolve ok.
     bool SaveScene();
 
+    /// FASE5/P5: autosave em background (WILL_ENTER_BACKGROUND no
+    /// desktop, onPause no Android — o mesmo comando para as duas UIs).
+    /// Parado: grava a cena viva e marca gravada (como sempre).
+    /// A JOGAR: grava a cena de ANTES do play — o snapshot exato que o
+    /// StopPlay repõe — NUNCA o estado simulado, e NÃO mexe no
+    /// indicador de alterações (o autosave não é um "guardar" do
+    /// utilizador; o Stop repõe a cena e o gravar normal segue depois).
+    /// Sair da app durante o play deixa assim de perder o autosave.
+    [[nodiscard]] bool BackgroundSave();
+
     /// Abre a cena ativa do projeto (substitui a corrente).
     bool LoadScene();
 
