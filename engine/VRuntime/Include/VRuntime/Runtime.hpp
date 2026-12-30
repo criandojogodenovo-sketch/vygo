@@ -146,7 +146,14 @@ public:
     /// B5: modo de navegação activo (Orbit/Pan/Zoom) — snapshot Android.
     [[nodiscard]] vo::CamNav CameraNavMode() const { return m_cameraNavMode; }
 
-    /// FASE 4 (bloco 4): MODO PLAY — renderizar pela CÂMARA DA CENA
+    /// FASE5 (gizmos): A projecção do frame — a MESMA matriz que o
+    /// RenderOneFrame usa para desenhar (aspecto da JANELA INTEIRA;
+    /// câmara da cena em play, orbital do editor em edição). O toque/
+    /// cursor usa ESTA matriz (nunca uma projecção "da área livre"):
+    /// o pixel tocado corresponde por construção ao pixel desenhado.
+    [[nodiscard]] vc::math::Mat4 ComputeViewProj() const;
+
+    /// FASE5 (gizmos): FASE 4 (bloco 4): MODO PLAY — renderizar pela CÂMARA DA CENA
     /// (VCamera activa; fallback para a orbital se a cena não tiver).
     /// Em play também NÃO se orbita (o input da câmara do editor fica
     /// congelado para a vista reaparecer igual no fim do jogo).

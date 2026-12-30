@@ -161,6 +161,19 @@ public:
         return m_state.showColliders;
     }
 
+    /// FASE5 (gizmos): contexto de ecrã do TOQUE — projecção usada para
+    /// DESENHAR (Runtime::ComputeViewProj), dimensões da janela no
+    /// espaço do input, pixel do toque e tolerância dp->px. O app
+    /// chama ANTES de hover/drag; em touchMode o picking mede no ECRÃ
+    /// (dp constante a qualquer distância, alça mais próxima do dedo).
+    /// O estilo (touchPickDp) lê-se por GetGizmo().Style().
+    void SetTouchPick(const ScreenPick& ctx)
+    {
+        m_touchPick = ctx;
+        m_touchPickValid = true;
+    }
+    void ClearTouchPick() { m_touchPickValid = false; }
+
     // ------------------------------------------------- operações de cena
 
     /// Cria objeto raiz com VTransform (+ VMeshRenderer opcional).
@@ -310,6 +323,9 @@ private:
 
     vs::SceneManager* m_scene = nullptr;
     EditorState  m_state{};
+    // FASE5 (gizmos): contexto de ecrã do último toque (SetTouchPick)
+    ScreenPick m_touchPick{};
+    bool       m_touchPickValid = false;
     Gizmo        m_gizmo{};
     void*        m_meshExtUser = nullptr;   // M9/A3
     MeshHalfExtentsFn m_meshExtFn = nullptr; // M9/A3

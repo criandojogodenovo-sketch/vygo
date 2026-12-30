@@ -534,6 +534,33 @@ void Runtime::PumpCameraInput()
     m_editorCamera.Update(ci, m_clock.Frame().delta);
 }
 
+// FASE5 (gizmos): projecção do frame — ÚNICA fonte para desenhar E para
+// o toque. RenderOneFrame chama isto; CursorRay/TouchRay também. Não
+// há "aspecto da área livre": o render desenha na janela inteira, logo
+// o raio tem de nascer da janela inteira (aspecto da janela).
+vc::math::Mat4 Runtime::ComputeViewProj() const
+{
+    if (m_renderSystem == nullptr || m_scene == nullptr)
+        return vc::math::Mat4::Identity();
+    const f32 aspect = m_renderSystem->Aspect();
+
+    // MODO PLAY: câmara da cena (VCamera activa). Fallback: orbital.
+    vo::VObject* sceneCamObj =
+        m_playCamera ? m_scene->Find(m_scene->ActiveCamera()) : nullptr;
+    if (sceneCamObj != nullptr)
+    {
+        const vc::math::Mat4 world = sceneCamObj->WorldMatrix();
+        const vc::math::Mat4 view = vc::math::Mat4::Inverse(world);
+        const vo::VCamera* cam = sceneCamObj->FindComponent<vo::VCamera>();
+        const vc::math::Mat4 proj = (cam != nullptr)
+            ? cam->Projection(aspect)
+            : m_editorCamera.ProjectionMatrix(aspect);
+        return proj * view;
+    }
+    return m_editorCamera.ProjectionMatrix(aspect) *
+           m_editorCamera.ViewMatrix();
+}
+
 void Runtime::RenderOneFrame()
 {
     // P3+FIX 9 (ecrã escuro): janela restaurada. NO ANDROID o
@@ -601,25 +628,16 @@ void Runtime::RenderOneFrame()
 
     // coleta itens da cena
     std::vector<vr::RenderItem> items;
-    vc::math::Mat4 viewProj;
 
-    // FASE 4 (bloco 4): MODO PLAY pela CÂMARA DA CENA (VCamera activa).
-    // Sem câmara na cena: fallback para a orbital do editor (o jogo não
-    // pode ficar às escuras só porque a cena não tem câmara).
+    // FASE5 (gizmos): projecção ÚNICA (helper partilhado com o toque —
+    // ComputeViewProj). MODO PLAY pela CÂMARA DA CENA; sem câmara na
+    // cena: fallback para a orbital do editor.
+    const vc::math::Mat4 viewProj = ComputeViewProj();
     vo::VObject* sceneCamObj =
         m_playCamera ? m_scene->Find(m_scene->ActiveCamera()) : nullptr;
-
     if (sceneCamObj != nullptr)
     {
         const vc::math::Mat4 world = sceneCamObj->WorldMatrix();
-        const vc::math::Mat4 view = vc::math::Mat4::Inverse(world);
-        const f32 aspect = m_renderSystem->Aspect();
-        const vo::VCamera* cam =
-            sceneCamObj->FindComponent<vo::VCamera>();
-        const vc::math::Mat4 proj = (cam != nullptr)
-            ? cam->Projection(aspect)
-            : m_editorCamera.ProjectionMatrix(aspect);
-        viewProj = proj * view;
         const vc::math::Vec3 eye{world.m[3][0], world.m[3][1],
                                 world.m[3][2]};
         m_sceneRenderer->CollectFramePlay(
@@ -628,9 +646,6 @@ void Runtime::RenderOneFrame()
     else
     {
         m_sceneRenderer->CollectFrame(*m_scene, m_editorCamera, items);
-        viewProj =
-            m_editorCamera.ProjectionMatrix(m_renderSystem->Aspect()) *
-            m_editorCamera.ViewMatrix();
     }
 
     m_renderSystem->RenderFrame(items, viewProj, &m_sceneRenderer->textures);

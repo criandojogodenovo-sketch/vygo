@@ -496,10 +496,14 @@ void Editor::UpdateGizmoHover(const Ray& cursorRay)
     VObject* sel = Selected();
     if (sel == nullptr || m_state.tool == Tool::Select) return;
 
-    // M6: picking e desenho partilham a MESMA convenção de espaço
+    // M6: picking e desenho partilham a MESMA convenção de espaço.
+    // FASE5: em touchMode com contexto de ecrã (SetTouchPick), o
+    // picking mede em dp no ECRÃ e escolhe a alça mais próxima do dedo.
     const GizmoPick p = m_gizmo.Pick(m_state.tool, cursorRay,
                                      sel->WorldMatrix(), m_state.touchMode,
-                                     m_state.space);
+                                     m_state.space,
+                                     (m_state.touchMode && m_touchPickValid)
+                                         ? &m_touchPick : nullptr);
     m_state.gizmoHoverAxis = p.hovered ? p.axis : -1;
 }
 
@@ -510,7 +514,9 @@ bool Editor::BeginGizmoDrag(const Ray& cursorRay)
 
     const GizmoPick p = m_gizmo.Pick(m_state.tool, cursorRay,
                                      sel->WorldMatrix(), m_state.touchMode,
-                                     m_state.space);
+                                     m_state.space,
+                                     (m_state.touchMode && m_touchPickValid)
+                                         ? &m_touchPick : nullptr);
     if (!p.hovered) return false;
 
     auto* t = sel->GetTransform();

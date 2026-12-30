@@ -117,6 +117,8 @@ int g_testFrame = 0;
 // FASE 4 (bloco 4): --playtest (E2E determinístico do modo play)
 bool g_playtest = false;
 int g_playtestShot = 0; // 1=shot pedida, 2=capturar
+// FASE5 (gizmos): --gizmopick (E2E do alinhamento toque/desenho)
+bool g_gizmopick = false;
 
 // --------------------------------------------------------- raio do cursor
 
@@ -144,28 +146,56 @@ ved::Ray CursorRay(int mouseX, int mouseY)
     if (lw <= 0 || lh <= 0) { lw = static_cast<int>(rs->Width());
                               lh = static_cast<int>(rs->Height()); }
 
-    // P3 (alinhamento com painéis abertos): quando a UI comunicou o
-    // rect LIVRE da viewport, o raio nasce do toque RELATIVO a esse
-    // rect e a projeção usa o ASPECTO do rect (o que se VÊ na área
-    // livre). Sem rect (default): janela inteira (comportamento antigo).
-    if (g_app.viewportRectValid && g_app.viewportRect.w > 1.0f &&
-        g_app.viewportRect.h > 1.0f)
-    {
-        const auto& r = g_app.viewportRect;
-        const float lx = static_cast<float>(mouseX) - r.x;
-        const float ly = static_cast<float>(mouseY) - r.y;
-        const vc::math::Mat4 viewProj =
-            cam.ProjectionMatrix(r.w / r.h) * cam.ViewMatrix();
-        return ved::ScreenPointToRay(lx, ly, r.w, r.h, viewProj);
-    }
-
-    const vc::math::Mat4 viewProj =
-        cam.ProjectionMatrix(static_cast<f32>(lw) / static_cast<f32>(lh)) *
-        cam.ViewMatrix();
+    // FASE5 (gizmos): o raio usa EXACTAMENTE a projecção com que o
+    // RenderOneFrame DESENHOU este frame — Runtime::ComputeViewProj
+    // (aspecto da JANELA INTEIRA; câmara da cena em play, orbital em
+    // edição). O antigo "rect livre da viewport" desalinhava o toque do
+    // desenho: o render desenhava na janela inteira mas o raio nascia
+    // do rect com OUTRO aspecto — o gizmo aparecia num sítio e o dedo
+    // apanhava outro. Pontos lógicos vs px físicos: o input vem em
+    // pontos lógicos e a escala física é uniforme, logo o aspecto é o
+    // mesmo e a normalização (px/w, py/h) coincide com a do render.
+    const vc::math::Mat4 viewProj = g_app.runtime->ComputeViewProj();
     return ved::ScreenPointToRay(static_cast<f32>(mouseX),
                                  static_cast<f32>(mouseY),
                                  static_cast<f32>(lw), static_cast<f32>(lh),
                                  viewProj);
+}
+
+/// FASE5 (gizmos): injeta no editor o contexto de ecrã do toque — a
+/// MESMA projecção do desenho (ComputeViewProj), dimensões lógicas da
+/// janela, pixel do input actual e tolerância dp->px pela densidade
+/// (desktop: escala 1 == 1dp por px lógico; Android: display scale).
+void PushTouchPickContext(f32 px, f32 py)
+{
+    if (g_app.runtime == nullptr) return;
+    vr::RenderSystem* rs = g_app.runtime->Render();
+    if (rs == nullptr) return;
+    int lw = 0, lh = 0;
+    if (g_app.runtime->Platform() != nullptr &&
+        g_app.runtime->Platform()->NativeWindow().handle != nullptr)
+    {
+        SDL_GetWindowSize(static_cast<SDL_Window*>(
+            g_app.runtime->Platform()->NativeWindow().handle), &lw, &lh);
+    }
+    if (lw <= 0 || lh <= 0) { lw = static_cast<int>(rs->Width());
+                              lh = static_cast<int>(rs->Height()); }
+    ved::ScreenPick ctx;
+    ctx.viewProj = g_app.runtime->ComputeViewProj();
+    ctx.viewW = static_cast<f32>(lw);
+    ctx.viewH = static_cast<f32>(lh);
+    ctx.px = px;
+    ctx.py = py;
+    // densidade: SDL display scale (1.0 desktop; ~2.75 telemóvel)
+    f32 dpi = 1.0f;
+    if (SDL_Window* win = static_cast<SDL_Window*>(
+            g_app.runtime->Platform()->NativeWindow().handle))
+    {
+        dpi = SDL_GetWindowDisplayScale(win);
+        if (dpi <= 0.0f) dpi = 1.0f;
+    }
+    ctx.tolPx = g_app.editor.GetGizmo().Style().touchPickDp * dpi;
+    g_app.editor.SetTouchPick(ctx);
 }
 
 // -------------------------------------------------------------- overlay UI
@@ -579,6 +609,11 @@ void EditorFrameHook(void*)
         // nos painéis (Android Views) — o SDL só vê os da viewport.
         if (rsA != nullptr && !playingA)
         {
+            // FASE5 (gizmos): contexto de ecrã (dp) para o picking do
+            // toque — MESMA projecção do desenho + pixel do dedo
+            float mxA = 0.0f, myA = 0.0f;
+            SDL_GetMouseState(&mxA, &myA);
+            PushTouchPickContext(mxA, myA);
             float mx = 0.0f, my = 0.0f;
             SDL_GetMouseState(&mx, &my);
             const ved::Ray ray = CursorRay(static_cast<int>(mx),
@@ -735,6 +770,9 @@ void EditorFrameHook(void*)
         float mx = 0.0f, my = 0.0f;
         SDL_GetMouseState(&mx, &my);
         const ved::Ray ray = CursorRay(static_cast<int>(mx), static_cast<int>(my));
+        // FASE5 (gizmos): contexto de ecrã (dp) para o picking do
+        // toque — MESMA projecção do desenho + pixel do cursor
+        PushTouchPickContext(mx, my);
 
         // M6: a UI tem o input (painel/janela tocados)? A câmara fica
         // suprimida — NÃO basta "não clicar": o arrasto sobre um painel
@@ -1204,6 +1242,216 @@ static int RunPlayTest(vrt::Runtime& runtime)
     return pass ? 0 : 1;
 }
 
+// ------------------------------------------------- FASE5 (gizmos): --gizmopick
+// E2E do ALINHAMENTO toque/desenho: projecta CADA alça dos gizmos com a
+// matriz DO RENDERER (Runtime::ComputeViewProj — a mesma que desenha o
+// frame), toca nesse pixel pela via REAL do input (CursorRay +
+// contexto dp + Editor::BeginGizmoDrag) e confirma que a ALÇA AGARRADA
+// é a projectada — com os rects dos painéis ABERTOS e FECHADOS (o raio
+// deixou de depender do rect). Cobrimos ainda arrasto (mover), largar
+// (commit) e ANULAR (Esc — repõe o TRS exacto).
+static int RunGizmoPickTest(vrt::Runtime& runtime)
+{
+    vs::SceneManager& scene = runtime.Scene();
+    ved::Editor& ed = g_app.editor;
+    ved::EditorCommands& cmds = g_app.commands;
+
+    // cena própria: um alvo no ponto onde a câmara default mira
+    if (cmds.IsPlaying()) cmds.StopPlay();
+    scene.Clear();
+    const vc::ObjectId id = scene.CreateObject("Alvo");
+    if (vo::VObject* o = scene.Find(id))
+    {
+        if (auto* mr = o->AddComponent<vo::VMeshRenderer>())
+            mr->meshName = "cube";
+        o->GetTransform()->position = {0.0f, 0.5f, 0.0f};
+    }
+    ed.Select(id);
+    const vc::math::Vec3 origin{0.0f, 0.5f, 0.0f};
+
+    // dimensões LÓGICAS da janela (o espaço do input)
+    int lw = 0, lh = 0;
+    if (g_app.runtime->Platform() != nullptr &&
+        g_app.runtime->Platform()->NativeWindow().handle != nullptr)
+    {
+        SDL_GetWindowSize(static_cast<SDL_Window*>(
+            g_app.runtime->Platform()->NativeWindow().handle), &lw, &lh);
+    }
+    if (lw <= 0 || lh <= 0)
+    {
+        lw = static_cast<int>(runtime.Render()->Width());
+        lh = static_cast<int>(runtime.Render()->Height());
+    }
+
+    const ved::GizmoStyle& st = ed.GetGizmo().Style();
+    // camDist como o Pick o calcula (raio pelo CENTRO, nasce no near)
+    const ved::Ray probe = CursorRay(lw / 2, lh / 2);
+    const f32 camDist = (probe.origin - origin).Length();
+    const f32 ss = ved::Gizmo::SizeScaleForDistance(camDist,
+                                                    st.referenceDistance);
+    const f32 axisLen = st.axisLength * ss;
+    const f32 rr = st.rotateRadius * ss;
+    std::printf("GIZMOPICK: janela %dx%d, camDist=%.2f, ss=%.2f\n",
+                lw, lh, static_cast<double>(camDist),
+                static_cast<double>(ss));
+
+    int fails = 0;
+    int checks = 0;
+
+    // tenta agarrar a alça esperada tocando no pixel projectado da
+    // âncora (via REAL: CursorRay + contexto dp + BeginGizmoDrag)
+    auto tryHandle = [&](ved::Tool tool, int expected,
+                         const vc::math::Vec3& anchor, f32 offPx,
+                         const char* desc)
+    {
+        ++checks;
+        ed.SetTool(tool);
+        const vc::math::Mat4 vp = runtime.ComputeViewProj();
+        const vc::math::Vec2 sp = ved::ProjectWorldToScreen(
+            anchor, vp, static_cast<f32>(lw), static_cast<f32>(lh));
+        PushTouchPickContext(sp.x + offPx, sp.y);
+        const ved::Ray ray =
+            CursorRay(static_cast<int>(sp.x + offPx), static_cast<int>(sp.y));
+        const bool grabbed = ed.BeginGizmoDrag(ray);
+        const int got = grabbed ? ed.State().lastGizmoGrabAxis : -1;
+        ed.CancelManipulation(); // repõe TRS e termina o drag
+        if (!grabbed || got != expected)
+        {
+            ++fails;
+            std::printf("GIZMOPICK FALHOU: %s (esperado %d, obtido %d, "
+                        "grabbed=%d, pixel %.1f,%.1f)\n",
+                        desc, expected, got, grabbed ? 1 : 0,
+                        static_cast<double>(sp.x + offPx),
+                        static_cast<double>(sp.y));
+        }
+    };
+
+    // ------------------------ ANULAR (Esc) e LARGAR (commit) — Move eixo X
+    auto testAnularLargar = [&](const char* descPaineis)
+    {
+        ed.SetTool(ved::Tool::Move);
+        const vc::math::Mat4 vp = runtime.ComputeViewProj();
+        const vc::math::Vec3 tip = origin + vc::math::Vec3::Right() * axisLen;
+        const vc::math::Vec2 sp = ved::ProjectWorldToScreen(
+            tip, vp, static_cast<f32>(lw), static_cast<f32>(lh));
+        const vc::math::Vec2 c = ved::ProjectWorldToScreen(
+            origin, vp, static_cast<f32>(lw), static_cast<f32>(lh));
+        vc::math::Vec2 dir = sp - c;
+        const f32 dl = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+        if (dl < 1e-3f) dir = {1.0f, 0.0f};
+        else dir = dir * (1.0f / dl);
+        const vc::math::Vec3 startPos =
+            scene.Find(id)->GetTransform()->position;
+
+        // ---- ANULAR: agarra, arrasta, Esc => TRS reposto
+        PushTouchPickContext(sp.x, sp.y);
+        ed.BeginGizmoDrag(CursorRay(static_cast<int>(sp.x),
+                                    static_cast<int>(sp.y)));
+        const vc::math::Vec2 drag = sp + dir * 80.0f;
+        PushTouchPickContext(drag.x, drag.y);
+        ed.UpdateGizmoDrag(CursorRay(static_cast<int>(drag.x),
+                                     static_cast<int>(drag.y)));
+        ++checks;
+        const bool moveu =
+            (scene.Find(id)->GetTransform()->position - startPos).Length()
+                > 0.01f;
+        ed.CancelManipulation();
+        const bool reposto =
+            (scene.Find(id)->GetTransform()->position - startPos).Length()
+                < 1e-4f;
+        if (!moveu || !reposto)
+        {
+            ++fails;
+            std::printf("GIZMOPICK FALHOU: anular %s (moveu=%d reposto=%d)"
+                        "\n", descPaineis, moveu ? 1 : 0, reposto ? 1 : 0);
+        }
+
+        // ---- LARGAR: agarra, arrasta, solta => TRS fica (commit)
+        PushTouchPickContext(sp.x, sp.y);
+        ed.BeginGizmoDrag(CursorRay(static_cast<int>(sp.x),
+                                    static_cast<int>(sp.y)));
+        PushTouchPickContext(drag.x, drag.y);
+        ed.UpdateGizmoDrag(CursorRay(static_cast<int>(drag.x),
+                                     static_cast<int>(drag.y)));
+        ed.ViewportUp(); // soltar (commit)
+        ++checks;
+        const bool ficou =
+            (scene.Find(id)->GetTransform()->position - startPos).Length()
+                > 0.01f;
+        if (!ficou)
+        {
+            ++fails;
+            std::printf("GIZMOPICK FALHOU: largar/commit %s (nao ficou)"
+                        "\n", descPaineis);
+        }
+        // repor para o próximo estado de painéis
+        scene.Find(id)->GetTransform()->position = startPos;
+    };
+
+    // alças por ferramenta (âncoras inequívocas na vista 3/4 default)
+    const vc::math::Vec3 ax = vc::math::Vec3::Right();
+    const vc::math::Vec3 ay = vc::math::Vec3::Up();
+    const vc::math::Vec3 az = vc::math::Vec3(0, 0, 1);
+    for (int paineis = 0; paineis <= 1; ++paineis)
+    {
+        // rects dos painéis: ABERTOS (rect parcial) e FECHADOS — o
+        // resultado tem de ser IGUAL (o raio usa a janela inteira)
+        g_app.viewportRectValid = (paineis == 1);
+        if (paineis == 1)
+        {
+            g_app.viewportRect = {180.0f, 60.0f,
+                                  static_cast<f32>(lw) - 180.0f - 240.0f,
+                                  static_cast<f32>(lh) - 60.0f - 120.0f};
+        }
+        const char* desc = paineis ? "paineis abertos" : "paineis fechados";
+        std::printf("GIZMOPICK: %s (rect %s)\n", desc,
+                    paineis ? "parcial" : "off");
+
+        // Move: eixos (ponta) + planos (centro do quadrado)
+        tryHandle(ved::Tool::Move, 0, origin + ax * axisLen, 0, "Move eixo X");
+        tryHandle(ved::Tool::Move, 1, origin + ay * axisLen, 0, "Move eixo Y");
+        tryHandle(ved::Tool::Move, 2, origin + az * axisLen, 0, "Move eixo Z");
+        const f32 mid = (st.planeHandleMin + st.planeHandleMax) * 0.5f
+                        * axisLen;
+        tryHandle(ved::Tool::Move, 3, origin + ax * mid + ay * mid, 0,
+                  "Move plano XY");
+        tryHandle(ved::Tool::Move, 4, origin + ay * mid + az * mid, 0,
+                  "Move plano YZ");
+        tryHandle(ved::Tool::Move, 5, origin + az * mid + ax * mid, 0,
+                  "Move plano ZX");
+
+        // Rotate: anéis (pontos a 45° — inequívocos entre os 3)
+        const f32 q = rr * 0.7071f;
+        tryHandle(ved::Tool::Rotate, 0, origin + vc::math::Vec3(0, q, q), 0,
+                  "Rotate anel X");
+        tryHandle(ved::Tool::Rotate, 1, origin + vc::math::Vec3(q, 0, q), 0,
+                  "Rotate anel Y");
+        tryHandle(ved::Tool::Rotate, 2, origin + vc::math::Vec3(q, q, 0), 0,
+                  "Rotate anel Z");
+
+        // Scale: eixos (ponta, 0.8x) + uniforme (centro)
+        const f32 sLen = axisLen * 0.8f;
+        tryHandle(ved::Tool::Scale, 0, origin + ax * sLen, 0, "Scale eixo X");
+        tryHandle(ved::Tool::Scale, 1, origin + ay * sLen, 0, "Scale eixo Y");
+        tryHandle(ved::Tool::Scale, 2, origin + az * sLen, 0, "Scale eixo Z");
+        tryHandle(ved::Tool::Scale, 6, origin, 0, "Scale uniforme");
+
+        // tolerância dp: tocar a +12px do pixel da alça AINDA agarra
+        tryHandle(ved::Tool::Move, 0, origin + ax * axisLen, 12.0f,
+                  "Move eixo X (dp tol)");
+        tryHandle(ved::Tool::Rotate, 2, origin + vc::math::Vec3(q, q, 0),
+                  12.0f, "Rotate anel Z (dp tol)");
+
+        // anular + largar (uma vez por estado de painéis)
+        testAnularLargar(desc);
+    }
+    g_app.viewportRectValid = false;
+
+    std::printf("GIZMOPICK: %d verificacoes, %d falhas\n", checks, fails);
+    std::printf("GIZMOPICK %s\n", fails == 0 ? "PASS" : "FAIL");
+    return fails == 0 ? 0 : 1;
+}
+
 // --------------------------------------------------------------------- main
 
 #if defined(VYGO_PLATFORM_SDL3) && defined(VYGO_WITH_EDITOR)
@@ -1409,6 +1657,18 @@ static int VygoEditorRun(const std::string& projectArg, int frames,
         g_app.runtime = nullptr;
         runtime.Shutdown();
         std::printf("VYGO Editor terminou (playtest %d)\n", rc);
+        return rc;
+    }
+
+    // FASE5 (gizmos): --gizmopick — E2E do alinhamento toque/desenho
+    // (projecta cada alça com a matriz do renderer, toca nesse pixel,
+    // confirma a alça; painéis abertos/fechados; anular e largar)
+    if (g_gizmopick)
+    {
+        const int rc = RunGizmoPickTest(runtime);
+        g_app.runtime = nullptr;
+        runtime.Shutdown();
+        std::printf("VYGO Editor terminou (gizmopick %d)\n", rc);
         return rc;
     }
 
@@ -1630,6 +1890,8 @@ int main(int argc, char** argv)
         }
         else if (std::strcmp(argv[i], "--playtest") == 0)
             g_playtest = true; // FASE 4: E2E do modo play
+        else if (std::strcmp(argv[i], "--gizmopick") == 0)
+            g_gizmopick = true; // FASE5: E2E do alinhamento dos gizmos
         else if (std::strcmp(argv[i], "--expose") == 0 && i + 1 < argc)
             g_exposeFrame = std::atoi(argv[++i]); // B1: teste de restauro
         else if (std::strcmp(argv[i], "--recreate") == 0 && i + 1 < argc)

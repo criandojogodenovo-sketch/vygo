@@ -270,12 +270,13 @@ void AppendObjectJson(std::string& out, vo::VObject* obj,
     out += "]}";
 }
 
-// Raio do toque (px da janela -> mundo). Reutiliza ved::ScreenPointToRay
-// com a viewProj da câmara do editor.
+// FASE5 (gizmos): raio do toque (px da janela -> mundo) com a MESMA
+// projecção do DESENHO — Runtime::ComputeViewProj (janela inteira,
+// câmara da cena em play). O antigo usava a câmara orbital directamente
+// e desalinhava do render em modo play.
 ved::Ray TouchRay(f32 x, f32 y)
 {
     if (g_rt == nullptr || g_rt->Render() == nullptr) return {};
-    const vo::CameraController& cam = g_rt->EditorCamera();
     int lw = 0, lh = 0;
     if (g_rt->Platform() != nullptr &&
         g_rt->Platform()->NativeWindow().handle != nullptr)
@@ -288,11 +289,45 @@ ved::Ray TouchRay(f32 x, f32 y)
         lw = static_cast<int>(g_rt->Render()->Width());
         lh = static_cast<int>(g_rt->Render()->Height());
     }
-    const vc::math::Mat4 viewProj =
-        cam.ProjectionMatrix(static_cast<f32>(lw) / static_cast<f32>(lh)) *
-        cam.ViewMatrix();
     return ved::ScreenPointToRay(x, y, static_cast<f32>(lw),
-                                 static_cast<f32>(lh), viewProj);
+                                 static_cast<f32>(lh),
+                                 g_rt->ComputeViewProj());
+}
+
+// FASE5 (gizmos): contexto de ecrã do toque (dp) — a mesma projecção
+// do desenho + pixel do dedo + tolerância pela densidade do dispositivo
+void PushAndroidTouchPick(ved::Editor* ed, f32 x, f32 y)
+{
+    if (ed == nullptr || g_rt == nullptr || g_rt->Render() == nullptr)
+        return;
+    int lw = 0, lh = 0;
+    SDL_Window* win = nullptr;
+    if (g_rt->Platform() != nullptr &&
+        g_rt->Platform()->NativeWindow().handle != nullptr)
+    {
+        win = static_cast<SDL_Window*>(
+            g_rt->Platform()->NativeWindow().handle);
+        SDL_GetWindowSize(win, &lw, &lh);
+    }
+    if (lw <= 0 || lh <= 0)
+    {
+        lw = static_cast<int>(g_rt->Render()->Width());
+        lh = static_cast<int>(g_rt->Render()->Height());
+    }
+    ved::ScreenPick ctx;
+    ctx.viewProj = g_rt->ComputeViewProj();
+    ctx.viewW = static_cast<f32>(lw);
+    ctx.viewH = static_cast<f32>(lh);
+    ctx.px = x;
+    ctx.py = y;
+    f32 dpi = 1.0f;
+    if (win != nullptr)
+    {
+        dpi = SDL_GetWindowDisplayScale(win);
+        if (dpi <= 0.0f) dpi = 1.0f;
+    }
+    ctx.tolPx = ed->GetGizmo().Style().touchPickDp * dpi;
+    ed->SetTouchPick(ctx);
 }
 
 // ------------------------------------------------- processa um comando (SDL)
@@ -411,6 +446,7 @@ void ProcessCommand(const UiCommand& c)
         // painel). DOWN tenta agarrar o gizmo ou ARMA o tap (a selecção
         // só acontece no up sem arrasto — orbitar/pan não desselecciona);
         // UP sem arrasto = TAP (selecciona/desselecciona).
+        PushAndroidTouchPick(ed, c.f[0], c.f[1]); // FASE5: picking em dp
         const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
         if (c.f[3] > 0.5f) // down
         {
@@ -432,6 +468,7 @@ void ProcessCommand(const UiCommand& c)
 
     case CMD_VIEWPORT_DRAG:
     {
+        PushAndroidTouchPick(ed, c.f[0], c.f[1]); // FASE5: picking em dp
         const ved::Ray ray = TouchRay(c.f[0], c.f[1]);
         if (ed->State().gizmoDragging) ed->UpdateGizmoDrag(ray);
         else

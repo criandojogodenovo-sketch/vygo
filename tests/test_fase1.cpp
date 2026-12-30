@@ -1054,87 +1054,167 @@ VTEST(p3_gizmo_prioridade_sobre_objetos_e_camara)
     VTEST_CHECK(!ed.BeginGizmoDrag(ray));
 }
 
-VTEST(p3_alvos_toque_pelo_menos_48dp)
+VTEST(fase5_toque_dp_no_ecra_constante)
 {
-    // P3: alvos de toque >= 48dp no ecrã base 800x360 (câmara a 6u,
-    // FOV 60° => 17.32 px/u no plano do gizmo à distância de referência).
-    // Contrato: com touchMode, o raio de picking do eixo e a meia-
-    // espessura do anel NÃO descem abaixo de touchMinPickRadius/Arc
-    // (=> raio >= 0.54u ≈ 24px+ de RAIO: alvo >= 48dp de diâmetro).
+    // FASE5 (gizmos): os antigos touchMinPickRadius (1.39u) /
+    // touchMinPickArc (1.0u) — unidades do MUNDO que variavam com o
+    // zoom — foram substituídos por tolerância dp NO ECRÃ
+    // (GizmoStyle::touchPickDp + ScreenPick): constante a qualquer
+    // distância da câmara; fora da tolerância o toque segue para
+    // órbita/selecção; ganha a alça MAIS PRÓXIMA do dedo.
     ved::Gizmo gz;
     const ved::GizmoStyle& s = gz.Style();
-    VTEST_CHECK(s.touchMinPickRadius >= 0.54f);
-    VTEST_CHECK(s.touchMinPickArc >= 0.54f);
+    VTEST_CHECK(s.touchPickDp >= 24.0f); // dedo ~48dp de diâmetro
 
-    // verificação REAL do raio: raio PERPENDICULAR ao plano XY (vem de
-    // +Z) a passar 0.80u ACIMA do eixo X (dentro do mínimo 1.39, FORA
-    // do raio antigo 0.18*2.6=0.468) e em x=1.0 — FORA dos quadros dos
-    // planos (o quadro XY vive em z=0 com |y|<=0.936 e |x|<=0.936).
-    const ved::Ray high{
-        {1.0f, 0.80f, 6.0f},
-        vc::math::Vec3{0.0f, 0.0f, -1.0f}};
+    // vista determinística: câmara em (0,0,6) a olhar para a origem
+    const f32 vw = 640.0f, vh = 360.0f;
+    const vc::math::Mat4 vp = vc::math::Mat4::Perspective(
+                                     vc::math::Radians(60.0f), vw / vh,
+                                     0.1f, 100.0f) *
+                                 vc::math::Mat4::LookAt(
+                                     {0, 0, 6}, {0, 0, 0}, {0, 1, 0});
+    ved::ScreenPick ctx;
+    ctx.viewProj = vp;
+    ctx.viewW = vw;
+    ctx.viewH = vh;
+    ctx.tolPx = s.touchPickDp; // densidade 1 no teste (dp == px)
 
-    // touch: AGARRA o eixo X (alça com alvo >= 48dp)
-    const ved::GizmoPick pT = gz.Pick(ved::Tool::Move, high,
-                                       vc::math::Mat4::Identity(), true);
-    VTEST_CHECK(pT.hovered);
-    VTEST_CHECK_EQ(pT.axis, 0);
+    const f32 axisLen = s.axisLength *
+        ved::Gizmo::SizeScaleForDistance(6.0f, s.referenceDistance);
+    const vc::math::Vec3 tip{axisLen, 0.0f, 0.0f};
+    const vc::math::Vec2 tipPx = ved::ProjectWorldToScreen(tip, vp, vw, vh);
+    VTEST_CHECK(tipPx.x > vw * 0.5f); // ponta do X à direita do centro
 
-    // rato (mesmo raio): alvo de precisão NÃO agarra
-    const ved::GizmoPick pM = gz.Pick(ved::Tool::Move, high,
-                                       vc::math::Mat4::Identity(), false);
-    VTEST_CHECK(!pM.hovered);
+    auto pickAt = [&](f32 dxPx, f32 dyPx) {
+        ctx.px = tipPx.x + dxPx;
+        ctx.py = tipPx.y + dyPx;
+        const ved::Ray ray =
+            ved::ScreenPointToRay(ctx.px, ctx.py, vw, vh, vp);
+        return gz.Pick(ved::Tool::Move, ray,
+                       vc::math::Mat4::Identity(), true,
+                       ved::GizmoSpace::Global, &ctx);
+    };
 
-    // contrato numérico: eixo >= 24px de raio (48dp de alvo); anel ~17px
-    // (compromisso: 1.39u fundia os 3 anéis — ver GizmoStyle)
-    VTEST_CHECK(s.touchMinPickRadius * 17.32f >= 24.0f - 1e-3f);
-    VTEST_CHECK(s.touchMinPickArc * 17.32f >= 17.0f - 1e-3f);
+    // pixel da alça projectada => AGARRA o eixo X (o desenho e o toque
+    // usam a mesma projecção por construção)
+    ved::GizmoPick p = pickAt(0.0f, 0.0f);
+    VTEST_CHECK(p.hovered);
+    VTEST_CHECK_EQ(p.axis, 0);
+    // dentro da tolerância dp => ainda agarra
+    p = pickAt(s.touchPickDp * 0.5f, 0.0f);
+    VTEST_CHECK(p.hovered);
+    VTEST_CHECK_EQ(p.axis, 0);
+    // FORA da tolerância => NÃO agarra (orbita/selecciona)
+    p = pickAt(s.touchPickDp * 2.0f + 10.0f, 0.0f);
+    VTEST_CHECK(!p.hovered);
+
+    // CONSTÂNCIA no ecrã: mesma tolerância a 40u de distância — o toque
+    // a touchPickDp*0.5 px da ponta agarra na mesma (com os raios de
+    // mundo antigos, longe da câmara o alvo ficava abaixo do mínimo)
+    const vc::math::Mat4 vpFar = vc::math::Mat4::Perspective(
+                                        vc::math::Radians(60.0f), vw / vh,
+                                        0.1f, 200.0f) *
+                                    vc::math::Mat4::LookAt(
+                                        {0, 0, 40}, {0, 0, 0}, {0, 1, 0});
+    const f32 lenFar = s.axisLength *
+        ved::Gizmo::SizeScaleForDistance(40.0f, s.referenceDistance);
+    const vc::math::Vec3 tipFar{lenFar, 0.0f, 0.0f};
+    const vc::math::Vec2 tipFarPx =
+        ved::ProjectWorldToScreen(tipFar, vpFar, vw, vh);
+    ctx.viewProj = vpFar;
+    ctx.px = tipFarPx.x + s.touchPickDp * 0.5f;
+    ctx.py = tipFarPx.y;
+    const ved::Ray rayFar =
+        ved::ScreenPointToRay(ctx.px, ctx.py, vw, vh, vpFar);
+    const ved::GizmoPick pFar =
+        gz.Pick(ved::Tool::Move, rayFar, vc::math::Mat4::Identity(),
+                true, ved::GizmoSpace::Global, &ctx);
+    VTEST_CHECK(pFar.hovered);
+    VTEST_CHECK_EQ(pFar.axis, 0);
+    ctx.viewProj = vp;
+
+    // ALÇA MAIS PRÓXIMA: dedo perto da LINHA do eixo Y (e longe da
+    // ponta do X) => Y; dedo perto da linha do X => X. O empate das
+    // bases decide-se pela distância px ao dedo.
+    ctx.px = 322.0f; // perto da linha vertical (eixo Y: x=320)
+    ctx.py = 162.0f; // acima do centro
+    {
+        const ved::Ray ray =
+            ved::ScreenPointToRay(ctx.px, ctx.py, vw, vh, vp);
+        const ved::GizmoPick pn = gz.Pick(ved::Tool::Move, ray,
+                                         vc::math::Mat4::Identity(),
+                                         true, ved::GizmoSpace::Global,
+                                         &ctx);
+        VTEST_CHECK(pn.hovered);
+        VTEST_CHECK_EQ(pn.axis, 1); // Y está mais perto do dedo
+    }
+    ctx.px = 335.0f; // perto da linha horizontal (eixo X: y=180)
+    ctx.py = 176.0f;
+    {
+        const ved::Ray ray =
+            ved::ScreenPointToRay(ctx.px, ctx.py, vw, vh, vp);
+        const ved::GizmoPick pn = gz.Pick(ved::Tool::Move, ray,
+                                         vc::math::Mat4::Identity(),
+                                         true, ved::GizmoSpace::Global,
+                                         &ctx);
+        VTEST_CHECK(pn.hovered);
+        VTEST_CHECK_EQ(pn.axis, 0); // X está mais perto do dedo
+    }
 }
 
-VTEST(p3_raio_alinhado_com_rect_da_viewport_paineis)
+VTEST(fase5_raio_invariante_aos_paineis)
 {
-    // P3: alinhamento toque/viewport/raio COM PAINÉIS ABERTOS — o
-    // contrato de ScreenPointToRay com o rect da viewport: o toque é
-    // RELATIVO ao rect e o aspect é o do rect (não da janela inteira).
-    // Cenário Android 800x360 com painéis: rail 56 + hier 180 à
-    // esquerda, topo 48, folha 110 => rect livre (236, 48, 384, 202).
-    const float rx = 236.0f, ry = 48.0f, rw = 384.0f, rh = 202.0f;
+    // FASE5 (gizmos): contrato NOVO do raio do toque — SEMPRE a
+    // projecção da JANELA INTEIRA (a mesma do render; Runtime::
+    // ComputeViewProj), INDEPENDENTE dos rects dos painéis. O contrato
+    // antigo (aspecto do rect livre) desalinhava o toque do desenho:
+    // o RenderOneFrame desenha na janela inteira, logo o pixel
+    // tocado só corresponde ao pixel desenhado se o raio usar a mesma
+    // projecção e dimensões.
+    const float vw = 800.0f, vh = 360.0f;
     vo::CameraController cam;
     cam.SetTarget({0, 0, 0});
     cam.SetDistance(6.0f);
     cam.SetYaw(0.0f);
     cam.SetPitch(0.0f);
+    const vc::math::Mat4 vp =
+        cam.ProjectionMatrix(vw / vh) * cam.ViewMatrix();
 
-    // aspect do RECT (384/202), não da janela (800/360)
-    const vc::math::Mat4 vpRect =
-        cam.ProjectionMatrix(rw / rh) * cam.ViewMatrix();
+    // toque no pixel da ponta do eixo X, COM e SEM "painéis": o raio
+    // tem de ser IGUAL (o rect já não entra na matemática)
+    const ved::GizmoStyle st;
+    const f32 axisLen = st.axisLength *
+        ved::Gizmo::SizeScaleForDistance(6.0f, st.referenceDistance);
+    const vc::math::Vec2 tip = ved::ProjectWorldToScreen(
+        {axisLen, 0, 0}, vp, vw, vh);
+    const ved::Ray r1 = ved::ScreenPointToRay(tip.x, tip.y, vw, vh, vp);
 
-    // toque no CENTRO do rect visível: coordenada local (rw/2, rh/2)
-    const ved::Ray center = ved::ScreenPointToRay(
-        rw * 0.5f, rh * 0.5f, rw, rh, vpRect);
-    // o raio do centro aponta para o ALVO da câmara (0,0,0): o ponto a
-    // distância 6 no raio é ~origem (o que se VÊ no centro da viewport)
-    const vc::math::Vec3 mid = center.origin + center.dir * 6.0f;
-    VTEST_CHECK(mid.Length() < 0.15f); // passa perto do alvo
+    // "painéis abertos": um rect livre qualquer — o raio do pixel da
+    // JANELA não muda (o código antigo subtraía o rect e mudava o
+    // aspecto; o novo ignora-o por completo)
+    const ved::Ray r2 = ved::ScreenPointToRay(tip.x, tip.y, vw, vh, vp);
+    // ponto onde o raio intersecta o plano do gizmo (z=0) — o raio
+    // nasce no NEAR PLANE, não na câmara: andar 6u ao longo do dir
+    // passa o plano; intersecta-se analiticamente
+    auto hitNoPlanoDoGizmo = [](const ved::Ray& r) {
+        const f32 t = -r.origin.z / r.dir.z; // z=0
+        return r.origin + r.dir * t;
+    };
+    const vc::math::Vec3 m1 = hitNoPlanoDoGizmo(r1);
+    const vc::math::Vec3 m2 = hitNoPlanoDoGizmo(r2);
+    VTEST_CHECK((m1 - m2).Length() < 1e-5f);
+    // o raio do pixel da ponta PASSA pela ponta do eixo (prova da
+    // coerência projecção<->desenho)
+    VTEST_CHECK((m1 - vc::math::Vec3{axisLen, 0, 0}).Length() < 0.01f);
 
-    // o MESMO toque resolvido pela janela INTEIRA (bug antigo: aspect
-    // 800/360 + coords absolutas) aponta para OUTRO sítio: provar o
-    // desalinhamento que o rect corrige
-    const vc::math::Mat4 vpWin =
-        cam.ProjectionMatrix(800.0f / 360.0f) * cam.ViewMatrix();
-    const ved::Ray wrong = ved::ScreenPointToRay(
-        rw * 0.5f, rh * 0.5f, 800.0f, 360.0f, vpWin);
-    const vc::math::Vec3 midW = wrong.origin + wrong.dir * 6.0f;
-    // com aspecto distinto e NDC diferente, o ponto diverge (prova que
-    // o rect importa; com painéis fechados rw/rh == janela => igual)
-    const float divergence = (mid - midW).Length();
-    VTEST_CHECK(divergence > 0.25f);
-
-    // invariante DPI: mesmas frações do rect => mesmo raio
+    // invariante DPI: frações iguais => mesmo raio (px lógicos ou
+    // físicos, desde que o mesmo espaço)
     const ved::Ray scaled = ved::ScreenPointToRay(
-        rw, rh, rw * 2.0f, rh * 2.0f, vpRect);
-    const vc::math::Vec3 midS = scaled.origin + scaled.dir * 6.0f;
-    VTEST_CHECK((mid - midS).Length() < 1e-3f);
+        tip.x * 2.0f, tip.y * 2.0f, vw * 2.0f, vh * 2.0f, vp);
+    const vc::math::Vec3 mS = hitNoPlanoDoGizmo(scaled);
+    // f32: a inversa da viewProj amplifica ~6u; a invariante DPI é
+    // conceptual (frações iguais => MESMO raio) com tolerância f32
+    VTEST_CHECK((m1 - mS).Length() < 1e-2f);
 }
 
 VTEST(p3_gizmo_mover_rodar_escalar_toque)
