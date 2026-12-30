@@ -254,6 +254,7 @@ void PlayMode::BuildWorldFromScene()
         const f32 uScale = std::max(absScale.x,
                                     std::max(absScale.y, absScale.z));
         bool meshDemoted = false;
+        bool planeDemoted = false; // FASE5/P4: plano => só estático
         if (col != nullptr)
         {
             def.trigger = col->trigger;
@@ -270,7 +271,14 @@ void PlayMode::BuildWorldFromScene()
                 def.shape.capsuleHalfHeight = std::max(col->size.y, 0.0f)
                                                * uScale;
                 break;
-            case 3: // plano
+            case 3: // plano — FASE5/P4: SÓ ESTÁTICO (o Jolt diz que o
+                // PlaneShape "cannot be dynamic"; como na malha, o corpo
+                // não-estático é REBAIXADO com aviso no terminal)
+                if (motion != vph::MotionType::Static)
+                {
+                    def.motion = vph::MotionType::Static;
+                    planeDemoted = true;
+                }
                 def.shape.halfExtents = {std::max(col->size.x, 0.05f)
                                          * uScale, 0.0f, 0.0f};
                 break;
@@ -365,6 +373,13 @@ void PlayMode::BuildWorldFromScene()
                                      std::max(he.y, 0.01f) * absScale.y,
                                      std::max(he.z, 0.01f) * absScale.z};
         }
+
+        // FASE5/P4: aviso de rebaixo do PLANO (mesma política da malha)
+        if (planeDemoted && m_diag != nullptr)
+            m_diag->Report(vd::Severity::Warning,
+                VYGO_DIAG_CODE(Physics, 213),
+                "play: colisor de plano e SO ESTATICO — corpo '" +
+                    obj->Name() + "' rebaixado a estatico");
 
         const u32 h = m_world->AddBody(def);
         if (h == 0)

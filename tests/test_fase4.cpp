@@ -1223,6 +1223,78 @@ VTEST(play_trigger_mostra_nomes_reais)
     t.cmds.StopPlay();
 }
 
+
+// ------------------------------------------------- FASE5/P4: plano só estático
+// PlaneShape do Jolt não é dinâmico; corpo rígido/cinemático com
+// colisor de PLANO era ACEITE (comportamento indefinido) — agora é
+// REBAIXADO a estático com aviso, como a malha.
+
+VTEST(play_plano_rebaixa_rigido_com_aviso)
+{
+    PlayTestScene t;
+    std::unique_ptr<vygo::vd::DiagnosticsHub> hub =
+        vygo::vd::DiagnosticsHub::CreateDefault(false);
+    t.cmds.CorePlayMode().BindDiagnostics(hub.get());
+
+    // cubo RÍGIDO com colisor de PLANO: rebaixado a estático
+    if (vo::VObject* o = t.scene.Find(t.cube))
+    {
+        auto* b = o->FindComponent<vygo::vo::VBody>();
+        b->type = 1; // rígido
+        auto* c = o->FindComponent<vygo::vo::VCollider>();
+        c->shape = 3; // plano
+        c->size = {4.0f, 0.0f, 0.0f};
+    }
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 120; ++i) t.cmds.TickPlay(1.0f / 60.0f); // 2 s
+    const f32 y = t.scene.Find(t.cube)->GetTransform()->position.y;
+    std::printf("    rígido+plano rebaixado: y=%.3f (esperado 5)\n",
+                static_cast<double>(y));
+    VTEST_CHECK(std::abs(y - 5.0f) < 0.01f); // estático => não cai
+    t.cmds.StopPlay();
+
+    // aviso com o nome no terminal (VPH-213)
+    bool avisou = false;
+    if (const vygo::vd::RingBufferSink* ring = hub->Ring())
+        for (const vygo::vd::Record& r : ring->Records())
+            if (r.message.find("Cubo") != std::string::npos &&
+                r.message.find("plano") != std::string::npos &&
+                r.message.find("estatico") != std::string::npos)
+            {
+                avisou = true;
+                std::printf("    aviso: %s\n", r.message.c_str());
+                break;
+            }
+    VTEST_CHECK(avisou);
+
+    // CINEMÁTICO com plano: também rebaixado.
+    // (FASE5/P4: o StopPlay repõe a cena com IDs NOVOS — o 't.cube'
+    // antigo está OBSOLETO após o restauro; procurar por NOME.)
+    vo::VObject* cubo = t.scene.FindByName("Cubo");
+    VTEST_CHECK(cubo != nullptr);
+    if (cubo != nullptr)
+        if (auto* b = cubo->FindComponent<vygo::vo::VBody>())
+            b->type = 2; // cinemático
+    VTEST_CHECK(t.cmds.EnterPlay());
+    for (int i = 0; i < 60; ++i) t.cmds.TickPlay(1.0f / 60.0f);
+    const f32 y2 = cubo != nullptr ? cubo->GetTransform()->position.y
+                                   : -999.0f;
+    std::printf("    cinemático+plano rebaixado: y=%.3f (esperado 5)\n",
+                static_cast<double>(y2));
+    VTEST_CHECK(std::abs(y2 - 5.0f) < 0.01f); // não cai
+    t.cmds.StopPlay();
+
+    // o aviso (VPH-213) repete na sessão cinemática — rígido + cinemático
+    int avisos213 = 0;
+    if (const vygo::vd::RingBufferSink* ring = hub->Ring())
+        for (const vygo::vd::Record& r : ring->Records())
+            if (r.message.find("Cubo") != std::string::npos &&
+                r.message.find("plano") != std::string::npos &&
+                r.message.find("estatico") != std::string::npos)
+                ++avisos213;
+    VTEST_CHECK(avisos213 >= 2);
+}
+
 int main()
 {
     return vtest::RunAll("FASE4-Fisica");
